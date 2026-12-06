@@ -1,57 +1,71 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 05:30 CST
+Updated: 2026-12-08 06:20 CST
 
-## MILESTONE 93: found where automation stops — the native file picker
+## MILESTONE 94: the session pruner, proven safe before being trusted
 
-To exercise slicing I needed a model in the app. Read how the wasm port opens files:
+Implementing this had one real hazard: deleting a directory a live session is using.
+So the script has two independent guards and was dry-run first:
 
-```cpp
-// owx/src/wasm/filedlg.cpp:56
-char *picked = wxWasmPickFiles(AcceptFromWildcard(m_wildCard).utf8_str(),
-                               HasFlag(wxFD_MULTIPLE), wxWASM_UPLOAD_DIR);
-if (!picked) return wxID_CANCEL;
+```
+guard 1  only dirs whose newest file is older than the cutoff
+         (a live session keeps appending its log, so it can never look stale)
+guard 2  never remove the highest-numbered slot
+         (the allocator only moves forward, so that is where a new session lands)
 ```
 
-`wxWasmPickFiles` opens the **browser native file chooser**. No synthetic event can
-put a file into it — the browser requires a genuine user gesture plus a real selection.
+### Dry-run results inside the container
 
-So there is a hard boundary:
+```
+slots present: 21, highest s000021
 
-| Step | Automatable |
+cutoff 0 days (aggressive - everything idle counts as stale)
+  would remove s000015 .. s000020
+  keep s000021 (highest slot, allocator will resume here)
+  cutoff=0d removed=20 kept=1
+
+cutoff 7 days (the intended setting)
+  keep s000021 (highest slot)
+  cutoff=7d removed=0 kept=21
+
+slots present after both dry-runs: 21    <- nothing was touched
+```
+
+Three things this shows:
+
+| Property | Evidence |
 |---|---|
-| open the app, drive menus and dialogs | yes — done, six clicks |
-| click 文件 → 打开, reach the picker | yes |
-| choose a file in the picker | **no — needs a person** |
-| slice, export G-code | yes, once a model is loaded |
+| it can delete when it should | 0-day run selected 20 |
+| it refuses the slot in use | s000021 kept in both runs |
+| dry-run really is dry | count unchanged at 21 |
 
-I prepared the thing that makes the human step one click: a 20 mm cube is now served
-at `/testmodel/cube20.stl` (1309 bytes, HTTP 200), so anyone testing can download it
-and pick it immediately.
+The 7-day run removing nothing is the correct answer today, because every directory
+here is hours old.
 
-### Why this is worth recording rather than working around
+## Why it stays dry-run-only for now
 
-I could have faked a model by calling internals. That would prove nothing about the
-path a user takes, and it would hide the real question — whether the picker works at
-all. **The honest statement is: the flow is automated up to the file chooser, and one
-human click is needed from there.**
+Wiring it into the entrypoint is a one-line change, but the failure mode is losing a
+visitor session mid-use, and the benefit today is 636 KB. The script is committed and
+tested; enabling it is a decision for when the accumulation actually matters, and the
+numbers in SESSION-DIRS.md are the baseline to judge that against.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done — interactive, wizard completed |
+| web BambuStudio on 211 | done |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 core commands |
-| multi-account isolation | done, deployed |
-| low memory | done, 66 MiB idle |
-| CI -> Docker image | done |
+| multi-account isolation | done, deployed, verified with live sessions |
+| low memory | done — 30 connections left memory unchanged at 71.71 MiB |
+| CI -> Docker image | done, auto-built; deploys now self-prune images |
 | mount-free delivery | done, rehearsed |
-| slice engine | present; a slice needs one human file-pick |
-| login | flow reaches the printer step; app asks for cloud and fails on the stock stub |
+| session dirs | measured; pruner written and proven, not yet enabled |
+| login | flow reaches the printer step; ticket shape verified |
+| **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next Action
 Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
 
 ## BLOCKED
-Two human steps, both one click: choosing a model file, and signing in with a real account.
+Real account sign-in, and one human file-pick to exercise slicing.
