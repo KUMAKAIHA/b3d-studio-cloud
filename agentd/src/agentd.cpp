@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <signal.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -674,9 +675,28 @@ int main(int argc, char** argv) {
     if (listen(ls, 128) < 0) { LOG("listen: %s", strerror(errno)); return 1; }
     LOG("listening");
 
-    // reap
-    std::thread([] {
-        for (;;) { int st; pid_t p = waitpid(-1, &st, 0); if (p < 0) break; }
+    // Reap children. The previous version called waitpid(-1, ..., 0) — blocking
+    // with no children yet — which returns -1/EINTR immediately and killed the
+    // loop, so every later session child stayed defunct (observed: 3 zombies).
+    // SIGCHLD + WNOHANG is the right shape.
+    sigset_t chld_set;
+    sigemptyset(&chld_set);
+    sigaddset(&chld_set, SIGCHLD);
+    // sigwait only sees signals that are BLOCKED in every thread. Block it before
+    // any thread exists so the reaper owns it exclusively.
+    pthread_sigmask(SIG_BLOCK, &chld_set, nullptr);
+    std::thread([chld_set] {
+        sigset_t set = chld_set;
+        for (;;) {
+            // Block until at least one child changes state, then drain them all.
+            int sig = 0;
+            sigwait(&set, &sig);
+            for (;;) {
+                int st = 0;
+                pid_t p = waitpid(-1, &st, WNOHANG);
+                if (p <= 0) break;      // 0 = more running children, -1 = none
+            }
+        }
     }).detach();
 
     int seq = 0;
