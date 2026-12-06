@@ -738,9 +738,29 @@ int main(int argc, char** argv) {
     for (;;) {
         int fd = accept(ls, nullptr, nullptr);
         if (fd < 0) { if (errno == EINTR) continue; break; }
-        ++seq;
+        // seq restarts at 1 every boot, but the agents volume persists - so the next
+        // number usually points at a directory a PREVIOUS visitor used. Reusing it
+        // would hand the new visitor the old one's session (including a signed-in
+        // token), which breaks the one guarantee this design makes. Pick a number
+        // whose directory is missing or empty, and clear it before use.
         char dir[512];
-        snprintf(dir, sizeof dir, "%s/s%06d", cfg_root.c_str(), seq);
+        for (;;) {
+            ++seq;
+            snprintf(dir, sizeof dir, "%s/s%06d", cfg_root.c_str(), seq);
+            DIR *d = opendir(dir);
+            if (!d) break;                       // does not exist: free
+            bool occupied = false;
+            while (struct dirent *e = readdir(d)) {
+                if (e->d_name[0] != '.') { occupied = true; break; }
+            }
+            closedir(d);
+            if (!occupied) break;                // exists but empty: free
+            if (seq > 999999) {                  // give up rather than reuse someone's
+                LOG("no free session slot below 1000000; refusing to reuse one");
+                close(fd);
+                continue;
+            }
+        }
 
         // Optional seed: a config directory produced by a real BambuStudio sign-in.
         // The plugin keeps its session token inside set_config_dir(), so copying a
