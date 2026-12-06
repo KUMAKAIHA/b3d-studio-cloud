@@ -50,6 +50,11 @@
   }
 
   function socket() {
+    // Do NOT open this at load time. The wasm bridge owns a socket to the same
+    // gateway, and the gateway forks one agentd child PER CONNECTION - so an
+    // eagerly-opened second socket doubles the memory per user for nothing.
+    // Measured: one page load held 2 agentd processes before this change.
+    // Now the connection is made only when a command actually needs it.
     if (ws && (open || ws.readyState === 0)) return ws;
     try { ws = new WebSocket(CLOUD_URL); } catch (e) { return null; }
     ws.onopen = function () { open = true; log('cloud connected'); };
@@ -167,6 +172,6 @@
   window.b3dCloudVersion = function () { return call('version', '', 8000); };
   window.b3dCloudHost = function () { return call('host', '', 8000); };
 
-  socket();
-  log('login bridge ready ->', CLOUD_URL);
+  // No socket() here on purpose - see socket(). The bridge connects on first use.
+  log('login bridge ready (lazy) ->', CLOUD_URL);
 })();
