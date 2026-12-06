@@ -1,96 +1,68 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 03:10 CST
+Updated: 2026-12-07 03:15 CST
 
-## MILESTONE: official BambuStudio GUI runs in a browser on 211
+## MILESTONE 7: browser reaches the official plugin over wss
 
-Real Chrome 158, headless, no VNC, no streaming:
-
-```
-goto https://192.168.100.211:8100/
-t=2s  {"n":2,"vis":"block"}          <- canvas visible
-FINAL {"n":37,"t":"未命名"}
-READY=yes
-```
-
-Screenshot `b3dshot/slicer-settled.png`: the actual BambuStudio chrome — 文件 / 准备 /
-预览 / 设备 tabs, 校准 button, 配置向导 dialog. Chinese UI, 37 canvases.
-
-## The blocker that cost the most, and its root cause
+Probe executed **inside the page** (real Chrome 158, real TLS, real nginx), not in Node:
 
 ```
-DataCloneError: Failed to execute 'postMessage' on 'Worker':
-SharedArrayBuffer transfer requires self.crossOriginIsolated.
+{"type":"gateway","event":"connected","session":"dd308c93-125c-4a25-927f-9196b3b58da0"}
+{"type":"event","name":"ready","payload":"02.09.02.50"}
+{"type":"reply","id":"1","status":"ok","payload":"02.09.02.50"}          <- plugin version
+{"type":"reply","id":"2","status":"ok","payload":"0"}                   <- is_login
+{"type":"reply","id":"3","status":"ok","payload":"https://bambulab.cn"} <- cloud host
+{"type":"reply","id":"4","status":"ok","payload":"0"}                   <- server_connected
 ```
 
-Chased through: COOP/COEP headers present on every MIME type -> still false ->
-wrote `t-isolation.html` to probe directly ->
-**`page.crossOriginIsolated=false` over http, `true` over https, same headers.**
+The path is now complete on the server side:
 
-**Root cause: `crossOriginIsolated` only exists in a SECURE CONTEXT. `http://<lan-ip>`
-is not one.** No header combination can fix plain HTTP. HTTPS is mandatory.
-
-Verified after TLS:
 ```
-page.crossOriginIsolated=true
-blobWorker={"coi":true,...}
-blobSabTransfer=OK
+browser --wss--> nginx /cloud --http--> gateway:8200 --unix--> agentd child
+                                                                  |
+                                                    libbambu_networking.so
+                                                                  |
+                                                          api.bambulab.cn
 ```
 
-## Live deployment on 192.168.100.211
+## Live services on 211
 
-| Item | Value |
+| Unit | State |
 |---|---|
-| URL | `https://192.168.100.211:8100/` |
-| Plain-http redirect | `http://192.168.100.211:8101/` -> 301 |
-| Cert | self-signed, SAN `IP:192.168.100.211`, 10 years, `/etc/nginx/b3d-tls/` |
-| Bundle | `/opt/b3d/www` — 432 MB (wasm 64 MB, data 387 MB, js 1.2 MB) |
-| Headers | COOP same-origin, COEP require-corp, CORP cross-origin on every route |
-| plugin | `/opt/b3d/plugin/*.so` + `resources/cert/` |
-| agentd | `/opt/b3dgoal/src/agentd/agentd` — socket `/run/b3d/agentd.sock` |
+| `b3d-agentd.service` | active — plugin host, socket `/run/b3d/agentd.sock` |
+| `b3d-gateway.service` | active — ws gateway on `127.0.0.1:8200` |
+| nginx `/cloud` | wss -> gateway, `proxy_read_timeout 3600s` |
+| nginx `/bambu-api/` | same-origin proxy to `api.bambulab.cn` |
+| site | `https://192.168.100.211:8100/` |
 
-## Newest evidence (wizard run, full console captured)
+## Verified this round
 
-The GUI is not merely rendering, it is running the app: presets loaded and selected.
-```
-[Preset.cpp:3091] [default-preset] machine selects the built-in default preset
-  "Default Printer": ... (64 compatible, 0 visible)
-[Preset.cpp:3091] filament ... (0 compatible, 2247 visible)
-```
-265 process presets and 2247 filament presets are present and being resolved.
-
-What still shows "Downloading..." is the StatusPanel preset *sync*, and the exact
-source is now located: `StatusPanel.cpp:5385/5394` set that text while the
-system-preset sync runs. The sync is gated by
-`app_config->get("sync_system_preset") == "true"` (`GUI_App.cpp:1548`), which is
-on by default — so the app tries to reach Bambu's server before finishing first
-paint.
-
-Three concrete defects found in the same run:
-
-| Signal | Meaning |
+| Claim | Evidence |
 |---|---|
-| `ServiceWorker 404 wxwebview-sw.js` | **fixed** — the file was never copied; now served 200 |
-| `HandleStudio is not defined` | the wxWebView login page bridge is missing; the left pane posts login JSON to `window.postMessage` and nothing handles it |
-| `report consent failed http_code=0, Couldn't connect to server` | the page has no route to Bambu's API at all + the LAN-only stub has no cloud symbols (`can not find function bambu_network_connect_server` x ~20) |
+| Bambu API sends **no** CORS header | `curl -H 'Origin: ...'` -> `200`, no `access-control-allow-origin` |
+| API proxy returns real JSON | `287 bytes`, `slicer/plugins/cloud 02.09.02.50` |
+| Prefix proxy must use `^~` | plain prefix lost to the `\.(js|data)$` regex -> returned index.html |
+| ws gateway replies correctly | 4/4 replies, correct values |
+| in-page wss reaches the plugin | probe above |
+| `wxwebview-sw.js` 404 fixed | now `200`, `application/javascript` |
 
 ## Still open
 
-1. First-run wizard is stuck on "Downloading..." — it fetches presets from the
-   internet. Next: verify that download path from the browser, or pre-seed the
-   profile bundle so the wizard has nothing to fetch.
-2. Cloud login: agentd's ticket chain exists but only real tickets can prove it.
-   Wire browser -> agentd (`ticket_login`) so a real login flows through.
-3. wasm bridge: the page still uses the LAN-only stub, so no cloud symbols at all
-   (`can not find function bambu_network_connect_server` x ~20 in console).
-4. GitHub Actions producing the docker image.
+1. **wasm side does not use the bridge yet.** The page still runs the LAN-only stub;
+   `can not find function bambu_network_connect_server` x ~20 per boot. The bridge
+   exists and is proven, but the wasm build must call it. Requires a rebuild of
+   `lan_printer_agent.cpp` against the gateway protocol — the build tree is intact
+   at `/opt/b3dwork` (8926 objects), so this is an incremental relink.
+2. `HandleStudio is not defined` — the wxWebView login page handler is missing,
+   which is what the login UI posts to.
+3. GitHub Actions docker image.
 
 ## Roadmap
 1. [x] Official plugin located + downloaded
 2. [x] Headless load + fork/COW per-user isolation (+2.6 MB each)
 3. [x] agentd daemon, official init order, ticket chain
-4. [x] **GUI running in a real browser on 211 over HTTPS**
-5. [ ] First-run wizard unblocked (profiles)
-6. [ ] wasm -> agentd bridge, real cloud login
-7. [ ] GitHub Actions: wasm build + docker image
-8. [ ] Final verification
+4. [x] GUI running in a real browser on 211 over HTTPS
+5. [x] service-worker 404 fixed
+6. [x] **browser -> wss -> gateway -> agentd -> official plugin, verified in-page**
+7. [ ] wasm bridge actually used by the page (rebuild), real cloud login
+8. [ ] GitHub Actions docker image

@@ -1,0 +1,18 @@
+[Unit]
+Description=b3d cloud plugin host (official libbambu_networking.so)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=b3d
+RuntimeDirectoryMode=0755
+StateDirectory=b3d
+Environment=B3D_LOGFILE=/opt/b3d/log/agentd.log
+ExecStart=/opt/b3dgoal/src/agentd/agentd /run/b3d/agentd.sock /opt/b3d/plugin/libbambu_networking.so /var/lib/b3d/agents
+Restart=always
+RestartSec=2
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

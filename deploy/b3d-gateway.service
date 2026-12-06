@@ -1,0 +1,15 @@
+[Unit]
+Description=b3d websocket gateway (browser -> agentd)
+After=b3d-agentd.service
+Requires=b3d-agentd.service
+
+[Service]
+Type=simple
+Environment=PORT=8200
+Environment=AGENTD_SOCK=/run/b3d/agentd.sock
+ExecStart=/usr/bin/node /opt/b3d/gateway.mjs
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
