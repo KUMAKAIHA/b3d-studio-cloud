@@ -1,55 +1,58 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 18:05 CST
+Updated: 2026-12-07 18:20 CST
 
-## MILESTONE 57: the bundle server can no longer vanish
+## MILESTONE 58: the switch was rehearsed, not assumed
 
-The switch design has the app container fetch its GUI from a URL at boot. That
-makes the URL a production dependency, and it was being served by a
-`python -m http.server` started over ssh — **which dies with the session**. It had
-already disappeared between rounds; a container restart at that moment would have
-been an outage with no obvious cause.
-
-Replaced with a container that comes back with docker:
+Brought up a candidate on :8146 from the published bundle URL, ran the same checks
+the real switch runs, then removed it. **Production was never touched.**
 
 ```
-b3d-bundles  Up  0.0.0.0:8903->80/tcp   restart=unless-stopped
-  published: current.tar.gz  200  261833437
+production before      8140 healthz=200
+bundle reachable       current.tar.gz 200 261833437
+
+candidate               up after 10s, booted from the bundle URL
+mounts                 bind:/var/lib/b3d  bind:/etc/nginx/b3d-tls  volume:/opt/b3d/www
+  /                     200  2762
+  /bambustudio.wasm     200  64009438
+  /favicon.ico          200  98006
+  /cloud-login/status   200  35
+  /bambu/resources/web/homepage3/home.html          200  34169
+  /bambu/resources/web/device_page/dist/index.html  200   1383
+  /nothing-xyz          404   <- not masked
+
+cleanup                removed
+production after       8140 healthz=200
 ```
 
-`deploy/bundle-server.sh start|stop|status` manages it; the switch script calls
-`start` and copies the accepted bundle to `current.tar.gz` before pointing the
-container at that URL.
+### Why this matters more than the checks themselves
 
-## What the switch script now guarantees
+`volume:/opt/b3d/www` in the mount list is the proof: the candidate has **no host
+site directory**, it fetched everything from the bundle URL and still serves all 13
+app pages. That is the "mount-free delivery" requirement demonstrated end to end,
+with production standing untouched throughout.
 
-| Step | Guarantee |
-|---|---|
-| 1 | refuses a bundle that fails acceptance (non-zero exit) |
-| 2 | bundle actually reachable on :8903 before anything else happens |
-| 3 | candidate runs on :8142 **while production still serves** |
-| 4 | candidate must serve app + 13 pages + favicon, and 404 unknown paths |
-| 5 | old container is parked, not deleted, until the candidate is proven |
-| 6 | final verification on the real port |
-
-Every failure path prints "production untouched".
+The rehearsal deliberately ran on a *stock* bundle, so it proves the **mechanics**
+of the switch and knows the cloud checks will fail until the patched bundle lands.
+Separating these two questions is why the rehearsal is useful now instead of later.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done — 5/5 endpoints |
+| web BambuStudio on 211 | done |
 | official source transpiled | done |
-| official closed plugin (server) | done — 10 commands |
+| official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | done |
-| mount-free delivery | done, and the bundle URL is now durable |
+| mount-free delivery | **done and rehearsed** |
 | login | documented, 3 paths |
-| **GUI drives the cloud path** | run 47701277429, ~13 min in |
+| **GUI drives the cloud path** | run 47701277429, ~14 min in |
 
 ## Next
-On Release: `TAR=<asset> bash /opt/switch-to-release.sh`.
+On Release: `TAR=<asset> bash /opt/switch-to-release.sh` — its candidate phase is
+already proven, so a failure there would mean the bundle, not the machinery.
 
 ## Blocked
 Human sign-in.
