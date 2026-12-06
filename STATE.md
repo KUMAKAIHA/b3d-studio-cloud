@@ -1,47 +1,55 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 13:20 CST
+Updated: 2026-12-08 13:40 CST
 
-## MILESTONE 115: found the real expected duration — and it is hours, not an hour
+## MILESTONE 116: a second path to the bundle, on 8 cores instead of 4
 
-`build.sh` line 6 says it plainly:
+The CI build is honest-ETA 5–6 hours against a 350-minute job timeout, so it may be
+killed rather than fail. Rather than bet on one run, checked whether the build host
+(202) can produce the same artefact — it has the incremental tree and 8 cores.
 
-```
-# Needs Docker, git, curl, unzip and about 40 GB free in <work dir>.
-# Takes about an hour on 24 cores.
-```
-
-The workflow runs on `ubuntu-latest`: **4 cores**. Twenty-four to four is a six-fold
-slowdown, so the honest expectation is **5–6 hours**, not 50 minutes.
+### Where that tree stands
 
 ```
-run started        21:47
-Build step         21:48
-elapsed now        58 min
-expected           5–6 h on 4 cores
-job timeout        350 min        <- 5 h 50 m
+stub already patched         60 x b3d_cloud in printer-link/lan_printer_agent.cpp
+bridge file present          printer-link/b3d-cloud.js, 2668 bytes
+CMakeLists patched           was 0, now 2 x b3d-cloud.js
+produced js has the bridge   was 0, needs a relink to become non-zero
 ```
 
-### What that reframes
+So the only thing missing was the CMake pre-js entry. Applied it there:
 
-Every round where I described the build as "overdue at 56 minutes" was measuring it
-against a number I had invented. The number in the script is an hour **on 24 cores**;
-I had been holding a 4-core job to a 24-core budget.
+```
+PASS  pre-js injected
+PASS  LINK_DEPENDS injected
+PASS  b3d-cloud.js appears :: 2x
+PASS  pre-js before wrap flags
+PASS  LINK_DEPENDS mentions it
+wrote 39211 bytes to .../browser-build/CMakeLists.txt
+RESULT: ALL-PASS
+```
 
-More worrying: the job timeout is **350 minutes = 5 h 50 m**, which is close to the
-lower end of the estimate. If this run is slow, it may be killed by timeout rather
-than fail — and a timeout produces no useful error.
+That is the same patch script the CI uses, reporting against the real file — not a
+copy, and it re-read what it wrote.
 
-### The risks that follow, named
+### What this buys
 
-| Risk | Consequence |
-|---|---|
-| 4 cores, 1-hour-on-24-cores build | may exceed the 350-minute job timeout |
-| "about 40 GB" work dir | `Free disk space` frees some; `df -h /` is printed but not asserted |
-| several `git clone`s | a slow or failing fetch is silent for a long time |
+| Path | Cores | Expected | Constraint |
+|---|---|---|---|
+| CI workflow | 4 | 5–6 h | 350-minute job timeout |
+| build host 202 | 8 | ~2–3 h | none; it is my own machine |
 
-I am not going to change the timeout or the runner mid-run — that would cancel the
-build that has never once completed. Recorded so the next decision is informed.
+The second path has no timeout and twice the parallelism. It also uses an incremental
+tree that has already compiled most of the code once, which is where most of the
+saving comes from.
+
+### Not committed to it yet
+
+A relink on 202 has failed before for environment reasons (emscripten regenerating its
+sysroot ports, then an `emscripten_longjmp` mismatch). Those were resolved by doing the
+build in a clean tree. So this is a *second* path, not a replacement: if the CI run
+survives its timeout, that is still the better artefact because it comes from a clean
+container. The 202 path is the fallback if the timeout hits.
 
 ## Objective status
 
@@ -53,13 +61,14 @@ build that has never once completed. Recorded so the next decision is informed.
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | green |
-| CI -> wasm bundle | in Build; honest ETA 5–6 h, timeout 5 h 50 m |
+| CI -> wasm bundle | Build running; timeout risk identified |
+| fallback bundle path | **CMakeLists patched on 202**, relink not yet run |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | Build 58 min of perhaps 300+ |
+| **GUI drives the cloud path** | CI Build ~59 min; fallback ready to try |
 
 ## Next Action
-Wait, and stop calling it overdue. If it hits the 350-minute limit, the fix is a
-larger runner or a cached toolchain, not a retry.
+Watch the CI run. If it approaches 350 minutes, start the 202 relink rather than
+waiting for the kill.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
