@@ -1,57 +1,45 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 11:15 CST
+Updated: 2026-12-08 11:35 CST
 
-## MILESTONE 107: my new smoke test failed a correct image — reproduced and fixed
+## MILESTONE 108: acceptance required two of the four files the bundle ships
 
-CI went red on `0fa6921`, at the `Smoke test the image` step. Build and push had
-**succeeded**; only my new assertions failed.
-
-### Reproduced by hand instead of guessing
-
-Ran the same three checks against the current image on the host:
+`wasm.yml` packages four files for the app to load:
 
 ```
-=== check 1: nginx -t ===
-  test is successful    rc=0
-=== check 2: state stays running for 20s ===
-  final state: running
-=== check 3: the three endpoints ===
-  /                      -> 403
-  /bambustudio.wasm      -> 404
-  /cloud-login/status    -> 200
+site/index.html
+site/bambustudio.js
+site/bambustudio.wasm
+site/bambustudio.data
 ```
 
-### The mistake
+`accept-release.sh` hard-failed on only two of them: `bambustudio.wasm` and
+`bambustudio.js`. A bundle missing `.data` or `index.html` would have passed the file
+gate and failed later, in the browser, as a blank page.
 
-The image **does not contain the GUI**. `bambustudio.wasm` and `index.html` arrive from
-a Release asset or a bind mount — that is the whole point of the mount-free delivery
-work. Asserting `/` and `/bambustudio.wasm` in a bare `docker run` fails on a perfectly
-correct image.
+Now all four are required. Verified against the rollback bundle:
 
-I wrote the check by thinking "these are the important endpoints", not by asking "what
-does this artefact actually contain".
+```
+=== unpack ===
+  wasm 64009438 bytes
+  js   1204282 bytes
 
-### Fixed to assert what the image owns
+=== 1..3 patched stub / bridge ===          FAIL  (stock bundle, expected)
+=== 4   b3d_lan_incoming export ===         PASS
+=== 5   resources/web: 16 pages
 
-```sh
-for p in /cloud-login/status /healthz; do  ... must be 200
-nf=$(curl -sk .../nothing-xyz);  must be 404      # 404s are real, not the app shell
+rc=2
 ```
 
-Both values verified by hand first (`200`, `200`, `404`), then the workflow changed.
-CI on `71c5774`: **success**.
+The file gate passed; the cloud gate correctly refused. That is the intended split:
+a complete-but-stock bundle is NOT READY, not a broken file list.
 
-### The pattern that keeps repeating
+### The general shape of this one
 
-| round | check I wrote | why it was wrong |
-|---|---|---|
-| 14 | `try_files ... /index.html =404` | invalid directive placement |
-| 101 | `if (!-S ...)` in nginx | no such test |
-| 107 | assert `/` and wasm in a bare image | the image does not ship them |
-
-All three are **a check whose wrongness was only visible by running it**. The habit that
-works: run the new check against a known-good target before trusting it.
+The packaging step and the acceptance step are two descriptions of the same artefact,
+and they had drifted: four files produced, two required. Nothing compared them, so the
+gap was invisible. Now the acceptance list matches the packaging list, and the comment
+in the script says where to look if one changes.
 
 ## Objective status
 
@@ -62,14 +50,13 @@ works: run the new check against a known-good target before trusting it.
 | official closed plugin (server) | done |
 | multi-account isolation | done |
 | low memory | done |
-| CI -> Docker image | **green again**, and the smoke test is correct now |
-| mount-free delivery | done |
-| documentation | accepted against itself, 16/16 |
+| CI -> Docker image | green; smoke test asserts what the image owns |
+| acceptance of a bundle | now requires everything the bundle ships |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | wasm Build was at ~48 min |
+| **GUI drives the cloud path** | wasm Build ~52 min, still running |
 
 ## Next Action
-Check the wasm run; on Release, `switch-to-release.sh` then `accept-b3dcloud.sh`.
+Wait for the wasm Release; then `switch-to-release.sh` and `accept-b3dcloud.sh`.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
