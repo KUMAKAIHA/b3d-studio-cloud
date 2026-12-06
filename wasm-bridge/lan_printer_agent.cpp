@@ -401,9 +401,15 @@ static CloudAgent *ensure_cloud()
 // int (*)(void*, std::string*) with the result written back through the pointer.
 extern "C" int b3d_cloud_request_bind_ticket(void *, std::string *ticket)
 {
-    std::string t = cloud_call("bind_ticket", "", 20000);
-    if (t.empty()) return -1;
-    if (ticket) *ticket = t;
+    // agentd answers with "<rc>\t<ticket>" (agentd.cpp:629), not just the ticket.
+    // Assigning the whole string would hand the app "0\tsometicket" and it would
+    // build a sign-in URL with that in it. Parse both fields.
+    std::string r = cloud_call("bind_ticket", "", 20000);
+    if (r.empty()) return -1;
+    size_t tab = r.find('\t');
+    int rc = tab == std::string::npos ? std::atoi(r.c_str()) : std::atoi(r.substr(0, tab).c_str());
+    if (rc != 0) return rc;
+    if (ticket) *ticket = tab == std::string::npos ? std::string() : r.substr(tab + 1);
     return 0;
 }
 
