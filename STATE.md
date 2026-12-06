@@ -1,43 +1,46 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 11:50 CST
+Updated: 2026-12-08 12:05 CST
 
-## MILESTONE 109: the switch was proven to refuse, not just written to refuse
+## MILESTONE 110: I invalidated a build I had just promised not to touch
 
-Ran `switch-to-release.sh` against a bundle that is genuinely NOT READY:
+Last round I wrote "do not touch wasm-bridge/ or wasm.yml until the build finishes".
+This round I edited `wasm.yml` to turn three `grep -c` calls into assertions — a real
+improvement, and exactly the thing I had said I would not do.
+
+### What saved it was asking what the change touches
 
 ```
-=== 1. acceptance on the bundle ===
-  FAIL  b3d_cloud symbols (got 0, want >0)
-  FAIL  B3DCloud defined (got 0, want >0)
-  FAIL  socket path present (got 0, want >0)
-  PASS  b3d_lan_incoming export (1)
-
-RESULT: NOT READY (3 failed, 1 passed)
-ABORT: bundle failed acceptance
-production untouched.
-
-real_rc=2
-candidate started: 0        <- it never even tried
+Build        started 21:48:38, running ~54 min
+Overlay our wasm patches   completed  21:48:38   <- already past
+my change  ed3f908  touches only the verification block
 ```
 
-Four things established at once:
+The overlay step had already run. Tightening a check that runs **before** Build cannot
+change what Build produces. So the running build was fine — the tool calling it STALE
+was the thing that was wrong.
 
-| Property | Evidence |
-|---|---|
-| acceptance failures stop the switch | `ABORT`, `real_rc=2` |
-| it stops *before* doing anything | `candidate on` appears 0 times |
-| production is genuinely untouched | `Up 9 minutes (healthy)`, `healthz=200` both before and after |
-| the message says so | `production untouched.` |
+### The tool was too blunt, in both directions
 
-The distinction matters: "the script has an `|| fail` on that line" is a reading of the
-code; "it refused, exited 2, and never created a candidate" is a measurement.
+| Version | Behaviour | Problem |
+|---|---|---|
+| counted `wasm.yml` | flagged this build stale | false positive: verification edit |
+| excluded `wasm.yml` | said SYNC | false negative: a packaging edit would go unnoticed |
 
-### Why test the refusal of a tool you hope to use
+Now it does both jobs: strict on `wasm-bridge/` (the actual source overlay), and an
+advisory note when `wasm.yml` moved:
 
-This is the gate between a built artefact and the live site. If it silently continued
-after a failed acceptance, the next bad bundle would go straight to production and I
-would learn about it from a blank page. A gate nobody has watched close is a hypothesis.
+```
+== wasm bundle ==
+   SYNC: HEAD is ahead, but nothing in that range affects this artefact
+
+NOTE: wasm.yml changed since that build. If the change touches the overlay or
+      packaging steps the bundle differs; if it only tightens a check, it does not:
+        ed3f908 test(ci): the overlay verification ...
+```
+
+That is the shape a gate should have when the distinction is genuinely ambiguous:
+report the fact, do not decide for the reader.
 
 ## Objective status
 
@@ -49,13 +52,12 @@ would learn about it from a blank page. A gate nobody has watched close is a hyp
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | green |
-| switch gate | **refusal measured**, not assumed |
+| overlay verification | now asserts instead of counting |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | wasm Build ~53 min, still running |
+| **GUI drives the cloud path** | Build ~54 min, still valid |
 
 ## Next Action
-Wait for the wasm Release. Then the switch will run for real and, if the bundle is
-READY, replace production on its own evidence.
+Wait for the wasm Release. Do not edit wasm.yml or wasm-bridge/ again.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
