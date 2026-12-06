@@ -1,66 +1,47 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 20:00 CST
+Updated: 2026-12-07 20:15 CST
 
-## MILESTONE 65: audited the whole class, found the one I missed
+## MILESTONE 66: caught a build that would have shipped known defects
 
-Defect 19 was "return success, do nothing". Rather than fixing that one setter, I
-listed every `extern "C"` cloud entry point and looked for the same shape:
-
-```
-grep 'extern "C"' lan_printer_agent.cpp | grep -i cloud
-```
-
-Found **one more** of the identical bug:
-
-```cpp
-b3d_cloud_set_server_err_fn  { if (g_cloud) ...; return 0; }   <- line 523
-```
-
-That is the 8th setter; last round I fixed the other seven and walked past this one.
-Now every setter uses `ensure_cloud()`; verified:
+The running build was on `bf1de89`. Four commits landed after it, all touching code
+that goes **into the wasm bundle**:
 
 ```
-any remaining "if (g_cloud)" in setters?  ->  none
+ wasm-bridge/b3d-cloud.js          | 59 +++++++++++++++++++++++++++----
+ wasm-bridge/lan_printer_agent.cpp | 31 +++++++++++++++------
 ```
 
-### The two no-ops, now labelled
+Those four are defects 17–20 — the pre-js throw, the dropped events, and the two
+callback-setter bugs. **A successful build of `bf1de89` would have produced a bundle
+carrying all four.**
 
-`b3d_cloud_ok0` / `ok1` return 0 unconditionally and are mapped to:
+Cancelled it and re-triggered on `17de565`:
 
-| bambu_network_* | Why a no-op is correct |
-|---|---|
-| `enable_multi_machine` | a UI preference the page already handles |
-| `set_user_selected_machine` | selection state the app tracks itself |
+```
+47701277429 @ bf1de89   cancelled (19 min in, superseded)
+47703574660 @ 17de565   in progress
+```
 
-Their names say "ok" rather than pretending to be handlers, and a comment now says
-so explicitly. A no-op that is *documented* is honest; one that looks like a handler
-is a trap for the next reader.
+Cancelling cost 19 minutes of a build that could not have been used. Finishing it
+would have cost the same 19 minutes **plus** a switch, a browser session, and a
+debugging round on defects I had already fixed in source.
 
-## The pattern this round targeted
+## The process failure behind it
 
-Three separate defects now come from one shape: **a function that reports success
-without doing the work.**
+I kept editing wasm sources while a wasm build was running. That is fine for the
+Docker image (1 minute) and wrong for a 50-minute artefact. Added
+`deploy/check-build-sync.sh`:
 
-| # | Where | How it lied |
-|---|---|---|
-| 14 | nginx `try_files` | 200 with the app shell for missing files |
-| 18 | pre-js `catch {}` | event dropped, no log |
-| 19 | callback setters | returns 0, stores nothing |
+```
+current HEAD: 17de565f3195
+latest wasm run: #47703574660  sha=17de565f3195  status=in_progress
+SYNC: the build is on the current commit
+```
 
-Searching for the *shape* rather than the instance is what found #20.
-
-## Defect count: 20
-
-| class | count |
-|---|---|
-| build plumbing | 5 |
-| wasm/page integration | 8 |
-| server runtime | 2 |
-| static serving | 2 |
-| release gate | 1 |
-| resource accounting | 1 |
-| pre-js robustness | 1 |
+It compares the newest run's sha with HEAD, and when they differ it prints the
+commits the artefact would miss plus the exact commands to fix it. Run it before
+waiting on any bundle.
 
 ## Objective status
 
@@ -74,10 +55,10 @@ Searching for the *shape* rather than the instance is what found #20.
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
 | login | path A tooling verifies state |
-| **GUI drives the cloud path** | run 47701277429, Build in progress |
+| **GUI drives the cloud path** | run 47703574660 |
 
 ## Next
-Release -> `TAR=<asset> bash /opt/switch-to-release.sh`.
+Wait for 47703574660 -> Release -> `switch-to-release.sh`.
 
 ## Blocked
 Human sign-in.
