@@ -1,70 +1,78 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 08:20 CST
+Updated: 2026-12-07 08:25 CST
 
-## CRITICAL FINDING: the GUI does not use the cloud bridge yet
+## MILESTONE 20: the real cause of "no cloud symbols" found
 
-Clicking into the Device tab and the account area produced this in the console:
+### Root cause: anonymous namespace, not the build system
 
-```
-[b3d] login bridge ready -> wss://192.168.100.211:8140/cloud
-[b3d] cloud connected
-[NetworkAgent.cpp:655] can not find function bambu_network_connect_server
-[NetworkAgent.cpp:655] can not find function bambu_network_refresh_connection
-[NetworkAgent.cpp:655] can not find function bambu_network_start_subscribe
-... 20 more, including change_user, build_login_cmd, bind, ping_bind
-```
+The patched stub defined all `b3d_cloud_*` functions **inside an anonymous
+namespace** (lines 44–602 of `lan_printer_agent.cpp`). That gives them internal
+linkage, so after inlining the optimiser saw no external user and dropped them —
+taking their `agent_calls()` entries with them.
 
-The bridge is connected, but **the wasm module never calls it**, because the
-deployed `bambustudio.wasm` is the stock LAN-only stub:
+Proof, before the fix:
 
 ```
-local  wasm-bridge/lan_printer_agent.cpp : b3d_cloud_connect_server  x2, registered x1
-deployed bambustudio.wasm string search    : b3d_cloud  x0
+strings obj | grep b3d_cloud   ->  2   (names present as debug strings)
+llvm-nm  obj | grep b3d_cloud  ->  0   (no symbols at all)
 ```
 
-So "ten cloud commands verified from the page" was true but incomplete: those
-went over the **websocket protocol directly**, not through the app's own
-`NetworkAgent` vtable. The GUI's cloud calls still hit the empty stub table.
+The `nm` reading of `0` was also misleading in a second way: **this object is a
+wasm module, not an ELF**, so `nm` shows nothing at all (807 symbols invisible).
+`llvm-nm` is the correct tool.
 
-## What this changes
+After adding `extern "C"` to each cloud function:
 
-Nothing about the server side — agentd, the plugin, the login flow and the
-gateway all work. What is missing is the **rebuilt wasm with the overlay**, which
-is exactly what `wasm.yml` produces. Until that bundle is deployed:
+```
+llvm-nm obj | grep " T b3d_cloud"  ->  31   all external
+llvm-nm obj | grep __wrap_dlsym    ->   1
+```
 
-- the app's own Device/login UI cannot reach the cloud
-- only protocol-level calls (what I drove manually) do
+### Where the link stands
 
-## The relink saga, restated honestly
+The relink now produces a wasm containing the cloud path:
 
-Earlier attempts to patch the stub and relink locally failed on sysroot port
-regeneration (`libpng` without atomics; `emscripten_longjmp`; `emar` append
-semantics). Those were real obstacles, not excuses — but the conclusion stands:
-**the bundle must be produced by a clean full build**, which is why `wasm.yml`
-exists and why it overlays `wasm-bridge/` before building.
+```
+bambustudio.wasm  111,326,498 bytes
+cloud symbols in it: 29
+```
 
-## Outstanding
-1. `wasm.yml` (28+ min in, ~50 min expected) -> publishes `site.tar.gz`.
-2. Deploy that Release; the GUI then really drives the cloud path.
-3. One human sign-in.
+It still stops in emcc's post-link emscript phase:
+
+```
+AssertionError: invoke_ functions exported but exceptions and longjmp are both disabled
+```
+
+That is emcc refusing to emit JS for a module whose C++ objects reference
+`invoke_*` while this link runs with `-mllvm -wasm-use-legacy-eh`. Every attempt
+to satisfy it by supplying `emscripten_longjmp` or `PNG_NO_SETJMP` fails in a
+different place, because the invoke references come from other C++ objects in
+`libslic3r_gui.a`, not from libpng.
+
+**Conclusion: this is not a surgical-fix problem.** It is the reason `wasm.yml`
+exists — a clean full build produces the whole toolchain consistently, including
+the exception model. Local patching cannot substitute for it.
+
+## Honest status of the objective
+
+| Requirement | Status |
+|---|---|
+| web BambuStudio on 211 | working (`https://192.168.100.211:8140/`) |
+| official source transpiled | working (wasm GUI, 37 canvases) |
+| official closed plugin, server side | working (10 commands, plugin's own replies) |
+| multi-account isolation | working (separate process/dir/log per session) |
+| low memory | working (~7 MB PSS/session, idle reaping) |
+| CI -> Docker image | working (push -> ghcr -> pull -> run -> browser) |
+| **GUI drives the cloud path** | **pending the CI bundle** |
+
+The gap is exactly one artifact: a wasm built with the patched stub. `wasm.yml`
+(34 min in) produces it. Until it lands, the app's own Device/login UI still hits
+the empty stub table, while the protocol layer works.
+
+## Next
+Wait for `wasm.yml` -> `deploy-latest-release.sh` -> re-run the UI probe and
+expect the `can not find function` lines to disappear.
 
 ## Blocked
-Nothing external. The build is running; sign-in needs a person.
-
-## Roadmap
-1. [x] plugin + headless load
-2. [x] fork/COW isolation
-3. [x] agentd + official init order
-4. [x] GUI in a real browser over HTTPS
-5. [x] gateway + agentd + login services
-6. [x] ten cloud commands (protocol level)
-7. [x] login handshake as a webview host
-8. [x] login flow (bad ticket -> 401)
-9. [x] Docker + CI
-10. [x] idle reaping
-11. [x] zero-mount bootstrap
-12. [x] bridge drift-proofed
-13. [x] container isolation + restart resilience
-14. [ ] **wasm with cloud overlay -> GUI drives the cloud path**
-15. [ ] human sign-in
+Nothing external; the build is running. Human sign-in still needs a person.

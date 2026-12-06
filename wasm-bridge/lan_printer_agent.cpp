@@ -370,20 +370,25 @@ int  b3d_ft_fail_msg(FT_Handle *, void *) { return -3; }
 // Every one of these now forwards to the gateway. Where a call is genuinely
 // handled by the real plugin on the server, no local state is invented.
 
-bool        b3d_cloud_login(void *)            { return g_cloud && g_cloud->logged_in; }
-bool        b3d_cloud_srv_connected(void *)    { return g_cloud && g_cloud->server_connected; }
+// extern "C" is load-bearing, not cosmetic. Inside the anonymous namespace these
+// got internal linkage (_ZN12_GLOBAL__N_1...), so after inlining the optimiser
+// saw no external use and dropped them along with their agent_calls entries —
+// observed: the compiled object had 0 cloud symbols while the source clearly
+// defined them. A dlopen/dlsym table needs external symbols.
+extern "C" bool        b3d_cloud_login(void *)            { return g_cloud && g_cloud->logged_in; }
+extern "C" bool        b3d_cloud_srv_connected(void *)    { return g_cloud && g_cloud->server_connected; }
 
-std::string b3d_cloud_user_id(void *)          { return g_cloud ? g_cloud->user_id : std::string(); }
-std::string b3d_cloud_user_name(void *)        { return g_cloud ? g_cloud->user_name : std::string(); }
-std::string b3d_cloud_user_avatar(void *)      { return std::string(); }
-std::string b3d_cloud_user_nickname(void *)    { return std::string(); }
+extern "C" std::string b3d_cloud_user_id(void *)          { return g_cloud ? g_cloud->user_id : std::string(); }
+extern "C" std::string b3d_cloud_user_name(void *)        { return g_cloud ? g_cloud->user_name : std::string(); }
+extern "C" std::string b3d_cloud_user_avatar(void *)      { return std::string(); }
+extern "C" std::string b3d_cloud_user_nickname(void *)    { return std::string(); }
 
-std::string b3d_cloud_host(void *)
+extern "C" std::string b3d_cloud_host(void *)
 {
     std::string h = cloud_call("host", "", 4000);
     return h.empty() ? std::string("https://bambulab.cn") : h;
 }
-std::string b3d_cloud_version(void *)
+extern "C" std::string b3d_cloud_version(void *)
 {
     if (g_cloud && !g_cloud->version.empty() && g_cloud->version != "00.00.00.00")
         return g_cloud->version;
@@ -392,53 +397,53 @@ std::string b3d_cloud_version(void *)
     return v;
 }
 
-int b3d_cloud_start(void *)
+extern "C" int b3d_cloud_start(void *)
 {
     if (!g_cloud) g_cloud = new CloudAgent();
     cloud_send("start");
     return 0;
 }
-int b3d_cloud_connect_server(void *)
+extern "C" int b3d_cloud_connect_server(void *)
 {
     std::string r = cloud_call("connect_server", "", 15000);
     return r.empty() ? -1 : std::atoi(r.c_str());
 }
-int b3d_cloud_refresh(void *)
+extern "C" int b3d_cloud_refresh(void *)
 {
     std::string r = cloud_call("refresh_connection", "", 15000);
     return r.empty() ? -1 : std::atoi(r.c_str());
 }
-int b3d_cloud_subscribe(void *, std::string module)
+extern "C" int b3d_cloud_subscribe(void *, std::string module)
 {
     std::string r = cloud_call("start_subscribe", module);
     return r.empty() ? -1 : std::atoi(r.c_str());
 }
-int b3d_cloud_unsubscribe(void *, std::string module)
+extern "C" int b3d_cloud_unsubscribe(void *, std::string module)
 {
     std::string r = cloud_call("stop_subscribe", module);
     return r.empty() ? -1 : std::atoi(r.c_str());
 }
-int b3d_cloud_add_sub(void *, std::vector<std::string> list)
+extern "C" int b3d_cloud_add_sub(void *, std::vector<std::string> list)
 {
     std::string joined;
     for (size_t i = 0; i < list.size(); ++i) { if (i) joined += ','; joined += list[i]; }
     std::string r = cloud_call("add_subscribe", joined);
     return r.empty() ? -1 : std::atoi(r.c_str());
 }
-int b3d_cloud_del_sub(void *, std::vector<std::string> list)
+extern "C" int b3d_cloud_del_sub(void *, std::vector<std::string> list)
 {
     std::string joined;
     for (size_t i = 0; i < list.size(); ++i) { if (i) joined += ','; joined += list[i]; }
     std::string r = cloud_call("del_subscribe", joined);
     return r.empty() ? -1 : std::atoi(r.c_str());
 }
-int b3d_cloud_send(void *, std::string dev, std::string msg, int qos, int flag)
+extern "C" int b3d_cloud_send(void *, std::string dev, std::string msg, int qos, int flag)
 {
     std::string r = cloud_call("send_message",
         dev + "\t" + msg + "\t" + std::to_string(qos) + "\t" + std::to_string(flag));
     return r.empty() ? -1 : std::atoi(r.c_str());
 }
-int b3d_cloud_send_printer(void *, std::string dev, std::string msg, int qos, int flag)
+extern "C" int b3d_cloud_send_printer(void *, std::string dev, std::string msg, int qos, int flag)
 {
     std::string r = cloud_call("send_message_to_printer",
         dev + "\t" + msg + "\t" + std::to_string(qos) + "\t" + std::to_string(flag));
@@ -448,7 +453,7 @@ int b3d_cloud_send_printer(void *, std::string dev, std::string msg, int qos, in
 // Login: the browser already has the ticket (it is the one who talked to Bambu's
 // web login). Hand it to the server-side plugin, which finishes the token
 // exchange and signs in there. Nothing secret is stored in the tab.
-int b3d_cloud_change_user(void *, std::string user_info)
+extern "C" int b3d_cloud_change_user(void *, std::string user_info)
 {
     json j = json::parse(user_info, nullptr, false);
     if (j.is_discarded()) {
@@ -464,7 +469,7 @@ int b3d_cloud_change_user(void *, std::string user_info)
     cloud_send("change_user", user_info);
     return 0;
 }
-int b3d_cloud_user_logout(void *, bool request)
+extern "C" int b3d_cloud_user_logout(void *, bool request)
 {
     std::string r = cloud_call("logout", request ? "1" : "0");
     if (g_cloud) { g_cloud->logged_in = false; g_cloud->user_id.clear(); }
@@ -474,31 +479,31 @@ int b3d_cloud_user_logout(void *, bool request)
 // build_login_cmd is what the page calls to learn *who* is signed in. The real
 // plugin crashes here when signed out (verified: SIGSEGV on the server), so ask
 // the gateway and fall back to the official offline command.
-std::string b3d_cloud_login_cmd(void *)
+extern "C" std::string b3d_cloud_login_cmd(void *)
 {
     std::string r = cloud_call("login_cmd", "", 8000);
     if (!r.empty() && r.find("studio_userlogin") != std::string::npos) return r;
     if (g_cloud && !g_cloud->logged_in) return std::string("{\"command\":\"studio_useroffline\",\"sequence_id\":\"\"}");
     return r;
 }
-std::string b3d_cloud_logout_cmd(void *)
+extern "C" std::string b3d_cloud_logout_cmd(void *)
 {
     std::string r = cloud_call("logout_cmd", "", 8000);
     if (r.empty()) return std::string("{\"command\":\"studio_useroffline\",\"sequence_id\":\"\"}");
     return r;
 }
 
-int b3d_cloud_ok0(void *) { return 0; }
-int b3d_cloud_ok1(void *, bool) { return 0; }
+extern "C" int b3d_cloud_ok0(void *) { return 0; }
+extern "C" int b3d_cloud_ok1(void *, bool) { return 0; }
 
-int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn) { if (g_cloud) g_cloud->on_user_login = fn; return 0; }
-int b3d_cloud_set_printer_connected_fn(void *a, OnPrinterConnectedFn fn) { if (g_cloud) g_cloud->on_printer_connected = fn; return 0; }
-int b3d_cloud_set_server_connected_fn(void *a, OnServerConnectedFn fn) { if (g_cloud) g_cloud->on_server_connected = fn; return 0; }
-int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { if (g_cloud) g_cloud->on_http_error = fn; return 0; }
-int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { if (g_cloud) g_cloud->on_subscribe_failure = fn; return 0; }
-int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_message = fn; return 0; }
-int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_user_message = fn; return 0; }
-int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { if (g_cloud) g_cloud->on_server_err = fn; return 0; }
+extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn) { if (g_cloud) g_cloud->on_user_login = fn; return 0; }
+extern "C" int b3d_cloud_set_printer_connected_fn(void *a, OnPrinterConnectedFn fn) { if (g_cloud) g_cloud->on_printer_connected = fn; return 0; }
+extern "C" int b3d_cloud_set_server_connected_fn(void *a, OnServerConnectedFn fn) { if (g_cloud) g_cloud->on_server_connected = fn; return 0; }
+extern "C" int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { if (g_cloud) g_cloud->on_http_error = fn; return 0; }
+extern "C" int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { if (g_cloud) g_cloud->on_subscribe_failure = fn; return 0; }
+extern "C" int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_message = fn; return 0; }
+extern "C" int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_user_message = fn; return 0; }
+extern "C" int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { if (g_cloud) g_cloud->on_server_err = fn; return 0; }
 
 // The table NetworkAgent's dlsym look-ups read. Names not here are calls for the cloud: they stay unset, and
 // NetworkAgent.cpp's wrappers then return their "not supported" defaults. ft_* = the refusing tunnel above.
