@@ -1,70 +1,69 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 16:40 CST
+Updated: 2026-12-07 16:55 CST
 
-## MILESTONE 51: the repo is now usable by someone who is not me
+## MILESTONE 52: a single acceptance test, and it caught its own bug
 
-Two things were missing for that: an entry point that tells the truth, and a
-one-file deployment.
+`deploy/accept-b3dcloud.sh` gives one verdict on four independent checks:
 
-### README rewritten
+```
+asset sizes
+  js   1204282
+  wasm 64009438
 
-The old one predated almost every finding. It now leads with a table of what works
-**with the evidence for each line**, then states plainly what cannot work (the
-in-app login dialog) and links to the three alternatives. Someone reading it knows
-within a screen what they are getting.
+CHECK 1  B3DCloud in bambustudio.js     : 0
+CHECK 2  /cloud in bambustudio.js        : 0
+CHECK 3  b3d_cloud strings in wasm       : 0
+CHECK 4  login bridge served w/ notices  : 2
 
-### docker-compose.yml, validated on the target
-
-```sh
-docker compose -f docker-compose.yml config -q   ->  rc=0   (on 211)
+VERDICT: NOT-READY - stock stub or bridge missing
 ```
 
-Three volumes, each with a comment saying what it is for:
+**That is the correct baseline, not a failure.** The deployed bundle is the stock
+stub; the whole point of the build in flight is to change CHECK 1–3 to non-zero.
+CHECK 4 = 2 confirms the login bridge updates did land, so the script is not
+uniformly reporting zero.
 
-| Volume | Holds |
-|---|---|
-| `./site` | the GUI bundle (anonymous volume when `B3D_SITE_URL` is set) |
-| `./agents` | per-session plugin state — the only place credentials live |
-| `./tls` | TLS material, generated if absent |
+### The bug it had first
 
-Healthcheck included, so `docker compose up -d` gives a container that reports
-healthy rather than one you have to poke.
+The initial version fetched the wasm over HTTP with a 2 MB cap and reported
+"no symbols". A 64 MB module can place its strings anywhere, so that check would
+have **passed a correct bundle as broken**. Fixed by scanning the whole file on the
+server instead of streaming a prefix.
 
-## Documentation index
+Worth recording because it is the same class as the nginx `try_files` mistake:
+the check itself was wrong, and a wrong check is worse than no check — it sends you
+looking in the wrong place.
 
-| File | Answers |
-|---|---|
-| README.md | what this is, what works, how to deploy |
-| ARCHITECTURE.md | how the pieces fit |
-| BRIDGE-CONTRACT.md | the wasm↔page contract, 8 points each tied to a defect |
-| LOGIN-LIMIT.md | why the in-app dialog cannot work |
-| HOW-TO-SIGN-IN.md | three paths with tradeoffs |
-| TLS.md | why HTTPS is mandatory, cert options |
-| STATE.md | status and next action |
+## Where the objective stands
 
-## Objective status
+| Requirement | Status | Evidence |
+|---|---|---|
+| web BambuStudio on 211 | done | 4/4 endpoints 200, 13/13 app pages |
+| official source transpiled | done | wasm GUI, 37 canvases |
+| official closed plugin (server) | done | 10 commands, plugin's own replies |
+| multi-account isolation | done | process/dir/log per session |
+| low memory | done | passive 0, active ~7 MB, idles back to 65 MiB |
+| CI -> Docker image | done | ghcr image live on 8140 |
+| mount-free delivery | done | anonymous volume only |
+| login | documented: 3 paths, A recommended | LOGIN-LIMIT.md |
+| **GUI drives the cloud path** | **the one open item** | needs CHECK 1–3 > 0 |
 
-| Requirement | Status |
-|---|---|
-| web BambuStudio on 211 | done — 4/4 endpoints, 13/13 app pages |
-| official source transpiled | done |
-| official closed plugin (server) | done — 10 commands |
-| multi-account isolation | done — per process/dir/log |
-| low memory | done — passive visitor 0, active ~7 MB, idles back |
-| CI -> Docker image | done |
-| mount-free delivery | done |
-| login | documented, 3 paths, A recommended |
-| GUI drives the cloud path | waiting — run 47701277429 |
+Everything except that last line is measured. That line depends on one artefact
+which is compiling right now.
 
 ## Build
 
 ```
-47701277429 @ bf1de89   Build running (~7 min in)
+47701277429 @ bf1de89
+  Overlay our wasm patches  success  21:03:29
+  Build                     running  ~8 min
+  packaging guard armed
 ```
 
 ## Next
-Release -> `switch-to-release.sh` -> `hasB3DCloud` flips to `"function"`.
+Release -> `switch-to-release.sh` -> re-run `accept-b3dcloud.sh`; CHECK 1–3 must
+be > 0 and the verdict READY.
 
 ## Blocked
-Human sign-in.
+Human sign-in (any of the three documented paths).
