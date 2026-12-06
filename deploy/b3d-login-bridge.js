@@ -85,6 +85,12 @@
     var w = 640, h = 820;
     var left = (screen.width - w) / 2, top = (screen.height - h) / 2;
     var url = host + '/sign-in';
+
+    // Clear any previous outcome first. Without this the poller reads the last
+    // attempt's phase on its first tick: a stale "failed" makes login abort
+    // instantly, and a stale "signed_in" reports success before anything happened.
+    try { fetch(location.origin + '/cloud-login/reset', { cache: 'no-store' }); } catch (e) {}
+
     var popup = window.open(url, 'b3d-signin',
       'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top);
     if (!popup) { log('popup blocked'); return null; }

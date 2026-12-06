@@ -110,6 +110,13 @@ const server = http.createServer(async (req, res) => {
     return json(res, ok ? 200 : 401, { result: ok ? 'success' : 'fail', detail: state.detail });
   }
 
+  // Starting a fresh login must clear a previous outcome, otherwise the page's
+  // poller sees last attempt's "failed" on its first tick and gives up instantly.
+  if (url.pathname === '/reset') {
+    state.phase = 'idle'; state.detail = ''; state.at = Date.now();
+    return json(res, 200, { ok: true });
+  }
+
   if (url.pathname === '/status') {
     return json(res, 200, { phase: state.phase, detail: state.detail, at: state.at });
   }
