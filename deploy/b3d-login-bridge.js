@@ -21,6 +21,24 @@
     try { console.log.apply(console, ['[b3d]'].concat([].slice.call(arguments))); } catch (e) {}
   }
 
+  // The app listens on wxWebView's script-message channel (GUI_App.cpp:6026 via
+  // wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED), and pages talk to it with
+  // window.wx.postMessage(...) - see resources/web/login/js/globalapi.js:276.
+  // A plain window.postMessage goes nowhere: the app never sees it, which is why an
+  // earlier probe posted user_ticket_login and produced no reaction at all.
+  function sendToApp(msg) {
+    try {
+      if (window.wx && typeof window.wx.postMessage === 'function') {
+        window.wx.postMessage(typeof msg === 'string' ? msg : JSON.stringify(msg));
+        return true;
+      }
+    } catch (e) { log('wx.postMessage failed', e && e.message); }
+    // Last resort only: if wx is absent nothing can reach the app, but a plain
+    // postMessage is harmless and some page code does listen for it.
+    try { window.postMessage(msg, '*'); } catch (e) {}
+    return false;
+  }
+
   // A banner the user can actually see. Console output is invisible to anyone who
   // is not debugging, and a login that silently does nothing looks like a broken
   // app. Called on every failure path, and on success.
@@ -94,17 +112,17 @@
     if (!payload || !payload.command) return;
     if (payload.command === 'get_localhost_url') {
       // Answer with our own callback origin; the login page uses it verbatim.
-      window.postMessage({
+      sendToApp({
         command: 'get_localhost_url',
         sequence_id: payload.sequence_id || '0',
         response: { base_url: location.origin + '/cloud-login' }
-      }, '*');
+      });
       return;
     }
     if (payload.command === 'get_login_info' || payload.command === 'user_login') {
       call('login_cmd', '', 8000).then(function (cmd) {
         if (!cmd) return;
-        try { window.postMessage(JSON.parse(cmd), '*'); }
+        try { sendToApp(JSON.parse(cmd)); }
         catch (e) { log('login_cmd not json'); }
       });
     }
@@ -141,8 +159,8 @@
           if (s.phase === 'signed_in') {
             clearInterval(t);
             notice('已登录拓竹云。', 'ok');
-            window.postMessage({ command: 'studio_userlogin', sequence_id: '10001',
-                                 data: { name: 'signed in' } }, '*');
+            sendToApp({ command: 'studio_userlogin', sequence_id: '10001',
+                        data: { name: 'signed in' } });
             log('signed in');
           } else if (s.phase === 'failed') {
             clearInterval(t);
@@ -170,11 +188,11 @@
   window.b3dCloudLogin = function (ticket) {
     if (!ticket) return Promise.resolve(false);
     try {
-      window.postMessage({
+      sendToApp({
         command: 'user_ticket_login',
         sequence_id: '10001',
         data: { ticket: String(ticket) }
-      }, '*');
+      });
     } catch (e) { return Promise.resolve(false); }
     notice('已把 ticket 交给应用，正在用官方插件完成登录…', 'info');
     // The app updates its own state; report what the plugin says, not what we wish.
