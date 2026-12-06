@@ -1,39 +1,55 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 20:30 CST
+Updated: 2026-12-07 20:50 CST
 
-## MILESTONE 67: the new check cried wolf on its own commit
+## MILESTONE 68: seeded sign-in is implemented and on its way into the image
 
-`check-build-sync.sh` compared the run sha with HEAD and listed changes under
-`deploy/` as build-invalidating. The moment I committed the check itself — into
-`deploy/` — it reported the running build as stale.
+`B3D_AGENT_SEED` copies a desktop sign-in's config directory into each new session
+at fork time. Session dirs are counter-assigned (`s%06d`) so they cannot be
+pre-populated; the copy has to happen when the fork happens.
 
-That is a check that would be ignored within a day. Narrowed to the paths that
-actually enter the bundle:
-
-```
-git log <run_sha>..HEAD -- wasm-bridge/ .github/workflows/wasm.yml
-```
-
-and when that range is empty it says so instead of raising an alarm:
-
-```
-current HEAD: dcc7adba147f
-latest wasm run: #47703574660  sha=17de565f3195  status=in_progress
-HEAD is ahead of the build; checking whether it matters:
-SYNC: the build predates ... but nothing in that range
-      affects the bundle (no wasm-bridge/ or wasm.yml changes).
-rc=0
+```cpp
+const char *seed = getenv("B3D_AGENT_SEED");
+if (seed && *seed && access(dir, F_OK) != 0) {
+    mkdir(dir, 0700);
+    int rc = system(("cp -a '" + seed + "/.' '" + dir + "/'").c_str());
+    LOG("session %d seeded from %s (rc=%d)", seq, seed, rc);
+}
 ```
 
-Also fixed the two verdict lines contradicting each other — it printed "OUT OF SYNC"
-and "SYNC" in the same run.
+Compiled successfully: `g++ -fsyntax-only` with the project include paths and
+`-DB3D_CLIENT_VERSION="test"` -> **errors=0**.
 
-### The general form
+### Confirmed it will actually reach the image
 
-A check whose false-positive rate is high enough gets ignored, and then it protects
-nothing. The first version would have fired on every commit that touched a deploy
-script — which is most of them. A gate has to be **narrow enough to be believed**.
+```
+Dockerfile:23  COPY agentd/ /opt/b3d/build/agentd/
+Dockerfile:25  RUN cd /opt/b3d/build/agentd && bash build.sh && install ... b3d-agentd
+```
+
+The whole `agentd/` tree is copied and compiled, so the change is in the build.
+Image run **47703856546** in progress.
+
+### The failure signal this gives you
+
+| Boot log | `b3dCloudStatus()` | Meaning |
+|---|---|---|
+| `session N seeded ... (rc=0)` | `true` | signed in |
+| `rc=0` | `false` | copy worked, the plugin rejected the token (likely a version mismatch) |
+| `rc!=0` | `false` | the config directory is wrong or unreadable |
+
+Three distinct states, distinguishable without guessing. That is the point of logging
+the copy result separately from asking the plugin.
+
+## Two things running at once, and why that is now safe
+
+| Artefact | Run | Takes | Contains |
+|---|---|---|---|
+| wasm bundle | 47703574660 | ~50 min | defects 17–20 fixed, no seed (not wasm code) |
+| docker image | 47703856546 | ~1 min | seed support, session dir refresh |
+
+`check-build-sync.sh` confirms the wasm run is still valid: nothing committed since
+its sha touches `wasm-bridge/` or `wasm.yml`.
 
 ## Objective status
 
@@ -44,14 +60,14 @@ script — which is most of them. A gate has to be **narrow enough to be believe
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, 4 concurrent sessions |
 | low memory | done, ~7 MB PSS |
-| CI -> Docker image | done |
+| CI -> Docker image | done; seed support building now |
 | mount-free delivery | done, rehearsed |
-| login | path A tooling verifies state |
-| **GUI drives the cloud path** | run 47703574660 @ 17de565, in sync |
+| login | seed implemented; B and C documented |
+| **GUI drives the cloud path** | run 47703574660 |
 
 ## Next
-Run finishes -> Release -> `TAR=<asset> bash /opt/switch-to-release.sh` ->
-`accept-b3dcloud.sh` must print READY.
+Wasm Release -> `switch-to-release.sh`; image done -> deploy -> `B3D_AGENT_SEED`
+can be tested with a real desktop session directory.
 
 ## Blocked
-Human sign-in.
+A signed-in desktop config directory (for path A) or a real ticket (for C).
