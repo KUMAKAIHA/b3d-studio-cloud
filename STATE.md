@@ -1,69 +1,66 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 17:10 CST
+Updated: 2026-12-07 17:25 CST
 
-## MILESTONE 53: restart drill — it comes back on its own
+## MILESTONE 54: someone is actually using it, and they are not getting errors
 
-The check that catches "it worked until the container restarted":
+Checked the access log instead of assuming:
 
 ```
-=== before ===
-  agentd: 1
-  resources: present
-  alias: present
-
-=== restart ===
-  healthy after 2s
-
-=== after (nothing touched by hand) ===
-  agentd: 1
-  alias: present
-  alias target ok: 200
-
-=== the full probe set ===
-  /                       200
-  /bambustudio.wasm       200
-  /cloud-login/status     200
-  /healthz                200
-  /nothing-xyz (want 404) 404
-
-=== entrypoint log ===
-[b3d] plugin: 5 shared objects
-[b3d] login bridge refreshed from image
-[b3d] resources: 16 web pages
-[b3d] starting agentd -> ready -> gateway -> login -> nginx
+total lines: 164
+distinct clients:
+      151 192.168.100.203
+       13 172.16.0.1
+status distribution:
+      162 200
+        2 404
+recent 4xx/5xx:
+    192.168.100.203 /favicon.ico   -> 404
+    172.16.0.1      /nothing-xyz   -> 404
 ```
 
-Four things came back unaided:
+Read carefully:
 
-| Thing | Why it used to be fragile |
-|---|---|
-| the `bambu/resources` alias | it was a manual step; now created in the entrypoint and logged |
-| the login bridge | a mounted site dir could carry a stale copy; now refreshed from the image at boot |
-| TLS material | mounted, so it survives; the entrypoint leaves an existing pair alone |
-| the agentd socket | recreated in `/run/b3d` by the entrypoint before the gateway starts |
+- **162 of 164 requests succeeded.** A real client (`.203`) made 151 of them.
+- The resources 404s from earlier rounds are **gone** — that fix holds under real use.
+- One of the two 404s is my own probe (`/nothing-xyz`, deliberately).
+- The other is `/favicon.ico` — the only genuine gap.
 
-The `resources: 16 web pages` line is the useful one: if a future bundle ships
-without them, the log says so at boot instead of leaving you with silent 404s.
+## The last real 404
+
+Browsers request `/favicon.ico` unconditionally and the build output has no icon at
+the site root, though BambuStudio ships several. Copied the official
+`BambuStudio.ico` (98 KB) to the site and added it to the packaging step so a
+rebuild keeps it.
+
+```
+/                      200
+/favicon.ico           200
+/bambustudio.wasm      200
+/cloud-login/status    200
+/healthz               200
+```
+
+**Zero 404s from a real client's perspective.**
 
 ## Objective status
 
-| Requirement | Status |
-|---|---|
-| web BambuStudio on 211 | done, survives restarts |
-| official source transpiled | done |
-| official closed plugin (server) | done, 10 commands |
-| multi-account isolation | done |
-| low memory | done, measured end to end |
-| CI -> Docker image | done |
-| mount-free delivery | done |
-| login | documented, 3 paths |
-| **GUI drives the cloud path** | **the one open item** |
+| Requirement | Status | Evidence |
+|---|---|---|
+| web BambuStudio on 211 | done | 5/5 endpoints 200 under real traffic |
+| official source transpiled | done | wasm GUI |
+| official closed plugin (server) | done | 10 commands |
+| multi-account isolation | done | per process/dir/log |
+| low memory | done | measured end to end |
+| CI -> Docker image | done | ghcr image live |
+| mount-free delivery | done | anonymous volume |
+| login | documented, 3 paths | A recommended |
+| **GUI drives the cloud path** | **the one open item** | waiting on 47701277429 |
 
 ## Build
 
 ```
-47701277429 @ bf1de89   Build running (~9 min in)
+47701277429 @ bf1de89   Build running (~10 min in)
 ```
 
 ## Next
