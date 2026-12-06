@@ -407,12 +407,9 @@ extern "C" std::string b3d_cloud_version(void *)
     return v;
 }
 
-extern "C" int b3d_cloud_start(void *)
-{
-    if (!g_cloud) g_cloud = new CloudAgent();
-    cloud_send("start");
-    return 0;
-}
+// NOTE: no b3d_cloud_start. The table maps bambu_network_start to b3d_start,
+// which already opens both the LAN link and the cloud socket; a separate entry
+// point here would be dead code that reads like it does something.
 extern "C" int b3d_cloud_connect_server(void *)
 {
     std::string r = cloud_call("connect_server", "", 15000);
