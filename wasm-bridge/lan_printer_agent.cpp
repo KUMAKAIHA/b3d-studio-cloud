@@ -395,6 +395,18 @@ static CloudAgent *ensure_cloud()
     return g_cloud;
 }
 
+// The app asks the agent for a bind ticket during the login flow. Without this
+// symbol get_network_function() logs "can not find function" and the flow stops -
+// observed in the browser console while testing the ticket path.
+// int (*)(void*, std::string*) with the result written back through the pointer.
+extern "C" int b3d_cloud_request_bind_ticket(void *, std::string *ticket)
+{
+    std::string t = cloud_call("bind_ticket", "", 20000);
+    if (t.empty()) return -1;
+    if (ticket) *ticket = t;
+    return 0;
+}
+
 extern "C" bool        b3d_cloud_login(void *)            { return g_cloud && g_cloud->logged_in; }
 extern "C" bool        b3d_cloud_srv_connected(void *)    { return g_cloud && g_cloud->server_connected; }
 
@@ -569,6 +581,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_nickname", (void *) &b3d_cloud_user_nickname},
         {"bambu_network_get_bambulab_host", (void *) &b3d_cloud_host},
         {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
+        {"bambu_network_request_bind_ticket", (void *) &b3d_cloud_request_bind_ticket},
         {"bambu_network_enable_multi_machine", (void *) &b3d_cloud_ok1},
         {"bambu_network_set_user_selected_machine", (void *) &b3d_cloud_ok0},
         {"bambu_network_connect_printer", (void *) &b3d_connect_printer},
