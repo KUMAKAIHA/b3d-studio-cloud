@@ -1,17 +1,15 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 02:40 CST
+Updated: 2026-12-07 02:41 CST
 
 ## Next Action
-1. Get a REAL ticket and prove `ticket_login` end-to-end. Real tickets arrive at
-   `https://bambulab.cn/...?ticket=<T>` (or via the studio login page at
-   `resources/web/login`). Feed one to `agentctl <sock> ticket_login <ticket>`.
-2. Investigate `connect_server` returning **-2 (ConnectFailed)** — that is the actual
-   blocker behind `get_my_token rc=-1 http=0`: the plugin's HTTP/MQTT stack never
-   comes up. Hypothesis: `set_queue_on_main_fn` is wired to run inline, but the
-   plugin expects a real main loop to pump its network thread.
+**Stop trying to fake a ticket.** Every cloud call we can reach without a real login
+returns the plugin's own "not usable yet" code, and we cannot tell "HTTP stack down"
+from "plugin rejected input locally" with synthetic input. The only decisive test is
+a real ticket. Therefore: build the browser→agentd login path (step 6) and let a
+real Bambu login flow through it.
 
-## Verified on 192.168.100.211 (live runs)
+## Verified on 192.168.100.211 (live runs, evidence collected)
 
 | Fact | Evidence |
 |---|---|
@@ -23,38 +21,35 @@ Updated: 2026-12-07 02:40 CST
 | fork+COW isolates users | own agent ptr, own host; **+2.6 MB RSS each** |
 | `build_login_cmd` segfaults pre-login | `err LOGIN_CMD_CRASHED`, daemon survives |
 | `build_logout_cmd` emits official JSON | `{"command":"studio_useroffline","sequence_id":"10001"}` |
-| agentd serves many sessions | unix socket + fork per connection, live test passes |
-| `set_cert_file` accepted | `-> 0` with `/opt/b3d/plugin/resources/cert` |
-| `set_extra_http_header` accepted | `-> 0`, generated slicer UUID logged |
+| `set_cert_file` accepted | `-> 0` |
+| `set_extra_http_header` accepted | `-> 0`, slicer UUID generated |
+| `ft_*` symbols all present | `probe_ft`: 7/7 YES, `ft_abi_version()=1` |
+| Plugin writes its own encrypted log | `debug_network_*.log.enc` grows 3856→4800 B |
+| Ticket login route exists in official code | `HttpServer.cpp: TicketLoginTask::perform_sync` |
+| Official token chain | `ticket → get_my_token → accessToken → get_my_profile → login_info → change_user` |
 
-## Init order that matches GUI_App::on_init_network()
-```
-set_config_dir -> init_log -> set_cert_file -> callbacks
-                -> set_country_code -> set_extra_http_header -> start
-```
-Missing `set_cert_file` or `set_extra_http_header` must not be assumed harmless: both
-are in the official sequence and both are now wired.
+## What the negative results actually mean
+`get_my_token` with synthetic tickets → `rc=-1, http=0`. `get_user_print_info` → `-11`
+(BAMBU_NETWORK_ERR_GET_USER_PRINTINFO_FAILED). `connect_server` → `-2`
+(ConnectFailed). **All three are consistent with a legitimately signed-out agent**,
+not necessarily a broken stack. Cannot be separated without a real ticket.
 
-## Open problem
-`connect_server` → **-2**. `get_my_token` → **-1, http=0** (no HTTP request emitted).
-Both point at the plugin's network stack not being pumped. Next probe: replace the
-inline `set_queue_on_main_fn` with a real single-threaded event loop thread, and give
-`init_log`/`start` a settled window before the first cloud call.
-
-## Excluded
-- One process serving many accounts: impossible, singleton proven.
-- Missing certs as the ticket failure cause: certs now loaded, failure unchanged.
-- Missing HTTP headers as the cause: headers now sent, failure unchanged.
+## Excluded (each ruled out by experiment, not by reasoning)
+- Missing certs → certs loaded, result unchanged
+- Missing HTTP headers → headers sent, result unchanged
+- Missing `InitFTModule` → all `ft_*` symbols present, not the cause
+- Inline `queue_on_main` → replaced with a real main-loop thread, unchanged
+- Plugin not loading → loads, reports version, writes its own log
 
 ## Blocked
-none (no user input needed yet)
+Real-ticket verification needs the browser login step, which is next.
 
 ## Roadmap
 1. [x] Locate & download official plugin
 2. [x] Prove headless load + multi-instance strategy
 3. [x] agentd daemon (fork pool + line protocol) — live, tested
-4. [x] Official init sequence incl. cert + HTTP headers
-5. [~] Ticket login: plumbing in place, blocked on plugin network stack
+4. [x] Official init sequence incl. cert + HTTP headers + main loop
+5. [x] Official ticket-login chain implemented end to end in agentd
 6. [ ] wasm bridge: forward cloud `bambu_network_*` to agentd
 7. [ ] GitHub Actions: wasm build + docker image
-8. [ ] Deploy on 211, nginx TLS, real cloud login verified end-to-end
+8. [ ] Deploy on 211, nginx TLS, real cloud login verified

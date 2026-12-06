@@ -30,6 +30,9 @@
 #include <vector>
 #include <map>
 #include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <thread>
 #include <atomic>
 #include <chrono>
@@ -162,6 +165,44 @@ std::mutex g_wr_m;
 std::string g_country = "CN";
 std::string g_slicer_uuid;
 
+// ── main-thread pump ────────────────────────────────────────────────────────
+// wxWidgets gives the plugin a real GUI loop through set_queue_on_main_fn.
+// Running those callbacks inline executes them on whichever plugin thread
+// queued them, which is not what the plugin expects. This is that loop.
+struct MainLoop {
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<std::function<void()>> q;
+    std::thread th;
+    std::atomic<bool> stop{false};
+
+    void start() {
+        th = std::thread([this] {
+            for (;;) {
+                std::function<void()> fn;
+                {
+                    std::unique_lock<std::mutex> lk(m);
+                    cv.wait(lk, [this] { return stop.load() || !q.empty(); });
+                    if (stop.load() && q.empty()) return;
+                    fn = std::move(q.front());
+                    q.pop_front();
+                }
+                if (fn) fn();
+            }
+        });
+    }
+    void post(std::function<void()> fn) {
+        { std::lock_guard<std::mutex> lk(m); q.push_back(std::move(fn)); }
+        cv.notify_one();
+    }
+    void shutdown() {
+        stop.store(true);
+        cv.notify_all();
+        if (th.joinable()) th.join();
+    }
+};
+MainLoop g_main;
+
 // Stable per-session device id (the slicer sends app_config's slicer_uuid here).
 std::string make_uuid() {
     unsigned char b[16];
@@ -234,6 +275,7 @@ std::string crash_isolated(Fn fn, bool* ok) {
 int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) {
     g_sock = fd;
     if (g_slicer_uuid.empty()) g_slicer_uuid = make_uuid();
+    g_main.start();
 
     void* h = dlopen(so_path.c_str(), RTLD_LAZY | RTLD_LOCAL);
     if (!h) { send_event("fatal", std::string("dlopen: ") + dlerror()); return 1; }
@@ -367,7 +409,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     });
     if (api.set_get_country_code_fn) api.set_get_country_code_fn(agent, [] { return g_country; });
     if (api.set_queue_on_main_fn) api.set_queue_on_main_fn(agent, [](std::function<void()> fn) {
-        if (fn) fn();   // headless: no wx main loop, run inline
+        g_main.post(std::move(fn));
     });
     if (api.set_server_callback) api.set_server_callback(agent, [](std::string url, int status) {
         send_event("server_error", url + "\t" + std::to_string(status));
@@ -396,6 +438,10 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
             const std::string payload = parts.size() > 2 ? parts[2] : std::string();
 
             if (cmd == "ping")              send_ok(id, "pong");
+            else if (cmd == "settle") {
+                std::this_thread::sleep_for(std::chrono::milliseconds(atoi(payload.c_str())));
+                send_ok(id, "settled");
+            }
             else if (cmd == "version")      send_ok(id, api.get_version ? api.get_version() : "");
             else if (cmd == "is_login")     send_ok(id, api.is_user_login ? (api.is_user_login(agent) ? "1" : "0") : "0");
             else if (cmd == "host")         send_ok(id, api.get_bambulab_host ? api.get_bambulab_host(agent) : "");
@@ -536,6 +582,15 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int rc = api.bind_detect ? api.bind_detect(agent, payload, "", dr) : -1;
                 send_ok(id, std::to_string(rc) + "\t" + dr.result_msg + "\t" + dr.dev_id + "\t"
                             + dr.model_id + "\t" + dr.dev_name + "\t" + dr.bind_state);
+            }
+            else if (cmd == "bind_ticket") {
+                // request_bind_ticket is a pure-HTTP call: if it also returns
+                // http=0 the plugin's HTTP stack is down, not the ticket logic.
+                std::string t;
+                typedef int (*FnReqBindTicket)(void*, std::string*);
+                auto fn = (FnReqBindTicket)dlsym(RTLD_DEFAULT, "bambu_network_request_bind_ticket");
+                int rc = fn ? fn(agent, &t) : -99;
+                send_ok(id, std::to_string(rc) + "\t" + t);
             }
             else if (cmd == "print_info") {
                 unsigned code = 0; std::string body;
