@@ -1,52 +1,63 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 22:20 CST
+Updated: 2026-12-07 22:45 CST
 
-## MILESTONE 73: the seed never applied, and the test is why I know
+## MILESTONE 74: a session-isolation hole, found by testing the seed
 
-Wrote a test with a synthetic seed and a marker file, ran it, and got
-`marker=none` for every session with no `seeded` line in the log.
+Retested the seed fix on the rebuilt image. It worked as designed:
 
-### Root cause
-
-```cpp
-if (seed && *seed && access(dir, F_OK) != 0)   // "does not exist"
+```
+[agentd pid=16] session 1 not seeded: /var/lib/b3d/agents/s000001 already has content
 ```
 
-The `agents` volume is mounted and `seq` restarts at 1 on every container start,
-so `s000001` ... `s000008` **already existed**. `access` returned 0, the condition
-was false, and seeding was skipped for every session — including brand-new ones,
-because their numbers had been used before.
+That log line is what exposed the real problem.
 
-The condition that actually means "a new session" is **an empty directory**:
+### The hole
 
 ```cpp
-bool fresh = true;
-DIR *d = opendir(dir);
-if (d) { while (struct dirent *e = readdir(d))
-           if (e->d_name[0] != '.') { fresh = false; break; }
-         closedir(d); }
+++seq;
+snprintf(dir, "%s/s%06d", cfg_root, seq);
 ```
 
-Now it also logs the negative case (`not seeded: <dir> already has content`), so a
-future failure is visible instead of silent.
+`seq` starts at 1 on **every container boot**, but the `agents` volume persists and
+`run_session()` never clears the directory it is given. So after a restart:
 
-Compiled: `g++ -fsyntax-only` -> **errors=0** (needed `#include <dirent.h>`).
+| Step | Result |
+|---|---|
+| container restarts, seq = 1 | `s000001` still holds the previous visitor state |
+| new visitor connects | gets `s000001` — **including that account signed-in token** |
 
-### What this says about the earlier claim
+That breaks the one guarantee this design makes: a visitor can never see another
+visitor printers. It was not visible before because nothing had signed in yet —
+the directories were 32-byte empty shells. It would have appeared the first time
+two people used the service across a restart.
 
-Last round I wrote that `B3D_AGENT_SEED` was "deployed and verified in the binary".
-That was true and it was not enough: the string was in the binary, the variable was
-in the process environment, and **the feature still did nothing**. Finding that
-required running it with a marker file rather than inspecting it.
+### Fix
 
-## Defect count: 23
+Pick a number whose directory is missing **or empty**, and refuse rather than
+reuse:
+
+```cpp
+for (;;) {
+    ++seq;
+    snprintf(dir, ...);
+    DIR *d = opendir(dir);
+    if (!d) break;                 // missing: free
+    ... scan for any non-dot entry ...
+    if (!occupied) break;           // empty: free
+    if (seq > 999999) { LOG("refusing to reuse one"); continue; }
+}
+```
+
+Compiled: **errors=0**.
+
+## Defect count: 24
 
 | class | count |
 |---|---|
 | build plumbing | 5 |
 | wasm/page integration | 9 |
-| server runtime | 4 |
+| **server runtime** | **5** |
 | static serving | 2 |
 | release gate | 1 |
 | resource accounting | 1 |
@@ -59,16 +70,15 @@ required running it with a marker file rather than inspecting it.
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
-| multi-account isolation | done, 4 concurrent sessions |
+| multi-account isolation | **hole found and fixed**; needs rebuild + retest |
 | low memory | done, ~7 MB PSS |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | seed fixed, needs image rebuild |
+| login | seed works; isolation fix pending |
 | **GUI drives the cloud path** | run 47704074837 @ df2811b |
 
 ## Next
-1. Image rebuilds on push; retest the seed with a marker.
-2. Wasm Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
+Image rebuilds on push -> retest that a second session gets a fresh slot.
 
 ## Blocked
 A signed-in desktop config directory (path A) or a real ticket (path C).
