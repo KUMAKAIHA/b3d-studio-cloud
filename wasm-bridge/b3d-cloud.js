@@ -51,7 +51,16 @@ var B3DCloud = (function () {
       try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.type === 'reply') {
         var cb = pending[m.id];
-        if (cb) { delete pending[m.id]; cb(m.status === 'ok' ? (m.payload || '') : ''); }
+        if (cb) { delete pending[m.id]; cb(m.status === 'ok' ? (m.payload || '') : ''); return; }
+        // No page-side waiter: this reply belongs to a relayed request whose
+        // waiter lives in the wasm (cloud_call). Hand it back through
+        // b3d_lan_incoming with a NUMERIC id so the C++ waiter map matches it.
+        var nid = parseInt(m.id, 10);
+        deliver({
+          id: isNaN(nid) ? m.id : nid,
+          status: m.status,
+          payload: m.payload || ''
+        });
         return;
       }
       if (m.type === 'event') {
