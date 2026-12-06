@@ -49,6 +49,31 @@ blobSabTransfer=OK
 | plugin | `/opt/b3d/plugin/*.so` + `resources/cert/` |
 | agentd | `/opt/b3dgoal/src/agentd/agentd` — socket `/run/b3d/agentd.sock` |
 
+## Newest evidence (wizard run, full console captured)
+
+The GUI is not merely rendering, it is running the app: presets loaded and selected.
+```
+[Preset.cpp:3091] [default-preset] machine selects the built-in default preset
+  "Default Printer": ... (64 compatible, 0 visible)
+[Preset.cpp:3091] filament ... (0 compatible, 2247 visible)
+```
+265 process presets and 2247 filament presets are present and being resolved.
+
+What still shows "Downloading..." is the StatusPanel preset *sync*, and the exact
+source is now located: `StatusPanel.cpp:5385/5394` set that text while the
+system-preset sync runs. The sync is gated by
+`app_config->get("sync_system_preset") == "true"` (`GUI_App.cpp:1548`), which is
+on by default — so the app tries to reach Bambu's server before finishing first
+paint.
+
+Three concrete defects found in the same run:
+
+| Signal | Meaning |
+|---|---|
+| `ServiceWorker 404 wxwebview-sw.js` | **fixed** — the file was never copied; now served 200 |
+| `HandleStudio is not defined` | the wxWebView login page bridge is missing; the left pane posts login JSON to `window.postMessage` and nothing handles it |
+| `report consent failed http_code=0, Couldn't connect to server` | the page has no route to Bambu's API at all + the LAN-only stub has no cloud symbols (`can not find function bambu_network_connect_server` x ~20) |
+
 ## Still open
 
 1. First-run wizard is stuck on "Downloading..." — it fetches presets from the
