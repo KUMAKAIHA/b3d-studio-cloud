@@ -1,84 +1,88 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 04:00 CST
+Updated: 2026-12-07 04:45 CST
 
-## MILESTONE 10: Docker image builds and runs
+## MILESTONE 11: the CI pipeline is real
 
-Image built from source on 211, 15/15 layers, then run and verified.
+`docker.yml` went green and its output is running on 211.
 
 ```
-=== container ===
-b3d-cloud | Up | 0.0.0.0:8140->8100/tcp, 0.0.0.0:8141->8101/tcp
-
-=== probes from outside ===
-  healthz     200
-  index       200 2762
-  wasm        200 64009438
-  bridge      200
-  http redir  301
-
-=== inside ===
-  plugins: 5
-  agentd socket ok
-  gateway 200
+run 47691439920+ -> conclusion: success
+  Set up job                 success
+  checkout                   success
+  Resolve the site bundle    success
+  Compute lowercase image    success
+  setup-buildx               success
+  Log in to GHCR             success
+  Build and push             success      <- published
+  Smoke test the image       success
 ```
 
-Real browser against the container (port 8140):
+Pulled and run on 211:
+
+```
+docker pull ghcr.io/kumakaiha/b3d-studio-cloud:latest
+  Digest: sha256:d5b5d52a6c8c870ec1c5c8f825f707f2e8bc7aa9961386a4820a69e0585f0153
+  Status: Downloaded newer image            495 MB
+
+docker ps
+  b3d-cloud | ghcr.io/kumakaiha/b3d-studio-cloud:latest | Up
+```
+
+Probes against the CI image:
+
+```
+  healthz   200
+  index     200 2762
+  wasm      200 64009438
+  bridge    200
+  redir     301
+  isolation: COOP same-origin / COEP require-corp / CORP cross-origin
+  plugins: 5   agentd ok   gateway 200
+```
+
+Real browser against it:
 
 ```json
 {"crossOriginIsolated":true,"hasSAB":true,"canvases":37,"title":"未命名",
- "handleStudio":true,"bridge":["function","function"],"version":"02.09.02.50","isLogin":false}
+ "handleStudio":true,"bridge":["function","function"],
+ "version":"02.09.02.50","isLogin":false}
 ```
 
-Every layer works: isolation, GUI, login bridge, and the official plugin
-(version 02.09.02.50) reached from inside the page.
+## Two CI bugs found and fixed (both real, both from logs)
 
-## Two deployments now live on 211
-
-| Port | How | Notes |
+| Bug | Message | Fix |
 |---|---|---|
-| 8100 | bare metal (nginx + systemd) | first deployment, still up |
-| 8140 | Docker container b3d-cloud | --restart unless-stopped, GUI mounted from /opt/b3d/www |
-| 8141 | container http->https redirect | 301 verified |
+| duplicate YAML key | `failed to parse workflow: 'env' is already defined` | merged the two `env:` blocks |
+| uppercase image tag | `invalid tag ...: repository name must be lowercase` | `${GITHUB_REPOSITORY,,}` into a step output |
 
-## What the image contains
+The second one is worth noting: `github.repository` is `KUMAKAIHA/b3d-studio-cloud`,
+and ghcr.io rejects uppercase. Silently worked locally, failed only in CI.
 
-| Part | Detail |
-|---|---|
-| base | debian:12-slim |
-| agentd | compiled from agentd/ + vendored headers, /usr/local/bin/b3d-agentd |
-| gateway | gateway/gateway.mjs, no npm dependencies |
-| plugin | 5 .so from public-cdn.bblmw.com, 22 MB networking lib |
-| certs | official slicer_base64.cer + printer.cer |
-| nginx | TLS, COOP/COEP/CORP, /cloud ws, /bambu-api proxy |
-| entrypoint | generates a cert if none mounted, starts all three, exits if any dies |
+## What is now proven end to end
 
-## CI added
+```
+git push  ->  GitHub Actions  ->  ghcr.io image  ->  docker pull on 211
+         ->  container up  ->  real browser: GUI + isolation + bridge + plugin
+```
 
-| Workflow | Trigger | Does |
-|---|---|---|
-| wasm.yml | manual + weekly cron | full build.sh bambu, publishes site.tar.gz Release |
-| docker.yml | push to Dockerfile/agentd/gateway | pulls that asset, builds, pushes ghcr.io, smoke-tests |
-
-Splitting them is deliberate: the 53-minute wasm build runs once per upstream
-release, while the image rebuilds in ~2 minutes on every code change.
-
-## Next Action
-1. Make wasm.yml actually run once end-to-end (it is the only unverified piece).
-2. Point the container at that Release instead of the mounted /opt/b3d/www.
-3. Real Bambu ticket login through b3dCloudLogin().
+## Next
+`wasm.yml` is running (full BambuStudio build, ~53 min). When it publishes
+`site.tar.gz`, point the container at that Release instead of the mounted
+`/opt/b3d/www`, which closes the last manual step.
 
 ## Blocked
 none.
 
 ## Roadmap
-1. [x] Official plugin located + downloaded
-2. [x] Headless load + fork/COW isolation
-3. [x] agentd daemon + official init order
-4. [x] GUI live in a real browser on 211 over HTTPS
+1. [x] Official plugin + headless load
+2. [x] fork/COW per-user isolation
+3. [x] agentd + official init order
+4. [x] GUI live in a real browser over HTTPS
 5. [x] gateway + agentd services
-6. [x] browser -> wss -> plugin verified in-page
-7. [x] login bridge injected (no rebuild)
-8. [x] Docker image built, run, and verified end to end
-9. [ ] CI wasm workflow proven once
-10. [ ] real ticket login
+6. [x] browser -> wss -> plugin
+7. [x] login bridge injected
+8. [x] Docker image built and verified
+9. [x] **CI pipeline proven: push -> ghcr -> pull -> run -> browser**
+10. [ ] wasm.yml completes and publishes the bundle
+11. [ ] real Bambu ticket login
