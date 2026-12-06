@@ -44,6 +44,17 @@ for p in healthz:healthz "" :index bambustudio.wasm:wasm cloud-login/status:logi
   echo "  $label $code"
 done
 
+# Each deploy leaves the previous image behind; thirteen of them once took this host
+# to 81% disk. Keep the running image plus one rollback, drop the rest. Doing it here
+# means every deploy cleans up after itself instead of needing a manual pass.
+RUNNING=$(docker inspect "$NAME" --format '{{.Image}}' 2>/dev/null | cut -c1-19)
+docker images --format '{{.ID}} {{.CreatedAt}}' ghcr.io/kumakaiha/b3d-studio-cloud 2>/dev/null \
+  | sort -k2 -r | awk 'NR>2 {print $1}' | while read -r id; do
+      [ "${id:0:19}" = "$RUNNING" ] && continue
+      docker rmi -f "$id" >/dev/null 2>&1 || true
+    done
+docker volume prune -f >/dev/null 2>&1 || true
+
 echo "=== mount check (must show no /opt/b3d/www bind when SITE_URL is set) ==="
 docker inspect $NAME --format '{{json .Mounts}}' 2>/dev/null
 echo
