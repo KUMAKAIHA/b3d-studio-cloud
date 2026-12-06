@@ -27,13 +27,24 @@ if [ "$RUN_SHA" = "$HEAD_SHA" ]; then
   exit 0
 fi
 
-echo "OUT OF SYNC - the build predates commits that touch the wasm:"
-git -C "C:/Users/Admin/Documents/deepseek-harness/default-workspace/b3dcloud" \
-  log --oneline "$RUN_SHA..$HEAD_SHA" -- wasm-bridge/ deploy/ | head -12
+echo "HEAD is ahead of the build; checking whether it matters:"
+# Only paths that actually end up inside the bundle count. deploy/ holds scripts
+    # that run on the host, so touching them does not invalidate a build - including
+    # it here made this check cry wolf the moment the check itself was committed.
+    # The bundle is built from wasm-bridge/ (stub + page bridge) and the packaging
+    # step in .github/workflows/wasm.yml.
+    CHANGED=$(git -C "C:/Users/Admin/Documents/deepseek-harness/default-workspace/b3dcloud" \
+      log --oneline "$RUN_SHA..$HEAD_SHA" -- wasm-bridge/ .github/workflows/wasm.yml | head -12)
+    if [ -z "$CHANGED" ]; then
+      echo "SYNC: the build predates $RUN_SHA..$HEAD_SHA but nothing in that range"
+      echo "      affects the bundle (no wasm-bridge/ or wasm.yml changes)."
+      exit 0
+    fi
+    echo "$CHANGED"
 
 echo
-echo "Every commit above changes code that goes into the wasm bundle, so this"
-echo "artefact will carry the defects it fixes. Cancel and re-trigger:"
+echo "The commits above change code that goes into the wasm bundle, so this"
+echo "artefact will carry the defects they fix. Cancel and re-trigger:"
 echo "  curl -X POST -H 'Authorization: token $T' \\"
 echo "    https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/cancel"
 echo "  curl -X POST -H 'Authorization: token $T' -H 'Accept: application/vnd.github+json' \\"
