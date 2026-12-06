@@ -1,58 +1,62 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 06:45 CST
+Updated: 2026-12-08 07:10 CST
 
-## MILESTONE 95: the delivery was accepted against its own README
+## MILESTONE 96: eight concurrent sessions measured, and a false alarm corrected
 
-A README nobody executed is fiction, so I walked it as a newcomer would:
+### The measurement
 
 ```
-=== 1. files the README claims ===
-  PASS  README.md  docker-compose.yml  Dockerfile  STATE.md
-  PASS  docs/ARCHITECTURE.md  docs/CAPABILITIES.md  docs/HOW-TO-SIGN-IN.md
-  PASS  docs/LOGIN-LIMIT.md  docs/TLS.md  docs/DEFECTS.md
+baseline                mem=72.88MiB  children=1
 
-=== 2. the docker run example names real flags ===
-  PASS  --name b3d-cloud   -p 8140:8100   /opt/b3d/www
-  PASS  /var/lib/b3d       /etc/nginx/b3d-tls   B3D_HOST
-
-=== 4. the live deployment matches the documented ports ===
-  8140 /         -> 200
-  8140 healthz   -> 200
-  8141 redirect  -> 301
-
-=== 5. every doc the README links ===
-  docs/ARCHITECTURE.md  docs/BRIDGE-CONTRACT.md  docs/HOW-TO-SIGN-IN.md
-  docs/LOGIN-LIMIT.md   docs/TLS.md            all present
-
-RESULT: 16 passed, 0 failed
+8 concurrent sessions
+  handshakes            9, 12, 20-26 ms   (all accepted, 8 open)
+  during                mem=85.08MiB  children=9
+  HTTP under load       200 in 4.9 / 6.6 / 4.9 ms
 ```
 
-So the documentation is executable, not aspirational: the paths it names exist, the
-run command it shows uses flags that match the image, and the ports it documents are
-the ports that answer.
+Read as:
 
-## The repository, as a deliverable
-
-| | |
+| Observation | Meaning |
 |---|---|
-| files tracked | 270 |
-| repo size | 2.5 MB (working tree), 4.6 MB (.git) |
-| delivery scripts in `deploy/` | 18 (was 134; 152 probes moved to `deploy/dev/`) |
-| docs | 16 files plus four screenshots |
+| handshakes 9–26 ms | the gateway is not the bottleneck at this level |
+| +1.5 MB per session | eight users cost about 12 MB |
+| HTTP stays under 7 ms | the web UI is unaffected by cloud sessions |
+
+### The false alarm, and why it mattered
+
+Twenty seconds after the load, `children` was **9** and memory had risen to 88.86 MiB.
+That reads like a leak. Watched for three minutes instead of concluding:
+
+```
+  t=+0s    children=1  mem=73.95MiB
+  t=+20s   children=1  mem=73.95MiB
+  t=+60s   children=1  mem=73.94MiB
+  t=+120s  children=1  mem=73.95MiB
+  t=+180s  children=1  mem=73.95MiB
+```
+
+By the time the second measurement ran, all eight had already been reaped — the "9"
+was a mid-reap snapshot, not a steady state. Memory settled at 73.95 MiB, close to the
+72.88 baseline.
+
+**This is the second time this exact mistake was one step away** (the first was
+`agentd 1 -> 9` after sequential connects). The lesson is consistent: for a system
+with a reaper, a single sample right after a burst is the worst possible moment to
+measure. Take the reading twice, minutes apart.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done, interactive, wizard completes |
+| web BambuStudio on 211 | done |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 core commands |
-| multi-account isolation | done, deployed, verified with live sessions |
-| low memory | done — 30 connections left it at 71.71 MiB |
-| CI -> Docker image | done, auto-built, self-pruning deploys |
+| multi-account isolation | done, deployed |
+| low memory | done — 8 concurrent users cost ~12 MB, settles back |
+| CI -> Docker image | done, self-pruning deploys |
 | mount-free delivery | done, rehearsed |
-| documentation | done and executed (16/16) |
+| documentation | accepted against itself, 16/16 |
 | login | flow reaches the printer step; ticket message verified |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
