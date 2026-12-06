@@ -1,43 +1,69 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 21:05 CST
+Updated: 2026-12-07 21:25 CST
 
-## MILESTONE 69: the staleness check now covers both artefacts
+## MILESTONE 70: a double free, and the sync check earning its keep within minutes
 
-It only guarded the wasm build. The Docker image has the same failure mode with a
-different input set, so it now checks both:
+### Defect 21
+
+`page-extras.js:25` — `Module.wxCall` returns **false** for two different reasons:
+
+```js
+if (!running()) {
+  if (opts.reply) return Promise.reject(...);
+  return false;          // <- "the program is still loading", NOTHING was posted
+}
+```
+
+My code treated every `false` as "posting failed, free the buffer". But when
+`wxCall` succeeds it owns the buffer (`free:[0]`) and the worker frees it — so the
+same code path could free a buffer the worker also frees.
+
+Fixed by separating the two cases and by making readiness consult `wxRunning()`:
+
+```js
+if (typeof Module.wxRunning === 'function' && !Module.wxRunning()) return false;
+...
+var posted = Module.wxCall(...);
+if (!posted) { Module._free(p); }   // only when nothing was posted
+```
+
+### The check caught me within three minutes
+
+Committing that fix touched `wasm-bridge/`, which invalidated the in-flight wasm
+build. `check-build-sync.sh` said so immediately:
 
 ```
-current HEAD: 37a0fc8a6c35
-
 == wasm bundle ==
-   latest run: #47703574660  sha=17de565f3195  status=in_progress
-   SYNC: HEAD is ahead, but nothing in that range affects this artefact
-
-== docker image ==
-   latest run: #47703856546  sha=6d4186c9f43e  status=in_progress
-   SYNC: HEAD is ahead, but nothing in that range affects this artefact
+   latest run: #47703574660  sha=17de565f3195
+   STALE - these commits change its inputs:
+     df2811b fix(bridge): wxCall returns false for 'still loading' ...
 ```
 
-| Artefact | Inputs checked |
+That is exactly the scenario it was written for. Cancelled and re-triggered on
+`df2811b`: **47704074837**.
+
+### Image deployed, seed support confirmed present
+
+```
+docker exec b3d-cloud strings /usr/local/bin/b3d-agentd | grep -c B3D_AGENT_SEED
+-> 1
+```
+
+So path A now has working tooling on the running deployment. What it still needs is
+a real signed-in desktop config directory.
+
+## Defect count: 21
+
+| class | count |
 |---|---|
-| wasm bundle | `wasm-bridge/`, `.github/workflows/wasm.yml` |
-| docker image | `agentd/`, `gateway/`, `deploy/b3d-login-bridge.js`, `Dockerfile` |
-
-### Verified the image really has the seed code
-
-Both verdicts say "nothing in that range affects this artefact", which is only
-useful if true. Checked directly:
-
-```
-$ git show 6d4186c --stat
- agentd/src/agentd.cpp | 13 ++++++++++
- docs/SEED-SESSION.md  | 70 +++++++++++++++++++
-```
-
-`6d4186c` **is** the commit carrying the seed implementation, and it is the image
-run's sha. The only later commit is documentation. So the image being built contains
-`B3D_AGENT_SEED` — confirmed by inspecting the commit, not by trusting the check.
+| build plumbing | 5 |
+| wasm/page integration | 9 |
+| server runtime | 2 |
+| static serving | 2 |
+| release gate | 1 |
+| resource accounting | 1 |
+| pre-js robustness | 1 |
 
 ## Objective status
 
@@ -48,20 +74,14 @@ run's sha. The only later commit is documentation. So the image being built cont
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, 4 concurrent sessions |
 | low memory | done, ~7 MB PSS |
-| CI -> Docker image | done; seed support in the running build |
+| CI -> Docker image | done, seed support live |
 | mount-free delivery | done, rehearsed |
-| login | seed implemented and compiling |
-| **GUI drives the cloud path** | run 47703574660 |
-
-## Builds in flight
-
-| Artefact | Run | sha | Contains |
-|---|---|---|---|
-| wasm bundle | 47703574660 | 17de565 | defects 17-20 fixed |
-| docker image | 47703856546 | 6d4186c | B3D_AGENT_SEED |
+| login | `B3D_AGENT_SEED` deployed and verified in the binary |
+| **GUI drives the cloud path** | run 47704074837 @ df2811b |
 
 ## Next
-Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
+Wasm Release -> `TAR=<asset> bash /opt/switch-to-release.sh` -> `accept-b3dcloud.sh`
+must print READY.
 
 ## Blocked
 A signed-in desktop config directory (path A) or a real ticket (path C).
