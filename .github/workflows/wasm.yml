@@ -73,6 +73,25 @@ jobs:
               print("marker not found; check CMakeLists layout")
           PY
           fi
+          # --pre-js also needs a LINK_DEPENDS entry, or editing the file will
+          # not relink (CMake cannot see --pre-js inputs on its own).
+          if ! grep -q 'b3d-cloud.js' <(grep 'LINK_DEPENDS' "$CM"); then
+            python3 - "$CM" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          old = '${CMAKE_CURRENT_SOURCE_DIR}/printer-link/lan-printer-link.js"'
+          new = ('${CMAKE_CURRENT_SOURCE_DIR}/printer-link/lan-printer-link.js" '
+                 '"${CMAKE_CURRENT_SOURCE_DIR}/printer-link/b3d-cloud.js"')
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print("patched LINK_DEPENDS")
+          else:
+              print("LINK_DEPENDS marker not found")
+          PY
+          fi
+          echo "--- verification ---"
           grep -c 'b3d-cloud.js' "$CM"
           grep -c 'b3d_cloud_' "$PL/lan_printer_agent.cpp"
           grep -c 'B3DCloud'   "$PL/b3d-cloud.js"
