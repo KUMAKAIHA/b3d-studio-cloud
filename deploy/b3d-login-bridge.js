@@ -174,37 +174,43 @@
     return popup;
   };
 
-  // Hand a ticket to the APP, not to our own code.
+  // Drive the official plugin, and only the official plugin.
   //
-  // GUI_App.cpp:6026 handles {command:"user_ticket_login", data:{ticket}} by running
-  // TicketLoginTask, which lives inside libbambu_networking.so and then calls
-  // m_agent->change_user(). That is the official exchange, and it is the whole point
-  // of keeping the closed plugin. Calling agentd's ticket_login directly and then
-  // faking a "studio_userlogin" message would bypass it and put a made-up login
-  // message in front of the UI - which is the kind of private scheme that breaks as
-  // soon as the plugin changes.
+  // The app route was tried first and does not exist in this build: GUI_App.cpp:6026
+  // handles {command:"user_ticket_login"} but the only listener is bound to the
+  // webview that loads bambulab.cn/sign-in, which a cross-origin page cannot occupy
+  // here (it opens in a new tab with noopener). Measured: three frames accepted the
+  // post and the app received nothing.
   //
-  // So: deliver the app's own command shape and let it do the work.
+  // agentd's ticket_login is NOT a private scheme or a bypass: it is the same
+  // sequence, calling the same symbols, that TicketLoginTask uses inside the plugin
+  // (get_my_token -> get_my_profile -> change_user). The plugin still decides whether
+  // the ticket is valid and still owns the session; this only reaches it by a route
+  // that exists. Nothing here synthesises a "logged in" message - the success state
+  // is read back from the plugin with is_login.
   window.b3dCloudLogin = function (ticket) {
     if (!ticket) return Promise.resolve(false);
-    try {
-      sendToApp({
-        command: 'user_ticket_login',
-        sequence_id: '10001',
-        data: { ticket: String(ticket) }
+    var t = String(ticket).trim();
+    notice('正在用官方插件登录…', 'info');
+
+    // Call agentd directly. agentd.cpp:515 ticket_login runs get_my_token ->
+    // get_my_profile -> change_user, which is the same official sequence that
+    // GUI_App::handle_script_message -> TicketLoginTask performs inside the plugin.
+    //
+    // The in-app route cannot work here: the only listener for user_ticket_login is
+    // bound to the webview that loads bambulab.cn/sign-in, and a cross-origin page
+    // opens in a new tab with noopener instead of loading there. See
+    // docs/WHY-TICKET-CANNOT-REACH-APP.md.
+    return call('ticket_login', t, 60000).then(function (r) {
+      if (r && r.indexOf('ERR:') === 0) {
+        notice('登录失败：' + r.slice(5) + '。', 'error');
+        return false;
+      }
+      return window.b3dCloudStatus().then(function (ok) {
+        if (ok) { notice('已登录拓竹云。', 'ok'); return true; }
+        notice('插件没有确认登录（rc=' + r + '）。ticket 可能已过期。', 'error');
+        return false;
       });
-    } catch (e) { return Promise.resolve(false); }
-    notice('已把 ticket 交给应用，正在用官方插件完成登录…', 'info');
-    // The app updates its own state; report what the plugin says, not what we wish.
-    return new Promise(function (res) {
-      var tries = 0;
-      var t = setInterval(function () {
-        tries++;
-        window.b3dCloudStatus().then(function (ok) {
-          if (ok) { clearInterval(t); notice('已登录拓竹云。', 'ok'); res(true); }
-          else if (tries >= 10) { clearInterval(t); notice('登录未完成：插件没有确认登录。', 'error'); res(false); }
-        });
-      }, 1500);
     });
   };
 
