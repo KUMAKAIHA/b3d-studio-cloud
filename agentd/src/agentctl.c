@@ -1,0 +1,45 @@
+// Tiny test client for agentd's unix socket line protocol.
+// usage: agentctl <sock> <command> [payload...]
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+
+static int send_line(int fd, const char* s) {
+    size_t n = strlen(s), off = 0;
+    while (off < n) { ssize_t w = write(fd, s + off, n - off); if (w <= 0) return -1; off += (size_t)w; }
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3) { fprintf(stderr, "usage: %s <sock> <cmd> [payload]\n", argv[0]); return 2; }
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) { perror("socket"); return 1; }
+    struct sockaddr_un a; memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", argv[1]);
+    if (connect(fd, (struct sockaddr*)&a, sizeof a) < 0) { perror("connect"); return 1; }
+
+    char line[65536];
+    snprintf(line, sizeof line, "1\t%s\t%s\n", argv[2], argc > 3 ? argv[3] : "");
+    send_line(fd, line);
+
+    // Events (lines starting with "-\t") arrive interleaved with our reply.
+    // Print everything, then exit once the line for id "1" has been seen.
+    char buf[65536];
+    char acc[262144];
+    size_t used = 0;
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof buf - 1);
+        if (n <= 0) break;
+        buf[n] = 0;
+        if (used + (size_t)n < sizeof acc - 1) { memcpy(acc + used, buf, (size_t)n); used += (size_t)n; acc[used] = 0; }
+        fputs(buf, stdout);
+        if (strstr(acc, "\n1\tok\t") || strstr(acc, "\n1\terr\t") ||
+            strncmp(acc, "1\tok\t", 5) == 0 || strncmp(acc, "1\terr\t", 6) == 0)
+            break;
+    }
+    return 0;
+}

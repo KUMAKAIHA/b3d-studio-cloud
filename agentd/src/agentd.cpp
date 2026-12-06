@@ -1,0 +1,537 @@
+// agentd — owns the REAL closed-source Bambu network plugin.
+//
+// Model:
+//   parent  : listens on a unix socket, accepts, forks one child per connection
+//   child   : dlopen(libbambu_networking.so), create_agent(), then relays the
+//             line protocol to that agent
+//
+// Why fork: create_agent() is a process-wide singleton (verified: 3 calls return
+// the same pointer). fork() is the only cheap way to give every end user an
+// independent agent, and copy-on-write means the 64 MB of plugin text is shared.
+// Measured: +2.6 MB RSS per child.
+
+#include <dlfcn.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/resource.h>
+#include <sys/time.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <poll.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cstdarg>
+#include <string>
+#include <vector>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <atomic>
+#include <chrono>
+
+#include "slic3r/Utils/bambu_networking.hpp"
+#include "proto.h"
+
+using namespace BBL;
+
+// ───────────────────────────── logging ──────────────────────────────────────
+static int g_log_fd = -1;
+static void logf_(const char* fmt, ...) {
+    char buf[2048];
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (g_log_fd >= 0) { ssize_t w = write(g_log_fd, buf, (size_t)n); (void)w; }
+    else { ssize_t w = write(2, buf, (size_t)n); (void)w; }
+}
+#define LOG(...) do { logf_("[agentd pid=%d] ", (int)getpid()); logf_(__VA_ARGS__); logf_("\n"); } while (0)
+
+// ───────────────────────────── plugin ABI ───────────────────────────────────
+typedef std::string (*FnGetVersion)(void);
+typedef void*       (*FnCreateAgent)(std::string);
+typedef int         (*FnDestroyAgent)(void*);
+typedef int         (*FnAgent)(void*);
+typedef int         (*FnAgentStr)(void*, std::string);
+typedef int         (*FnAgentStr2)(void*, std::string, std::string);
+typedef bool        (*FnIsUserLogin)(void*);
+typedef std::string (*FnRetStr)(void*);
+typedef int         (*FnChangeUser)(void*, std::string);
+typedef int         (*FnUserLogout)(void*, bool);
+typedef bool        (*FnIsServerConnected)(void*);
+typedef int         (*FnConnectServer)(void*);
+typedef int         (*FnRefreshConnection)(void*);
+typedef int         (*FnStartSubscribe)(void*, std::string);
+typedef int         (*FnStopSubscribe)(void*, std::string);
+typedef int         (*FnVecStr)(void*, std::vector<std::string>);
+typedef int         (*FnSendMessage)(void*, std::string, std::string, int, int);
+typedef int         (*FnConnectPrinter)(void*, std::string, std::string, std::string, std::string, bool);
+typedef bool        (*FnStartDiscovery)(void*, bool, bool);
+typedef void        (*FnEnableMultiMachine)(void*, bool);
+typedef int         (*FnSetUserSelectedMachine)(void*, std::string);
+typedef int         (*FnPingBind)(void*, std::string);
+typedef int         (*FnBindDetect)(void*, std::string, std::string, detectResult&);
+typedef int         (*FnGetUserPrintInfo)(void*, unsigned*, std::string*);
+typedef int         (*FnGetUserTasks)(void*, TaskQueryParams, std::string*);
+typedef int         (*FnGetTaskPlateIndex)(void*, std::string, int*);
+typedef int         (*FnGetSubtaskInfo)(void*, std::string, std::string*, unsigned*, std::string*);
+typedef int         (*FnGetSubtaskInfo3)(void*, std::string, int*, bool*);
+typedef int         (*FnQueryBindStatus)(void*, std::vector<std::string>, unsigned*, std::string*);
+typedef int         (*FnModifyPrinterName)(void*, std::string, std::string);
+typedef int         (*FnGetCameraUrl)(void*, std::string, std::function<void(std::string)>);
+typedef void        (*FnInstallDeviceCert)(void*, std::string, bool);
+
+struct AgentApi {
+    FnGetVersion              get_version = nullptr;
+    FnCreateAgent             create_agent = nullptr;
+    FnDestroyAgent            destroy_agent = nullptr;
+    FnAgent                   init_log = nullptr;
+    FnAgentStr                set_config_dir = nullptr;
+    FnAgentStr2               set_cert_file = nullptr;
+    FnAgentStr                set_country_code = nullptr;
+    FnAgent                   start = nullptr;
+    FnIsUserLogin             is_user_login = nullptr;
+    FnRetStr                  build_login_cmd = nullptr;
+    FnRetStr                  build_logout_cmd = nullptr;
+    FnRetStr                  get_user_id = nullptr;
+    FnRetStr                  get_user_name = nullptr;
+    FnRetStr                  get_user_avatar = nullptr;
+    FnRetStr                  get_user_nickname = nullptr;
+    FnRetStr                  get_bambulab_host = nullptr;
+    FnChangeUser              change_user = nullptr;
+    FnUserLogout              user_logout = nullptr;
+    FnIsServerConnected       is_server_connected = nullptr;
+    FnConnectServer           connect_server = nullptr;
+    FnRefreshConnection       refresh_connection = nullptr;
+    FnStartSubscribe          start_subscribe = nullptr;
+    FnStopSubscribe           stop_subscribe = nullptr;
+    FnVecStr                  add_subscribe = nullptr;
+    FnVecStr                  del_subscribe = nullptr;
+    FnSendMessage             send_message = nullptr;
+    FnSendMessage             send_message_to_printer = nullptr;
+    FnConnectPrinter          connect_printer = nullptr;
+    FnAgent                   disconnect_printer = nullptr;
+    FnStartDiscovery          start_discovery = nullptr;
+    FnEnableMultiMachine      enable_multi_machine = nullptr;
+    FnSetUserSelectedMachine  set_user_selected_machine = nullptr;
+    FnPingBind                ping_bind = nullptr;
+    FnBindDetect              bind_detect = nullptr;
+    FnGetUserPrintInfo        get_user_print_info = nullptr;
+    FnGetUserTasks            get_user_tasks = nullptr;
+    FnGetTaskPlateIndex       get_task_plate_index = nullptr;
+    FnQueryBindStatus         query_bind_status = nullptr;
+    FnModifyPrinterName       modify_printer_name = nullptr;
+    FnGetCameraUrl            get_camera_url = nullptr;
+    FnInstallDeviceCert       install_device_cert = nullptr;
+
+    // callback setters
+    int (*set_on_ssdp_msg_fn)(void*, OnMsgArrivedFn) = nullptr;
+    int (*set_on_user_login_fn)(void*, OnUserLoginFn) = nullptr;
+    int (*set_on_printer_connected_fn)(void*, OnPrinterConnectedFn) = nullptr;
+    int (*set_on_server_connected_fn)(void*, OnServerConnectedFn) = nullptr;
+    int (*set_on_http_error_fn)(void*, OnHttpErrorFn) = nullptr;
+    int (*set_get_country_code_fn)(void*, GetCountryCodeFn) = nullptr;
+    int (*set_on_subscribe_failure_fn)(void*, GetSubscribeFailureFn) = nullptr;
+    int (*set_on_message_fn)(void*, OnMessageFn) = nullptr;
+    int (*set_on_user_message_fn)(void*, OnMessageFn) = nullptr;
+    int (*set_on_local_connect_fn)(void*, OnLocalConnectedFn) = nullptr;
+    int (*set_on_local_message_fn)(void*, OnMessageFn) = nullptr;
+    int (*set_queue_on_main_fn)(void*, QueueOnMainFn) = nullptr;
+    int (*set_server_callback)(void*, OnServerErrFn) = nullptr;
+};
+
+#define BIND(field, sym) api.field = (decltype(api.field))dlsym(h, sym)
+
+// ───────────────────────────── child session ────────────────────────────────
+namespace {
+
+int g_sock = -1;
+std::mutex g_wr_m;
+std::string g_country = "CN";
+
+void send_raw(const std::string& line) {
+    std::lock_guard<std::mutex> lk(g_wr_m);
+    const char* p = line.data(); size_t left = line.size();
+    while (left) {
+        ssize_t n = write(g_sock, p, left);
+        if (n <= 0) return;
+        p += n; left -= (size_t)n;
+    }
+}
+void send_ok(const std::string& id, const std::string& payload) { send_raw(id + "\tok\t" + payload + "\n"); }
+void send_err(const std::string& id, const std::string& msg)   { send_raw(id + "\terr\t" + msg + "\n"); }
+void send_event(const std::string& name, const std::string& payload) { send_raw("-\t" + name + "\t" + payload + "\n"); }
+
+// The plugin segfaults inside build_login_cmd() when nobody is signed in (verified:
+// rc=139 right after the host query). Run it in a throwaway child so a crash costs
+// us one request instead of the whole session.
+template <typename Fn>
+std::string crash_isolated(Fn fn, bool* ok) {
+    int pfd[2];
+    if (pipe(pfd) != 0) { if (ok) *ok = false; return {}; }
+    pid_t p = fork();
+    if (p == 0) {
+        close(pfd[0]);
+        std::string s = fn();
+        ssize_t w = write(pfd[1], s.data(), s.size());
+        (void)w;
+        close(pfd[1]);
+        _exit(0);
+    }
+    close(pfd[1]);
+    // The plugin is multi-threaded; fork() duplicates only the calling thread, but the
+    // other threads' descriptors still exist in the child briefly. Read with a deadline
+    // so a crash cannot hang us waiting for an EOF that never comes.
+    std::string out;
+    char buf[4096];
+    for (;;) {
+        struct pollfd pf{ pfd[0], POLLIN, 0 };
+        int pr = poll(&pf, 1, 800);
+        if (pr <= 0) break;                       // timeout or error: stop reading
+        ssize_t n = read(pfd[0], buf, sizeof buf);
+        if (n <= 0) break;
+        out.append(buf, (size_t)n);
+    }
+    close(pfd[0]);
+    int st = 0;
+    pid_t w = waitpid(p, &st, WNOHANG);
+    if (w == 0) { kill(p, SIGKILL); waitpid(p, &st, 0); }
+    bool crashed = !WIFEXITED(st) || WEXITSTATUS(st) != 0;
+    if (ok) *ok = !crashed;
+    return out;
+}
+
+}  // namespace
+
+int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) {
+    g_sock = fd;
+
+    void* h = dlopen(so_path.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (!h) { send_event("fatal", std::string("dlopen: ") + dlerror()); return 1; }
+
+    AgentApi api;
+    BIND(get_version,             "bambu_network_get_version");
+    BIND(create_agent,            "bambu_network_create_agent");
+    BIND(destroy_agent,           "bambu_network_destroy_agent");
+    BIND(init_log,                "bambu_network_init_log");
+    BIND(set_config_dir,          "bambu_network_set_config_dir");
+    BIND(set_cert_file,           "bambu_network_set_cert_file");
+    BIND(set_country_code,        "bambu_network_set_country_code");
+    BIND(start,                   "bambu_network_start");
+    BIND(is_user_login,           "bambu_network_is_user_login");
+    BIND(build_login_cmd,         "bambu_network_build_login_cmd");
+    BIND(build_logout_cmd,        "bambu_network_build_logout_cmd");
+    BIND(get_user_id,             "bambu_network_get_user_id");
+    BIND(get_bambulab_host,       "bambu_network_get_bambulab_host");
+    BIND(change_user,             "bambu_network_change_user");
+    BIND(user_logout,             "bambu_network_user_logout");
+    BIND(is_server_connected,     "bambu_network_is_server_connected");
+    BIND(connect_server,          "bambu_network_connect_server");
+    BIND(refresh_connection,      "bambu_network_refresh_connection");
+    BIND(start_subscribe,         "bambu_network_start_subscribe");
+    BIND(stop_subscribe,          "bambu_network_stop_subscribe");
+    BIND(add_subscribe,           "bambu_network_add_subscribe");
+    BIND(del_subscribe,           "bambu_network_del_subscribe");
+    BIND(send_message,            "bambu_network_send_message");
+    BIND(send_message_to_printer, "bambu_network_send_message_to_printer");
+    BIND(connect_printer,         "bambu_network_connect_printer");
+    BIND(disconnect_printer,      "bambu_network_disconnect_printer");
+    BIND(start_discovery,         "bambu_network_start_discovery");
+    BIND(enable_multi_machine,    "bambu_network_enable_multi_machine");
+    BIND(set_user_selected_machine,"bambu_network_set_user_selected_machine");
+    BIND(ping_bind,               "bambu_network_ping_bind");
+    BIND(bind_detect,             "bambu_network_bind_detect");
+    BIND(get_user_print_info,     "bambu_network_get_user_print_info");
+    BIND(get_user_tasks,          "bambu_network_get_user_tasks");
+    BIND(get_task_plate_index,    "bambu_network_get_task_plate_index");
+    BIND(query_bind_status,       "bambu_network_query_bind_status");
+    BIND(modify_printer_name,     "bambu_network_modify_printer_name");
+    BIND(get_camera_url,          "bambu_network_get_camera_url");
+    BIND(install_device_cert,     "bambu_network_install_device_cert");
+    BIND(set_on_ssdp_msg_fn,      "bambu_network_set_on_ssdp_msg_fn");
+    BIND(set_on_user_login_fn,    "bambu_network_set_on_user_login_fn");
+    BIND(set_on_printer_connected_fn, "bambu_network_set_on_printer_connected_fn");
+    BIND(set_on_server_connected_fn,  "bambu_network_set_on_server_connected_fn");
+    BIND(set_on_http_error_fn,    "bambu_network_set_on_http_error_fn");
+    BIND(set_get_country_code_fn, "bambu_network_set_get_country_code_fn");
+    BIND(set_on_subscribe_failure_fn, "bambu_network_set_on_subscribe_failure_fn");
+    BIND(set_on_message_fn,       "bambu_network_set_on_message_fn");
+    BIND(set_on_user_message_fn,  "bambu_network_set_on_user_message_fn");
+    BIND(set_on_local_connect_fn, "bambu_network_set_on_local_connect_fn");
+    BIND(set_on_local_message_fn, "bambu_network_set_on_local_message_fn");
+    BIND(set_queue_on_main_fn,    "bambu_network_set_queue_on_main_fn");
+    BIND(set_server_callback,     "bambu_network_set_server_callback");
+
+    if (!api.create_agent) { send_event("fatal", "create_agent symbol missing"); return 1; }
+
+    mkdir(cfg_dir.c_str(), 0700);
+    std::string logdir = cfg_dir + "/log";
+    mkdir(logdir.c_str(), 0700);
+
+    void* agent = api.create_agent(logdir);
+    if (!agent) { send_event("fatal", "create_agent returned null"); return 1; }
+
+    if (api.set_config_dir)  api.set_config_dir(agent, cfg_dir);
+    if (api.init_log)        api.init_log(agent);
+    if (api.set_country_code) api.set_country_code(agent, g_country);
+
+    // Callbacks: everything becomes an event line. The gateway decides what the page sees.
+    if (api.set_on_message_fn) api.set_on_message_fn(agent, [](std::string dev, std::string msg) {
+        send_event("message", dev + "\t" + msg);
+    });
+    if (api.set_on_user_message_fn) api.set_on_user_message_fn(agent, [](std::string dev, std::string msg) {
+        send_event("user_message", dev + "\t" + msg);
+    });
+    if (api.set_on_user_login_fn) api.set_on_user_login_fn(agent, [](int online, bool login) {
+        send_event("user_login", std::to_string(online) + "\t" + (login ? "1" : "0"));
+    });
+    if (api.set_on_server_connected_fn) api.set_on_server_connected_fn(agent, [](int code, int reason) {
+        send_event("server_connected", std::to_string(code) + "\t" + std::to_string(reason));
+    });
+    if (api.set_on_printer_connected_fn) api.set_on_printer_connected_fn(agent, [](std::string topic) {
+        send_event("printer_connected", topic);
+    });
+    if (api.set_on_local_connect_fn) api.set_on_local_connect_fn(agent, [](int st, std::string dev, std::string msg) {
+        send_event("local_connect", std::to_string(st) + "\t" + dev + "\t" + msg);
+    });
+    if (api.set_on_local_message_fn) api.set_on_local_message_fn(agent, [](std::string dev, std::string msg) {
+        send_event("local_message", dev + "\t" + msg);
+    });
+    if (api.set_on_ssdp_msg_fn) api.set_on_ssdp_msg_fn(agent, [](std::string info) {
+        send_event("ssdp", info);
+    });
+    if (api.set_on_http_error_fn) api.set_on_http_error_fn(agent, [](unsigned code, std::string body) {
+        send_event("http_error", std::to_string(code) + "\t" + body);
+    });
+    if (api.set_on_subscribe_failure_fn) api.set_on_subscribe_failure_fn(agent, [](std::string topic) {
+        send_event("subscribe_failed", topic);
+    });
+    if (api.set_get_country_code_fn) api.set_get_country_code_fn(agent, [] { return g_country; });
+    if (api.set_queue_on_main_fn) api.set_queue_on_main_fn(agent, [](std::function<void()> fn) {
+        if (fn) fn();   // headless: no wx main loop, run inline
+    });
+    if (api.set_server_callback) api.set_server_callback(agent, [](std::string url, int status) {
+        send_event("server_error", url + "\t" + std::to_string(status));
+    });
+
+    if (api.start) api.start(agent);
+
+    std::string ver = api.get_version ? api.get_version() : "?";
+    send_event("ready", ver);
+
+    // ── read loop ───────────────────────────────────────────────────────────
+    std::string buf;
+    char tmp[8192];
+    for (;;) {
+        ssize_t n = read(fd, tmp, sizeof tmp);
+        if (n <= 0) break;
+        buf.append(tmp, (size_t)n);
+        size_t nl;
+        while ((nl = buf.find('\n')) != std::string::npos) {
+            std::string line = buf.substr(0, nl);
+            buf.erase(0, nl + 1);
+            auto parts = proto::split(line, '\t', 3);
+            if (parts.size() < 2) continue;
+            const std::string& id = parts[0];
+            const std::string& cmd = parts[1];
+            const std::string payload = parts.size() > 2 ? parts[2] : std::string();
+
+            if (cmd == "ping")              send_ok(id, "pong");
+            else if (cmd == "version")      send_ok(id, api.get_version ? api.get_version() : "");
+            else if (cmd == "is_login")     send_ok(id, api.is_user_login ? (api.is_user_login(agent) ? "1" : "0") : "0");
+            else if (cmd == "host")         send_ok(id, api.get_bambulab_host ? api.get_bambulab_host(agent) : "");
+            else if (cmd == "user_id")      send_ok(id, api.get_user_id ? api.get_user_id(agent) : "");
+            else if (cmd == "server_connected")
+                send_ok(id, api.is_server_connected ? (api.is_server_connected(agent) ? "1" : "0") : "0");
+            else if (cmd == "connect_server")
+                send_ok(id, std::to_string(api.connect_server ? api.connect_server(agent) : -1));
+            else if (cmd == "refresh_connection")
+                send_ok(id, std::to_string(api.refresh_connection ? api.refresh_connection(agent) : -1));
+            else if (cmd == "set_country") { g_country = payload;
+                send_ok(id, std::to_string(api.set_country_code ? api.set_country_code(agent, payload) : -1)); }
+            else if (cmd == "change_user")
+                send_ok(id, std::to_string(api.change_user ? api.change_user(agent, payload) : -1));
+            else if (cmd == "logout")
+                send_ok(id, std::to_string(api.user_logout ? api.user_logout(agent, true) : -1));
+            else if (cmd == "login_cmd") {
+                if (!api.build_login_cmd) { send_ok(id, ""); continue; }
+                bool ok = false;
+                std::string s = crash_isolated([&] { return api.build_login_cmd(agent); }, &ok);
+                if (!ok) send_err(id, "LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)");
+                else send_ok(id, s);
+            }
+            else if (cmd == "logout_cmd") {
+                if (!api.build_logout_cmd) { send_ok(id, ""); continue; }
+                bool ok = false;
+                std::string s = crash_isolated([&] { return api.build_logout_cmd(agent); }, &ok);
+                if (!ok) send_err(id, "LOGOUT_CMD_CRASHED");
+                else send_ok(id, s);
+            }
+            else if (cmd == "start_subscribe")
+                send_ok(id, std::to_string(api.start_subscribe ? api.start_subscribe(agent, payload) : -1));
+            else if (cmd == "stop_subscribe")
+                send_ok(id, std::to_string(api.stop_subscribe ? api.stop_subscribe(agent, payload) : -1));
+            else if (cmd == "add_subscribe" || cmd == "del_subscribe") {
+                std::vector<std::string> lst;
+                auto sp = proto::split(payload, ',', 10000);
+                for (auto& s : sp) if (!s.empty()) lst.push_back(s);
+                int rc = (cmd == "add_subscribe")
+                       ? (api.add_subscribe ? api.add_subscribe(agent, lst) : -1)
+                       : (api.del_subscribe ? api.del_subscribe(agent, lst) : -1);
+                send_ok(id, std::to_string(rc));
+            }
+            else if (cmd == "send_message") {
+                // payload = dev_id \t json \t qos \t flag
+                auto p = proto::split(payload, '\t', 4);
+                if (p.size() < 4) { send_err(id, "BADARGS:need dev_id/json/qos/flag"); continue; }
+                int rc = api.send_message
+                       ? api.send_message(agent, p[0], p[1], atoi(p[2].c_str()), atoi(p[3].c_str()))
+                       : -1;
+                send_ok(id, std::to_string(rc));
+            }
+            else if (cmd == "send_message_to_printer") {
+                auto p = proto::split(payload, '\t', 4);
+                if (p.size() < 4) { send_err(id, "BADARGS"); continue; }
+                int rc = api.send_message_to_printer
+                       ? api.send_message_to_printer(agent, p[0], p[1], atoi(p[2].c_str()), atoi(p[3].c_str()))
+                       : -1;
+                send_ok(id, std::to_string(rc));
+            }
+            else if (cmd == "connect_printer") {
+                // payload = dev_id \t ip \t user \t pass \t ssl
+                auto p = proto::split(payload, '\t', 5);
+                if (p.size() < 5) { send_err(id, "BADARGS"); continue; }
+                int rc = api.connect_printer
+                       ? api.connect_printer(agent, p[0], p[1], p[2], p[3], p[4] == "1")
+                       : -1;
+                send_ok(id, std::to_string(rc));
+            }
+            else if (cmd == "disconnect_printer")
+                send_ok(id, std::to_string(api.disconnect_printer ? api.disconnect_printer(agent) : -1));
+            else if (cmd == "start_discovery")
+                send_ok(id, (api.start_discovery && api.start_discovery(agent, payload == "1", false)) ? "1" : "0");
+            else if (cmd == "multi_machine") {
+                if (api.enable_multi_machine) api.enable_multi_machine(agent, payload == "1");
+                send_ok(id, "ok");
+            }
+            else if (cmd == "select_machine")
+                send_ok(id, std::to_string(api.set_user_selected_machine
+                                          ? api.set_user_selected_machine(agent, payload) : -1));
+            else if (cmd == "ping_bind")
+                send_ok(id, std::to_string(api.ping_bind ? api.ping_bind(agent, payload) : -1));
+            else if (cmd == "bind_detect") {
+                detectResult dr;
+                int rc = api.bind_detect ? api.bind_detect(agent, payload, "", dr) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + dr.result_msg + "\t" + dr.dev_id + "\t"
+                            + dr.model_id + "\t" + dr.dev_name + "\t" + dr.bind_state);
+            }
+            else if (cmd == "print_info") {
+                unsigned code = 0; std::string body;
+                int rc = api.get_user_print_info ? api.get_user_print_info(agent, &code, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(code) + "\t" + body);
+            }
+            else if (cmd == "user_tasks") {
+                // payload = dev_id \t status \t offset \t limit
+                auto p = proto::split(payload, '\t', 4);
+                TaskQueryParams q;
+                if (p.size() >= 1) q.dev_id = p[0];
+                if (p.size() >= 2) q.status = atoi(p[1].c_str());
+                if (p.size() >= 3) q.offset = atoi(p[2].c_str());
+                if (p.size() >= 4) q.limit  = atoi(p[3].c_str());
+                std::string body;
+                int rc = api.get_user_tasks ? api.get_user_tasks(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "camera_url") {
+                std::string got;
+                std::mutex m; std::atomic<bool> done{false};
+                int rc = api.get_camera_url
+                       ? api.get_camera_url(agent, payload, [&](std::string u) {
+                             { std::lock_guard<std::mutex> lk(m); got = u; } done = true; })
+                       : -1;
+                for (int i = 0; i < 50 && !done; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                send_ok(id, std::to_string(rc) + "\t" + got);
+            }
+            else if (cmd == "install_cert") {
+                if (api.install_device_cert) api.install_device_cert(agent, payload, true);
+                send_ok(id, "ok");
+            }
+            else if (cmd == "query_bind") {
+                unsigned code = 0; std::string body;
+                int rc = api.query_bind_status
+                       ? api.query_bind_status(agent, {payload}, &code, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(code) + "\t" + body);
+            }
+            else if (cmd == "rename_printer") {
+                auto p = proto::split(payload, '\t', 2);
+                int rc = (p.size() == 2 && api.modify_printer_name)
+                       ? api.modify_printer_name(agent, p[0], p[1]) : -1;
+                send_ok(id, std::to_string(rc));
+            }
+            else if (cmd == "quit") { send_ok(id, "bye"); goto out; }
+            else send_err(id, "UNKNOWN:" + cmd);
+        }
+    }
+out:
+    if (api.destroy_agent) api.destroy_agent(agent);
+    return 0;
+}
+
+// ───────────────────────────── parent ───────────────────────────────────────
+int main(int argc, char** argv) {
+    std::string sock_path = (argc > 1) ? argv[1] : "/run/b3d/agentd.sock";
+    std::string so_path   = (argc > 2) ? argv[2] : "/opt/b3d/plugin/libbambu_networking.so";
+    std::string cfg_root  = (argc > 3) ? argv[3] : "/var/lib/b3d/agents";
+
+    const char* lf = getenv("B3D_LOGFILE");
+    if (lf) g_log_fd = open(lf, O_WRONLY | O_CREAT | O_APPEND, 0600);
+
+    // Preload the plugin so every forked child inherits the mapping read-only.
+    void* h = dlopen(so_path.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (!h) { LOG("FATAL dlopen %s: %s", so_path.c_str(), dlerror()); return 1; }
+    LOG("plugin loaded, sock=%s so=%s cfg=%s", sock_path.c_str(), so_path.c_str(), cfg_root.c_str());
+
+    mkdir("/run/b3d", 0755);
+    mkdir(cfg_root.c_str(), 0700);
+
+    signal(SIGPIPE, SIG_IGN);
+    unlink(sock_path.c_str());
+    int ls = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (ls < 0) { LOG("socket: %s", strerror(errno)); return 1; }
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof addr.sun_path, "%s", sock_path.c_str());
+    if (bind(ls, (sockaddr*)&addr, sizeof addr) < 0) { LOG("bind: %s", strerror(errno)); return 1; }
+    chmod(sock_path.c_str(), 0666);
+    if (listen(ls, 128) < 0) { LOG("listen: %s", strerror(errno)); return 1; }
+    LOG("listening");
+
+    // reap
+    std::thread([] {
+        for (;;) { int st; pid_t p = waitpid(-1, &st, 0); if (p < 0) break; }
+    }).detach();
+
+    int seq = 0;
+    for (;;) {
+        int fd = accept(ls, nullptr, nullptr);
+        if (fd < 0) { if (errno == EINTR) continue; break; }
+        ++seq;
+        char dir[512];
+        snprintf(dir, sizeof dir, "%s/s%06d", cfg_root.c_str(), seq);
+        pid_t p = fork();
+        if (p == 0) {
+            close(ls);
+            int rc = run_session(fd, so_path, std::string(dir));
+            close(fd);
+            _exit(rc);
+        }
+        close(fd);
+    }
+    return 0;
+}
