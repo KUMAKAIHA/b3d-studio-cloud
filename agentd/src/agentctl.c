@@ -6,6 +6,8 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
+#include <poll.h>
 
 static int send_line(int fd, const char* s) {
     size_t n = strlen(s), off = 0;
@@ -26,12 +28,23 @@ int main(int argc, char** argv) {
     snprintf(line, sizeof line, "1\t%s\t%s\n", argv[2], argc > 3 ? argv[3] : "");
     send_line(fd, line);
 
+    // Optional 4th arg = seconds to keep listening after our reply landed.
+    int linger = (argc > 4) ? atoi(argv[4]) : 0;
     // Events (lines starting with "-\t") arrive interleaved with our reply.
     // Print everything, then exit once the line for id "1" has been seen.
     char buf[65536];
     char acc[262144];
     size_t used = 0;
+    int seen = 0;
+    time_t deadline = time(NULL) + (linger > 0 ? linger + 15 : 15);
     for (;;) {
+        if (linger > 0 && seen) {
+            if (time(NULL) >= deadline) break;
+        } else if (time(NULL) >= deadline) break;
+        struct pollfd pf; pf.fd = fd; pf.events = POLLIN; pf.revents = 0;
+        int pr = poll(&pf, 1, 400);
+        if (pr == 0) continue;          // idle tick: loop re-checks the deadline
+        if (pr < 0) break;
         ssize_t n = read(fd, buf, sizeof buf - 1);
         if (n <= 0) break;
         buf[n] = 0;
@@ -39,7 +52,7 @@ int main(int argc, char** argv) {
         fputs(buf, stdout);
         if (strstr(acc, "\n1\tok\t") || strstr(acc, "\n1\terr\t") ||
             strncmp(acc, "1\tok\t", 5) == 0 || strncmp(acc, "1\terr\t", 6) == 0)
-            break;
+            { seen = 1; if (linger <= 0) break; deadline = time(NULL) + linger; }
     }
     return 0;
 }

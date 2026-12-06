@@ -36,6 +36,7 @@
 
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "proto.h"
+#include <nlohmann/json.hpp>
 
 using namespace BBL;
 
@@ -85,6 +86,9 @@ typedef int         (*FnQueryBindStatus)(void*, std::vector<std::string>, unsign
 typedef int         (*FnModifyPrinterName)(void*, std::string, std::string);
 typedef int         (*FnGetCameraUrl)(void*, std::string, std::function<void(std::string)>);
 typedef void        (*FnInstallDeviceCert)(void*, std::string, bool);
+typedef int         (*FnSetExtraHttpHeader)(void*, std::map<std::string, std::string>);
+typedef int         (*FnGetMyToken)(void*, std::string, unsigned*, std::string*);
+typedef int         (*FnGetMyProfile)(void*, std::string, unsigned*, std::string*);
 
 struct AgentApi {
     FnGetVersion              get_version = nullptr;
@@ -128,6 +132,9 @@ struct AgentApi {
     FnModifyPrinterName       modify_printer_name = nullptr;
     FnGetCameraUrl            get_camera_url = nullptr;
     FnInstallDeviceCert       install_device_cert = nullptr;
+    FnSetExtraHttpHeader      set_extra_http_header = nullptr;
+    FnGetMyToken              get_my_token = nullptr;
+    FnGetMyProfile            get_my_profile = nullptr;
 
     // callback setters
     int (*set_on_ssdp_msg_fn)(void*, OnMsgArrivedFn) = nullptr;
@@ -153,6 +160,22 @@ namespace {
 int g_sock = -1;
 std::mutex g_wr_m;
 std::string g_country = "CN";
+std::string g_slicer_uuid;
+
+// Stable per-session device id (the slicer sends app_config's slicer_uuid here).
+std::string make_uuid() {
+    unsigned char b[16];
+    FILE* f = fopen("/dev/urandom", "rb");
+    if (f) { size_t r = fread(b, 1, 16, f); (void)r; fclose(f); }
+    else for (int i = 0; i < 16; ++i) b[i] = (unsigned char)(rand() & 0xff);
+    b[6] = (unsigned char)((b[6] & 0x0f) | 0x40);
+    b[8] = (unsigned char)((b[8] & 0x3f) | 0x80);
+    char out[40];
+    snprintf(out, sizeof out,
+        "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+        b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15]);
+    return std::string(out);
+}
 
 void send_raw(const std::string& line) {
     std::lock_guard<std::mutex> lk(g_wr_m);
@@ -210,6 +233,7 @@ std::string crash_isolated(Fn fn, bool* ok) {
 
 int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) {
     g_sock = fd;
+    if (g_slicer_uuid.empty()) g_slicer_uuid = make_uuid();
 
     void* h = dlopen(so_path.c_str(), RTLD_LAZY | RTLD_LOCAL);
     if (!h) { send_event("fatal", std::string("dlopen: ") + dlerror()); return 1; }
@@ -253,6 +277,9 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(modify_printer_name,     "bambu_network_modify_printer_name");
     BIND(get_camera_url,          "bambu_network_get_camera_url");
     BIND(install_device_cert,     "bambu_network_install_device_cert");
+    BIND(set_extra_http_header,   "bambu_network_set_extra_http_header");
+    BIND(get_my_token,            "bambu_network_get_my_token");
+    BIND(get_my_profile,          "bambu_network_get_my_profile");
     BIND(set_on_ssdp_msg_fn,      "bambu_network_set_on_ssdp_msg_fn");
     BIND(set_on_user_login_fn,    "bambu_network_set_on_user_login_fn");
     BIND(set_on_printer_connected_fn, "bambu_network_set_on_printer_connected_fn");
@@ -276,9 +303,36 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     void* agent = api.create_agent(logdir);
     if (!agent) { send_event("fatal", "create_agent returned null"); return 1; }
 
+    // Order matters and mirrors GUI_App::on_init_network():
+    //   set_config_dir -> init_log -> set_cert_file -> callbacks -> set_country_code -> start
+    // Skipping set_cert_file leaves the plugin without its TLS material and every
+    // cloud call fails at the socket (observed: get_my_token rc=-1 http=0).
     if (api.set_config_dir)  api.set_config_dir(agent, cfg_dir);
     if (api.init_log)        api.init_log(agent);
+    {
+        const char* env_cert = getenv("B3D_CERT_DIR");
+        std::string cert_dir = env_cert ? env_cert : "/opt/b3d/plugin/resources/cert";
+        if (api.set_cert_file) {
+            int cr = api.set_cert_file(agent, cert_dir, "slicer_base64.cer");
+            LOG("set_cert_file(%s, slicer_base64.cer) -> %d", cert_dir.c_str(), cr);
+        }
+    }
     if (api.set_country_code) api.set_country_code(agent, g_country);
+
+    // GUI_App::init_http_extra_header() -> set_extra_http_header(). Without these the
+    // token endpoints reject the request (observed: get_my_token rc=-1 http=0).
+    if (api.set_extra_http_header) {
+        std::map<std::string, std::string> h;
+        h["X-BBL-Client-Type"]    = "slicer";
+        h["X-BBL-Client-Name"]    = "BambuStudio";
+        h["X-BBL-Client-Version"] = B3D_CLIENT_VERSION;
+        h["X-BBL-OS-Type"]        = "linux";
+        h["X-BBL-OS-Version"]     = "6.0.0";
+        h["X-BBL-Device-ID"]      = g_slicer_uuid;
+        h["X-BBL-Language"]       = "zh_CN";
+        int hr = api.set_extra_http_header(agent, h);
+        LOG("set_extra_http_header -> %d (device-id=%s)", hr, g_slicer_uuid.c_str());
+    }
 
     // Callbacks: everything becomes an event line. The gateway decides what the page sees.
     if (api.set_on_message_fn) api.set_on_message_fn(agent, [](std::string dev, std::string msg) {
@@ -358,6 +412,59 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 send_ok(id, std::to_string(api.change_user ? api.change_user(agent, payload) : -1));
             else if (cmd == "logout")
                 send_ok(id, std::to_string(api.user_logout ? api.user_logout(agent, true) : -1));
+            else if (cmd == "ticket_login") {
+                // Official path (GUI_App::handle_script_message -> HttpServer::TicketLoginTask):
+                //   ticket -> get_my_token -> accessToken -> get_my_profile -> login_info -> change_user
+                if (!api.get_my_token || !api.get_my_profile || !api.change_user) {
+                    send_err(id, "UNSUPPORTED:ticket login symbols missing");
+                    continue;
+                }
+                // The token endpoints need the plugin's HTTP stack up. Bring the
+                // server connection up first; ignore the rc, the calls below report
+                // the real failure.
+                if (api.connect_server && !(api.is_server_connected && api.is_server_connected(agent)))
+                    api.connect_server(agent);
+                unsigned tc = 0; std::string tbody;
+                int trc = api.get_my_token(agent, payload, &tc, &tbody);
+                if (trc < 0 || tbody.empty()) {
+                    send_err(id, "TICKET_FAILED:get_my_token rc=" + std::to_string(trc)
+                                 + " http=" + std::to_string(tc));
+                    continue;
+                }
+                auto jt = nlohmann::json::parse(tbody, nullptr, false);
+                if (jt.is_discarded() || !jt.contains("accessToken")) {
+                    send_err(id, "TICKET_BAD_JSON:no accessToken");
+                    continue;
+                }
+                std::string access  = jt.value("accessToken",  std::string());
+                std::string refresh = jt.value("refreshToken", std::string());
+                long long   expin   = jt.value("expiresIn", 0LL);
+                long long   rexpin  = jt.value("refreshExpiresIn", 0LL);
+
+                unsigned pc = 0; std::string pbody;
+                int prc = api.get_my_profile(agent, access, &pc, &pbody);
+                if (prc < 0 || pbody.empty()) {
+                    send_err(id, "PROFILE_FAILED:get_my_profile rc=" + std::to_string(prc)
+                                 + " http=" + std::to_string(pc));
+                    continue;
+                }
+                auto jp = nlohmann::json::parse(pbody, nullptr, false);
+                if (jp.is_discarded()) { send_err(id, "PROFILE_BAD_JSON"); continue; }
+
+                nlohmann::json info;
+                info["data"]["refresh_token"]      = refresh;
+                info["data"]["token"]              = access;
+                info["data"]["expires_in"]         = std::to_string(expin);
+                info["data"]["refresh_expires_in"] = std::to_string(rexpin);
+                info["data"]["user"]["uid"]        = jp.value("uidStr", std::string());
+                info["data"]["user"]["name"]       = jp.value("name", std::string());
+                info["data"]["user"]["account"]    = jp.value("account", std::string());
+                info["data"]["user"]["avatar"]     = jp.value("avatar", std::string());
+
+                int crc = api.change_user(agent, info.dump());
+                bool ok = api.is_user_login && api.is_user_login(agent);
+                send_ok(id, std::to_string(crc) + "\t" + (ok ? "1" : "0") + "\t" + info.dump());
+            }
             else if (cmd == "login_cmd") {
                 if (!api.build_login_cmd) { send_ok(id, ""); continue; }
                 bool ok = false;

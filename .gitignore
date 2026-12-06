@@ -1,0 +1,4 @@
+agentd/third_party_root/
+agentd/agentd
+agentd/agentctl
+agentd/*.o
