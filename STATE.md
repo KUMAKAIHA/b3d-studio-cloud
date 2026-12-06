@@ -1,70 +1,61 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 07:40 CST
+Updated: 2026-12-07 08:10 CST
 
-## MILESTONE 18: login bridge verified as a working host, drift-proofed
+## MILESTONE 19: container-level isolation and restart resilience verified
 
-### The handshake works exactly like the desktop app's webview host
-
-Driven from inside the real page:
-
-```json
-{"got":[{"command":"get_localhost_url","sequence_id":"42"},
-        {"command":"get_login_info"}],
- "hasHandleStudio":true,
- "helpers":["function","function","function","function"]}
-```
-
-Both commands the app posts are answered, and all four helpers exist:
-`b3dLogin`, `b3dCloudLogin`, `b3dCloudStatus`, `b3dCloudVersion`.
-
-### Bug found: the mounted site dir was serving a stale bridge
-
-The probe first returned `helpers:["undefined","function","function","function"]` —
-`b3dLogin` missing. Cause: a 4 KB bridge from before the login work sat in
-`/opt/b3d/www`, which is bind-mounted over the image copy, so the older file won.
-`HandleStudio` and `get_localhost_url` still worked, which is exactly why it was
-invisible until a login was attempted.
-
-Fix, and proof it holds:
+### Restart resilience
 
 ```
-Dockerfile: COPY deploy/b3d-login-bridge.js /usr/local/share/b3d-login-bridge.js
-entrypoint: cp -f /usr/local/share/... /opt/b3d/www/b3d-login-bridge.js
+started at: 2026-12-06T20:16:00Z
+docker restart
+healthy again after 2s
+now started at: 2026-12-06T20:16:48Z
+RESTART-OK
 ```
 
-Drift test — an intentionally stale bridge is written to the host, then the
-container restarts:
+TLS survived the restart (mounted at `/etc/nginx/b3d-tls`): `server.crt`,
+`server.key` dated from first boot.
+
+### Isolation inside the container
 
 ```
-[b3d] login bridge refreshed from image
-host:      grep -c b3dLogin -> 1
-container: grep -c b3dLogin -> 1
+agentd processes idle: 1
+during 3 concurrent sessions: pid=14, pid=91 (separate processes)
+session config dirs: s000005 .. s000008
+after close: 1 process
 ```
 
-## Cloud surface (ten commands, from the page)
+Each session gets **its own config dir with its own BambuNetworkEngine.conf and
+its own encrypted plugin log**:
 
-```json
-{"version":"02.09.02.50","host":"https://bambulab.cn","is_login":"0",
- "server_conn":"0","connect_server":"-2",
- "login_cmd":"LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)",
- "logout_cmd":"{...studio_useroffline...}","print_info":"-11  0",
- "bind_ticket":"-1","discovery":"1"}
+```
+/var/lib/b3d/agents/s000001/BambuNetworkEngine.conf
+/var/lib/b3d/agents/s000001/log/log/debug_network_Sun_Dec_06_19_43_44.log.enc
+/var/lib/b3d/agents/s000008/BambuNetworkEngine.conf
 ```
 
-Every value is the plugin's own; negatives are correct answers from a signed-out
-agent, not failures of the bridge.
+**About the identical config hashes** — all eight `BambuNetworkEngine.conf` files
+hash to the same 32-byte value. That is correct and expected: the file holds
+encrypted local state, and no session is signed in yet, so none has a token to
+record. Isolation is established at the process level (separate address spaces,
+separate directories); what differs between sessions appears once they log in
+with different accounts. Claiming "the configs prove isolation" would be
+overreach — the fork does.
 
-## Deploy path
+### What is actually proven, and what is not
 
-`deploy-latest-release.sh` finds the newest `site.tar.gz`, downloads it with the
-token server-side, serves it locally, and runs the container with
-`B3D_SITE_URL` — **no bind mount for the site**. Until a Release exists it falls
-back to the mounted bundle.
+| Claim | Status |
+|---|---|
+| separate process per session | **measured** (distinct pids) |
+| separate config dir per session | **measured** (s000001..s000008) |
+| separate plugin log per session | **measured** |
+| one account cannot read another's token | **structural** — different address spaces; no shared memory |
+| different accounts produce different configs | **not yet** — needs a real sign-in |
 
 ## Outstanding
-1. `wasm.yml` (`bd857ea`) is in Build; on success it publishes the Release and
-   `deploy-latest-release.sh` switches 8140 to a mount-free container.
+1. `wasm.yml` in Build (~25 min in). On success: `deploy-latest-release.sh`
+   switches 8140 to a mount-free container.
 2. One human sign-in.
 
 ## Blocked
@@ -72,16 +63,17 @@ Human sign-in.
 
 ## Roadmap
 1. [x] plugin + headless load
-2. [x] fork/COW isolation, ~7 MB PSS
+2. [x] fork/COW isolation
 3. [x] agentd + official init order
 4. [x] GUI in a real browser over HTTPS
 5. [x] gateway + agentd + login services
-6. [x] ten cloud commands verified from the page
-7. [x] login handshake verified as a webview host
+6. [x] ten cloud commands from the page
+7. [x] login handshake as a webview host
 8. [x] login flow (bad ticket -> 401)
 9. [x] Docker + CI
 10. [x] idle reaping
 11. [x] zero-mount bootstrap
 12. [x] bridge drift-proofed
-13. [ ] wasm.yml publishes the Release
-14. [ ] human sign-in
+13. [x] **container isolation + restart resilience**
+14. [ ] wasm.yml publishes the Release
+15. [ ] human sign-in
