@@ -232,9 +232,26 @@ void send_raw(const std::string& line) {
         p += n; left -= (size_t)n;
     }
 }
-void send_ok(const std::string& id, const std::string& payload) { send_raw(id + "\tok\t" + payload + "\n"); }
-void send_err(const std::string& id, const std::string& msg)   { send_raw(id + "\terr\t" + msg + "\n"); }
-void send_event(const std::string& name, const std::string& payload) { send_raw("-\t" + name + "\t" + payload + "\n"); }
+// The wire protocol is one record per line, tab separated. Anything the plugin
+// hands us can contain a newline - printer MQTT payloads are JSON that is sometimes
+// pretty-printed - and an unescaped newline would split one record into two, so
+// every following record would be parsed misaligned. Escape before sending.
+static std::string wire(const std::string& s) {
+    std::string o;
+    o.reserve(s.size() + 8);
+    for (char c : s) {
+        switch (c) {
+            case '\n': o += "\\n"; break;
+            case '\r': o += "\\r"; break;
+            case '\t': o += "\\t"; break;
+            default:   o += c;
+        }
+    }
+    return o;
+}
+void send_ok(const std::string& id, const std::string& payload) { send_raw(id + "\tok\t" + wire(payload) + "\n"); }
+void send_err(const std::string& id, const std::string& msg)   { send_raw(id + "\terr\t" + wire(msg) + "\n"); }
+void send_event(const std::string& name, const std::string& payload) { send_raw("-\t" + wire(name) + "\t" + wire(payload) + "\n"); }
 
 // The plugin segfaults inside build_login_cmd() when nobody is signed in (verified:
 // rc=139 right after the host query). Run it in a throwaway child so a crash costs

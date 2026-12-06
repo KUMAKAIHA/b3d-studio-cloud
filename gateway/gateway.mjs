@@ -87,8 +87,11 @@ server.on('upgrade', (req, socket) => {
       const line = agentBuf.slice(0, nl); agentBuf = agentBuf.slice(nl + 1);
       if (!line) continue;
       const parts = line.split('\t');
-      if (parts[0] === '-') toWs({ type: 'event', name: parts[1], payload: parts[2] ?? '' });
-      else toWs({ type: 'reply', id: parts[0], status: parts[1], payload: parts.slice(2).join('\t') });
+      // agentd escapes \n, \r and \t inside fields so one record stays on one
+      // line; undo that here so the browser receives the plugin's real payload.
+      const unesc = s => String(s ?? '').replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t');
+      if (parts[0] === '-') toWs({ type: 'event', name: unesc(parts[1]), payload: unesc(parts[2]) });
+      else toWs({ type: 'reply', id: parts[0], status: parts[1], payload: unesc(parts.slice(2).join('\t')) });
     }
   });
   agent.on('error', e => { toWs({ type: 'error', message: 'agentd: ' + e.message }); cleanup(); });

@@ -64,7 +64,8 @@ function agentd(cmd, payload) {
         const parts = line.split('\t');
         if (parts[0] === '-') continue;            // event line, ignore
         if (parts[0] === '1') {
-          finish(parts[1] === 'ok' ? parts.slice(2).join('\t') : '');
+          const unesc = s => String(s ?? '').replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t');
+          finish(parts[1] === 'ok' ? unesc(parts.slice(2).join('\t')) : '');
           return;
         }
       }
