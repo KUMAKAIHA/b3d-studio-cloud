@@ -1,78 +1,61 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 08:25 CST
+Updated: 2026-12-07 08:40 CST
 
-## MILESTONE 20: the real cause of "no cloud symbols" found
+## MILESTONE 21: the CI was building a pre-fix tree (again, and I caught it)
 
-### Root cause: anonymous namespace, not the build system
+### What happened
 
-The patched stub defined all `b3d_cloud_*` functions **inside an anonymous
-namespace** (lines 44–602 of `lan_printer_agent.cpp`). That gives them internal
-linkage, so after inlining the optimiser saw no external user and dropped them —
-taking their `agent_calls()` entries with them.
+Run `47693779409` was on sha `bd857ea`. The `extern "C"` fix that makes the cloud
+symbols survive landed in `5247039` — **after** that run started. So that 50-minute
+build would have produced a bundle with the same 0 cloud symbols as before.
 
-Proof, before the fix:
-
-```
-strings obj | grep b3d_cloud   ->  2   (names present as debug strings)
-llvm-nm  obj | grep b3d_cloud  ->  0   (no symbols at all)
-```
-
-The `nm` reading of `0` was also misleading in a second way: **this object is a
-wasm module, not an ELF**, so `nm` shows nothing at all (807 symbols invisible).
-`llvm-nm` is the correct tool.
-
-After adding `extern "C"` to each cloud function:
+Caught by checking the run's `head_sha` against the commit that actually contains
+the fix, not by waiting for the build to finish and hoping.
 
 ```
-llvm-nm obj | grep " T b3d_cloud"  ->  31   all external
-llvm-nm obj | grep __wrap_dlsym    ->   1
+HEAD                                5247039
+extern "C" cloud functions in HEAD  31
+old run head_sha                    bd857ea   <- before the fix
+=> cancelled 47693779409
+=> new run 47697498313 on 5247039
 ```
 
-### Where the link stands
+### A false alarm I had to clear first
 
-The relink now produces a wasm containing the cloud path:
-
-```
-bambustudio.wasm  111,326,498 bytes
-cloud symbols in it: 29
-```
-
-It still stops in emcc's post-link emscript phase:
+`grep -c 'extern "C" b3d_cloud'` returned 0 and briefly looked like the fix was
+lost. It was a pattern artefact: the declarations have aligned spacing
+(`extern "C" bool        b3d_cloud_login`), so a single-space pattern misses them.
+The correct check is the regex:
 
 ```
-AssertionError: invoke_ functions exported but exceptions and longjmp are both disabled
+git show HEAD:wasm-bridge/lan_printer_agent.cpp | grep -cE 'extern "C" (bool|int|std::string).*b3d_cloud'
+-> 31
 ```
 
-That is emcc refusing to emit JS for a module whose C++ objects reference
-`invoke_*` while this link runs with `-mllvm -wasm-use-legacy-eh`. Every attempt
-to satisfy it by supplying `emscripten_longjmp` or `PNG_NO_SETJMP` fails in a
-different place, because the invoke references come from other C++ objects in
-`libslic3r_gui.a`, not from libpng.
+### Reusable lesson
 
-**Conclusion: this is not a surgical-fix problem.** It is the reason `wasm.yml`
-exists — a clean full build produces the whole toolchain consistently, including
-the exception model. Local patching cannot substitute for it.
+**Before trusting a long CI build, compare its `head_sha` with the commit that
+contains the fix.** A 50-minute build on a stale tree looks identical to a
+successful one until you inspect the artefact. This is the second time in this
+project that a run was building pre-fix code.
 
-## Honest status of the objective
+## Current state of the objective
 
 | Requirement | Status |
 |---|---|
 | web BambuStudio on 211 | working (`https://192.168.100.211:8140/`) |
 | official source transpiled | working (wasm GUI, 37 canvases) |
-| official closed plugin, server side | working (10 commands, plugin's own replies) |
-| multi-account isolation | working (separate process/dir/log per session) |
-| low memory | working (~7 MB PSS/session, idle reaping) |
-| CI -> Docker image | working (push -> ghcr -> pull -> run -> browser) |
-| **GUI drives the cloud path** | **pending the CI bundle** |
-
-The gap is exactly one artifact: a wasm built with the patched stub. `wasm.yml`
-(34 min in) produces it. Until it lands, the app's own Device/login UI still hits
-the empty stub table, while the protocol layer works.
+| official closed plugin, server side | working (10 commands) |
+| multi-account isolation | working (process/dir/log per session) |
+| low memory | working (~7 MB PSS/session) |
+| CI -> Docker image | working |
+| **GUI drives the cloud path** | waiting on run `47697498313` |
 
 ## Next
-Wait for `wasm.yml` -> `deploy-latest-release.sh` -> re-run the UI probe and
-expect the `can not find function` lines to disappear.
+Run `47697498313` (on `5247039`) -> publishes `site.tar.gz` -> deploy with
+`deploy-latest-release.sh` -> re-run the UI probe; the
+`can not find function bambu_network_*` lines should be gone.
 
 ## Blocked
-Nothing external; the build is running. Human sign-in still needs a person.
+Human sign-in.
