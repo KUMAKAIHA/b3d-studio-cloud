@@ -1,55 +1,43 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 14:45 CST
+Updated: 2026-12-08 15:00 CST
 
-## MILESTONE 120: a container can start healthy while serving nothing
+## MILESTONE 121: the full page→gateway→agentd round trip, driven by hand
 
-Checked the entrypoint order for the new bundle and found the sequence is correct:
-
-```
-line 18  no payload?
-line 22  fetch the bundle
-line 23  unpack into /opt/b3d/www
-line 58  create bambu/resources alias    (resources now exists)
-line 65  fix-site-refs
-```
-
-So the alias will be created for the new bundle without help, and the live deployment
-confirms both paths serve (`bambu/resources/... 200`, `resources/... 200`).
-
-### The defect that ordering exposed
-
-If the fetch failed, the entrypoint printed a **warning** and carried on:
+The acceptance script greps for "`/cloud`" in the JS. That proves a string exists, not
+that the endpoint works. So I spoke websocket to it the way the page does:
 
 ```
-[b3d] WARNING: could not fetch the site bundle
-[b3d] starting agentd ... starting nginx
+upgraded: True
+event frame bytes: 89
+sent version request
+total bytes: 122
+has 02.09.02.: True
+has reply type: True
+snippet: {"type":"event","name":"ready","payload":"02.09.02.50"}
+         {"type":"reply","id":"7","status":"ok","payload":"02.09.02.50"}
 ```
 
-nginx then serves an empty directory. `/healthz` answers 200 because it is a static
-return. The container reports **healthy** and the app is blank — indistinguishable from
-a working deployment until someone opens it in a browser.
+Three things confirmed at once:
 
-Now it exits instead:
+| Step | Result |
+|---|---|
+| TLS + websocket upgrade on /cloud | `101 Switching Protocols` |
+| the gateway announces readiness | `event: ready` with the plugin version |
+| a request gets a correlated reply | `reply id=7 status=ok payload=02.09.02.50` |
 
-```sh
-if [ ! -f /opt/b3d/www/bambustudio.wasm ] && [ ! -f /opt/b3d/www/index.html ]; then
-    echo "[b3d] FATAL: site directory has no payload; refusing to serve an empty app"
-    exit 1
-fi
-```
+That is the **entire transport** the page-side `B3DCloud` will use, exercised by an
+independent client. The only part missing from this picture is the page itself.
 
-Docker then shows the container as restarting, and the deploy pre-flight would catch it
-on the spare port — which is the whole point of having put that gate in.
+### A mistake on the way to it
 
-Verified the current production would pass this check (both files present), so the
-change cannot strand the running deployment.
+The first attempt sent the command immediately after the upgrade and read once — it got
+89 bytes, the `connected` event, and no reply. That looked like a broken request path.
+It was my read ordering: the event arrives first, and reading a single frame consumed
+it. Draining the event, then sending, then reading with a deadline, gave the reply.
 
-## Defect count: 34
-
-Three of them are "reports success while doing nothing": nginx answering 200 for missing
-files, callback setters returning 0 without storing, and this. The shape keeps recurring
-because a silent no-op is the cheapest thing to write.
+Worth recording because "no reply" and "I read the wrong frame" look identical from
+one recv.
 
 ## Objective status
 
@@ -61,13 +49,13 @@ because a silent no-op is the cheapest thing to write.
 | multi-account isolation | done |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| CI -> wasm bundle | Build ~63 min of ~360 |
-| empty-site guard | added; current deployment verified exempt |
+| **page→gateway→agentd transport** | **verified by an independent client** |
+| CI -> wasm bundle | Build ~64 min of ~360 |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | waiting |
+| **GUI drives the cloud path** | page side still needs the patched bundle |
 
 ## Next Action
-Watch the build.
+Watch the build; when it lands, run accept-b3dcloud.sh and expect CHECK 1-3 to pass.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
