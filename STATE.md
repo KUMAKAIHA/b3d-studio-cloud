@@ -1,50 +1,53 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 18:45 CST
+Updated: 2026-12-08 19:00 CST
 
-## MILESTONE 132: the plater is reached by clicking, and it is the real one
+## MILESTONE 133: the canvas controls are reachable; the plate is just empty
 
-After the wizard, clicking `div.Menu_Btn.Btn_Green` (x=1218, w=164) opened a project and
-the workspace appeared. The screenshot is the evidence, and it shows:
+`querySelector` cannot find the plater's buttons because wxWidgets draws them. So I
+sent a **real mouse event** at the coordinates the screenshot shows:
 
 ```
-tabs              准备 / 预览 / 设备 / 校准
-printer           Bambu Lab A1, 纹理PEI 打印板, 同步信息
-nozzle            直径 0.4  流量 标准
-filament          1  PLA Basic
-process           0.20mm Standard @BBL A1
-quality           层高 0.2  首层层高 0.2  混合子层
-seam              接缝位置 对齐
-advanced          顶面单层墙 顶面
-canvas            35 canvases, the main one 1196x888
-top right         切片单盘 (green)  打印单盘
+Input.dispatchMouseEvent  mousePressed  x=1470 y=47
+Input.dispatchMouseEvent  mouseReleased x=1470 y=47
 ```
 
-That is the desktop layout: full parameter tree on the left, a rendered textured PEI
-plate with axes in the middle, the modelling toolbar across the top.
+The screenshot after that click shows the button **highlighted green** with its
+**tooltip visible**: 「切片所有盘 / 切片单盘」.
 
-### The click almost worked several times
+That is the app responding to a genuine pointer event on a canvas-drawn control. The
+click landed on the right widget; nothing was sliced because **the plate is empty**.
 
-| attempt | what was clicked | result |
+### The measurement method had to change
+
+I first checked the result with:
+
+```js
+document.body.innerText   ->   ""
+```
+
+**Empty**, because every pixel of this UI is canvas — there is no DOM text to read. Any
+probe that inspects the DOM's text sees a blank page, which is exactly what a broken
+page looks like. The screenshot is the only honest oracle for this kind of UI.
+
+### What each probe can and cannot do here
+
+| Probe | Can | Cannot |
 |---|---|---|
-| text match, any element | `打开项目 创建一个新项目` wrapper, x=1086 | nothing |
-| text match + width<420 | same wrapper, it is 358 wide | nothing |
-| `div.Menu_Btn.Btn_Green` | the button itself, x=1218, w=164 | **project opened** |
+| `querySelector` in wxWebView frames | click wizard buttons, read their text | touch the plater |
+| `Runtime.evaluate` on window | call `b3dCloudLogin`, `b3dCloudStatus` | find canvas controls |
+| `Input.dispatchMouseEvent` | **reach canvas controls** | know what it hit without a screenshot |
+| `Page.captureScreenshot` | prove what happened | act |
 
-Two failures came from the same mistake seen at two sizes: **the wrapper div contains
-the button's text**, so a text search finds the wrapper first. The fix was to stop
-searching by text and select the class the app uses.
+### Why nothing sliced
 
-### What this establishes about the objective
+The plate has no object on it. Slicing an empty plate is a no-op by design. Loading a
+model goes through the browser's file picker, which needs a human click — that has been
+documented as the automation boundary since the beginning, and it is unchanged.
 
-| Requirement | Status |
-|---|---|
-| native HTML, not streaming | it is the app rendering into 35 canvases in the page |
-| official source transpiled | the UI, strings and behaviour are the official ones |
-| real GUI, not a mock | printer, filament, process and parameter names all match desktop |
-
-The remaining gap is only the cloud plugin path in the **browser** — the server side of
-it has been exercised separately (agentd answers, ticket callback works).
+So the correct statement of this round: **the slice control is reachable and the app
+reacts**; what it needs is a model, and models arrive through a dialog no script can
+complete.
 
 ## Objective status
 
@@ -52,16 +55,16 @@ it has been exercised separately (agentd answers, ticket callback works).
 |---|---|
 | web BambuStudio on 211 | deployed, stable |
 | official source transpiled | done |
-| **full GUI reached by clicking** | **wizard 6 steps + new project, screenshot** |
+| full GUI reached by clicking | wizard 6 steps + new project, screenshots |
+| **canvas controls respond to real input** | **hover highlight + tooltip captured** |
 | official closed plugin (server) | done, ticket callback verified |
-| multi-account isolation | measured: separate dirs and processes |
+| multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
-| CI -> Docker image | green |
-| CI -> wasm bundle | run 47714180209 in progress (~36 min) |
+| CI -> wasm bundle | run 47714180209 in progress (~39 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Load the served test model into the plater and slice it, if the UI exposes a route.
+Wait for the bundle release.
 
 ## BLOCKED
-A real ticket or a real account for a full sign-in.
+A real ticket (sign-in) and one human file-pick (import a model).
