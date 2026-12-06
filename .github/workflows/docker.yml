@@ -48,6 +48,12 @@ jobs:
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "site bundle: ${URL:-<none>}"
 
+      - name: Compute a lowercase image name
+        id: image
+        # ghcr.io rejects uppercase repository names, and github.repository keeps
+        # the owner's original casing ("KUMAKAIHA/..."). Lowercase it once here.
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
@@ -65,15 +71,15 @@ jobs:
           build-args: |
             B3D_SITE_URL=${{ steps.site.outputs.url }}
           tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ${{ steps.image.outputs.name }}:latest
+            ${{ steps.image.outputs.name }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Smoke test the image
         run: |
           docker run -d --name b3d -p 8100:8100 \
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ${{ steps.image.outputs.name }}:${{ github.sha }}
           for i in $(seq 1 40); do
             if curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8100/healthz | grep -q 200; then
               echo "healthz OK after ${i}s"; break
