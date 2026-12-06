@@ -1,50 +1,61 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 18:50 CST
+Updated: 2026-12-07 19:00 CST
 
-## MILESTONE 60: verified the build is actually working, not stuck
+## MILESTONE 61: a throw in the pre-js could abort the wasm bootstrap
 
-The run's `updated_at` had not moved in 17 minutes, which looks like a hang. Checked
-the step table instead of guessing:
+`b3d-cloud.js` is injected with `--pre-js`, which means it runs **inside the emitted
+script, before `main()`**. Its module-scope line was:
 
-```
-Set up job                  completed  21:01:52
-Free disk space             completed  21:01:53 -> 21:03:26
-checkout (slicers.wasm)     completed  21:03:26
-checkout (this repo)        completed  21:03:28
-Overlay our wasm patches    completed  21:03:29
-Build                       in_progress 21:03:29
-Package the site            pending
-Publish Release             pending
+```js
+var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/cloud';
 ```
 
-`Build` has been running 16 minutes. GitHub only bumps `updated_at` at step
-boundaries, so a constantly-updating timestamp is not available — the step table is
-the reliable signal. **Not stuck.**
+That is the earliest possible moment in the page's life. If `location` were
+unavailable or threw, the exception would propagate out of the pre-js and **the
+whole module would fail to boot** — a blank page, with the cause several layers away
+from where anyone would look.
 
-This matters because two earlier rounds cancelled runs on suspicion; I wanted this
-one to be cancelled on evidence if at all, and the evidence says let it run.
+Fixed by resolving the URL inside `start()`, guarded:
+
+```js
+function socketUrl() {
+  try { ... location.protocol ... location.host ... }
+  catch (e) { return 'wss://localhost/cloud'; }
+}
+var url = null;                 // resolved on first connect
+```
+
+### Why check this at all
+
+I compared with the official pre-js (`lan-printer-link.js`): it does everything
+inside callbacks and event handlers, never at module scope. That is not an accident —
+a pre-js that throws takes the module with it. My version used the riskier shape.
+
+This fix does **not** affect the build currently running; it lowers the risk for the
+next one and is committed now rather than after a blank-page report.
 
 ## Objective status
 
-| Requirement | Status | Evidence |
-|---|---|---|
-| web BambuStudio on 211 | done | 5/5 endpoints, real client 162/164 ok |
-| official source transpiled | done | wasm GUI, 37 canvases |
-| official closed plugin (server) | done | 10 commands, plugin's own replies |
-| multi-account isolation | done | 4 concurrent sessions, 4 processes |
-| low memory | done | ~7 MB PSS; RSS is shared plugin text |
-| CI -> Docker image | done | ghcr image live |
-| mount-free delivery | done | rehearsed on a spare port |
-| login | documented, 3 paths | A recommended |
-| **GUI drives the cloud path** | run 47701277429, Build step | the one open item |
+| Requirement | Status |
+|---|---|
+| web BambuStudio on 211 | done |
+| official source transpiled | done |
+| official closed plugin (server) | done, 10 commands |
+| multi-account isolation | done, 4 concurrent sessions |
+| low memory | done, ~7 MB PSS |
+| CI -> Docker image | done |
+| mount-free delivery | done, rehearsed |
+| login | documented, 3 paths |
+| **GUI drives the cloud path** | run 47701277429, Build in progress |
 
-Every line except the last is measured rather than asserted. The last depends on one
-artefact that is compiling.
+## Defect count: 17
+
+build plumbing 5 · wasm/page integration 5 · server runtime 2 · static serving 2 ·
+release gate 1 · resource accounting 1 · pre-js robustness 1
 
 ## Next
-Wait for Package + Publish, then `TAR=<asset> bash /opt/switch-to-release.sh`.
-Its candidate phase is already proven, so a failure there points at the bundle.
+Release -> `TAR=<asset> bash /opt/switch-to-release.sh`.
 
 ## Blocked
 Human sign-in.
