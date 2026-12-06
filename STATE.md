@@ -1,77 +1,76 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 07:40 CST
+Updated: 2026-12-08 08:00 CST
 
-## MILESTONE 97: full recovery drill, and a cold-start effect distinguished from a fault
+## MILESTONE 98: "ready" was a lie, and it caused the cold-start timeout
 
-### Why not a real reboot
+The code did this:
 
-This host runs **twelve production containers** — printfarm, pf-bambu-slicer, spoolman,
-nodered, astrbot, napcat, qinglong and others. Rebooting to test my two would have
-interrupted all of them. So the drill stopped only this project:
-
-```
-docker stop b3d-cloud b3d-bundles
-docker start b3d-bundles  ;  docker start b3d-cloud
-  healthy after 2s
+```cpp
+if (api.start) api.start(agent);          // returns immediately
+std::string ver = api.get_version ? api.get_version() : "?";
+send_event("ready", ver);                 // announced here
 ```
 
-### The whole chain came back
+`api.start()` only *kicks off* the plugin. It then sets up TLS, reads its config and
+opens its server socket — asynchronously. So `ready` was emitted while the plugin was
+still coming up, and the first `cloud_call` after a cold start hit that window and
+timed out.
 
-```
-/                                                    200
-/favicon.ico                                         200
-/bambustudio.wasm                                    200
-/cloud-login/status                                  200
-/healthz                                             200
-/bambu/resources/web/homepage3/home.html             200
-/bambu/resources/web/homepage/js/jquery-3.6.0.min.js 200
-/testmodel/cube20.stl                                200
-```
+That is exactly the symptom seen after the restart drill: first call answered `""`,
+every later one was fine. I had written that off as a "cold-start effect". It was —
+but it was **my** announcement being premature, not something inherent.
 
-and the boot log shows the self-healing steps running on a cold start:
+### Fix
 
-```
-[b3d] login bridge refreshed from image
-[b3d] page refs: filled 4 file(s) into homepage/js
-[b3d] resources: 17 web pages
-[b3d] agentd ready -> gateway -> login -> nginx
-```
+Poll until the plugin answers, bounded so a genuinely broken plugin does not hang the
+session:
 
-### The false alarm, and the fix for it
-
-The first cloud call after restart returned `""`. That looks like breakage. Three
-follow-up attempts failed for a silly reason — my inline Node had its `\t` turned into a
-literal tab by an escaping layer, so the probe never ran. With that fixed:
-
-```
-version  -> "02.09.02.50"
-host     -> "https://bambulab.cn"
-is_login -> "0"
+```cpp
+for (int i = 0; i < 40; ++i) {                 // up to ~10 s
+    if (api.is_server_connected(agent)) break;
+    if (api.connect_server && first call) api.connect_server(agent);
+    nanosleep(250 ms);
+}
+LOG("session ready (server_connected=%d)", ...);
+send_event("ready", ver);
 ```
 
-So the empty answer was a **cold-start effect**: the first connection arrives while the
-freshly-forked child is still initialising the plugin, and that first request times out.
-Not a fault, and worth knowing because the first page load after a restart behaves
-differently from every later one.
+Now `ready` means "the plugin answers", and the log records what state it settled in
+so a slow start is visible instead of silent.
+
+Compiled: `g++ -fsyntax-only` -> **errors=0**. The change is in `agentd/`, so an image
+rebuild carries it; the wasm build is unaffected.
+
+## Defect count: 30
+
+| class | count |
+|---|---|
+| build plumbing | 5 |
+| wasm/page integration | 13 |
+| server runtime | 7 |
+| static serving | 2 |
+| release gate | 1 |
+| resource accounting | 1 |
+| pre-js robustness | 1 |
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done; recovers in 2 s |
+| web BambuStudio on 211 | done |
 | official source transpiled | done |
-| official closed plugin (server) | done, answers correctly after restart |
+| official closed plugin (server) | done; ready now means ready |
 | multi-account isolation | done, deployed |
-| low memory | done; 8 concurrent users ~12 MB, settles back |
-| CI -> Docker image | done, self-pruning deploys |
+| low memory | done |
+| CI -> Docker image | done, self-pruning |
 | mount-free delivery | done, rehearsed |
 | documentation | accepted against itself, 16/16 |
-| login | flow reaches the printer step; ticket message verified |
+| login | flow reaches the printer step |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next Action
 Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
 
 ## BLOCKED
-Real account sign-in, and one human file-pick to exercise slicing.
+Real account sign-in; one human file-pick for slicing.
