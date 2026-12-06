@@ -493,9 +493,20 @@ extern "C" int b3d_cloud_change_user(void *, std::string user_info)
     json j = json::parse(user_info, nullptr, false);
     if (j.is_discarded()) {
         // Not a JSON blob: treat the payload as a bare ticket.
+        // agentd answers "<change_user rc>\t<0|1 is_login>\t<login_info json>"
+        // (agentd.cpp:547). A bare find("\t1\t") also matches when the rc is
+        // non-zero, so a failed change_user could still read as logged in. Parse
+        // the second field explicitly.
         std::string r = cloud_call("ticket_login", user_info, 30000);
-        if (g_cloud) g_cloud->logged_in = r.find("\t1\t") != std::string::npos;
-        return g_cloud && g_cloud->logged_in ? 0 : -1;
+        bool ok = false;
+        size_t t1 = r.find('\t');
+        if (t1 != std::string::npos) {
+            size_t t2 = r.find('\t', t1 + 1);
+            std::string flag = r.substr(t1 + 1, (t2 == std::string::npos ? r.size() : t2) - t1 - 1);
+            ok = (flag == "1");
+        }
+        if (g_cloud) g_cloud->logged_in = ok;
+        return ok ? 0 : -1;
     }
     // user_login command carrying data.token/refresh_token/user.uid
     const std::string uid = j.contains("data") && j["data"].contains("user")
