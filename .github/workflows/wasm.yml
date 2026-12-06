@@ -36,6 +36,26 @@ jobs:
           repository: boolean3d/slicers.wasm
           path: slicers
 
+      # Our fork of the network stub + the page-side cloud bridge. Without these
+      # the bundle builds fine but has no cloud path at all: the stub left every
+      # `bambu_network_*` cloud symbol unset, which is exactly the gap this
+      # project exists to close.
+      - uses: actions/checkout@v4
+        with:
+          path: ours
+
+      - name: Overlay our wasm patches
+        run: |
+          # build.sh wipes /w/browser-port from its own copy on first run, so the
+          # patch must land in slicers/bambu-studio/browser-build/printer-link/,
+          # which is what gets copied into the work dir.
+          PL=slicers/bambu-studio/browser-build/printer-link
+          ls -la "$PL" | head -6
+          cp -f ours/wasm-bridge/lan_printer_agent.cpp "$PL/"
+          cp -f ours/wasm-bridge/b3d-cloud.js          "$PL/"
+          grep -c 'b3d_cloud_' "$PL/lan_printer_agent.cpp"
+          grep -c 'B3DCloud'   "$PL/b3d-cloud.js"
+
       - name: Build
         env:
           BAMBU_TAG: ${{ inputs.upstream_tag }}
@@ -54,6 +74,10 @@ jobs:
           cp "$RUNNER_TEMP/w/bgui/bambustudio.wasm" site/
           cp "$RUNNER_TEMP/w/bgui/bambustudio.data" site/
           [ -f "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" ] && cp "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" site/ || true
+          # The page-side login bridge is injected at container start, but ship it
+          # in the bundle too so a bare site directory is self-sufficient.
+          cp ours/deploy/b3d-login-bridge.js site/ || true
+          grep -c 'b3d-login-bridge' site/index.html || true
           tar -czf site.tar.gz -C site .
           ls -la site.tar.gz
 
