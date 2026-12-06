@@ -385,6 +385,16 @@ int  b3d_ft_fail_msg(FT_Handle *, void *) { return -3; }
 // saw no external use and dropped them along with their agent_calls entries —
 // observed: the compiled object had 0 cloud symbols while the source clearly
 // defined them. A dlopen/dlsym table needs external symbols.
+// The app registers its callbacks during startup, before any cloud traffic has
+// arrived - so g_cloud is still null at that point. Guarding the setters with
+// "if (g_cloud)" therefore threw every callback away, and the app never learned
+// that a login or a server connection had happened. Create it on first use.
+static CloudAgent *ensure_cloud()
+{
+    if (!g_cloud) g_cloud = new CloudAgent();
+    return g_cloud;
+}
+
 extern "C" bool        b3d_cloud_login(void *)            { return g_cloud && g_cloud->logged_in; }
 extern "C" bool        b3d_cloud_srv_connected(void *)    { return g_cloud && g_cloud->server_connected; }
 
@@ -503,13 +513,13 @@ extern "C" std::string b3d_cloud_logout_cmd(void *)
 extern "C" int b3d_cloud_ok0(void *) { return 0; }
 extern "C" int b3d_cloud_ok1(void *, bool) { return 0; }
 
-extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn) { if (g_cloud) g_cloud->on_user_login = fn; return 0; }
-extern "C" int b3d_cloud_set_printer_connected_fn(void *a, OnPrinterConnectedFn fn) { if (g_cloud) g_cloud->on_printer_connected = fn; return 0; }
-extern "C" int b3d_cloud_set_server_connected_fn(void *a, OnServerConnectedFn fn) { if (g_cloud) g_cloud->on_server_connected = fn; return 0; }
-extern "C" int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { if (g_cloud) g_cloud->on_http_error = fn; return 0; }
-extern "C" int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { if (g_cloud) g_cloud->on_subscribe_failure = fn; return 0; }
-extern "C" int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_message = fn; return 0; }
-extern "C" int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_user_message = fn; return 0; }
+extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn) { ensure_cloud()->on_user_login = fn; return 0; }
+extern "C" int b3d_cloud_set_printer_connected_fn(void *a, OnPrinterConnectedFn fn) { ensure_cloud()->on_printer_connected = fn; return 0; }
+extern "C" int b3d_cloud_set_server_connected_fn(void *a, OnServerConnectedFn fn) { ensure_cloud()->on_server_connected = fn; return 0; }
+extern "C" int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { ensure_cloud()->on_http_error = fn; return 0; }
+extern "C" int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { ensure_cloud()->on_subscribe_failure = fn; return 0; }
+extern "C" int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { ensure_cloud()->on_message = fn; return 0; }
+extern "C" int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { ensure_cloud()->on_user_message = fn; return 0; }
 extern "C" int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { if (g_cloud) g_cloud->on_server_err = fn; return 0; }
 
 // The table NetworkAgent's dlsym look-ups read. Names not here are calls for the cloud: they stay unset, and
