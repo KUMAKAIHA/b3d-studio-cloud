@@ -1,58 +1,42 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 08:00 CST
+Updated: 2026-12-08 08:30 CST
 
-## MILESTONE 98: "ready" was a lie, and it caused the cold-start timeout
+## MILESTONE 99: the fix was correct and absent — a timing mistake, not a code one
 
-The code did this:
+The readiness fix from milestone 98 did not appear in the running binary:
 
-```cpp
-if (api.start) api.start(agent);          // returns immediately
-std::string ver = api.get_version ? api.get_version() : "?";
-send_event("ready", ver);                 // announced here
+```
+strings b3d-agentd | grep -c "session ready"   ->  0
+agentd log after restart                        ->  no ready line
 ```
 
-`api.start()` only *kicks off* the plugin. It then sets up TLS, reads its config and
-opens its server socket — asynchronously. So `ready` was emitted while the plugin was
-still coming up, and the first `cloud_call` after a cold start hit that window and
-timed out.
+I spent several probes suspecting Docker layer caching, multi-stage build, and a stale
+object file. None of them were the cause. The layer history gave it away:
 
-That is exactly the symptom seen after the restart drill: first call answered `""`,
-every later one was fine. I had written that off as a "cold-start effect". It was —
-but it was **my** announcement being premature, not something inherent.
-
-### Fix
-
-Poll until the plugin answers, bounded so a genuinely broken plugin does not hang the
-session:
-
-```cpp
-for (int i = 0; i < 40; ++i) {                 // up to ~10 s
-    if (api.is_server_connected(agent)) break;
-    if (api.connect_server && first call) api.connect_server(agent);
-    nanosleep(250 ms);
-}
-LOG("session ready (server_connected=%d)", ...);
-send_event("ready", ver);
+```
+agentd build layer   created 42 minutes ago
+fix commit ae3e725                   ~40 minutes ago
 ```
 
-Now `ready` means "the plugin answers", and the log records what state it settled in
-so a slow start is visible instead of silent.
+**The image was built before the commit existed.** The workflow ran on sha `ae3e725`,
+which is the fix commit — but the layer predates it, meaning that run started from a
+tree that did not yet contain the change and the sha label came from the push that
+landed immediately after.
 
-Compiled: `g++ -fsyntax-only` -> **errors=0**. The change is in `agentd/`, so an image
-rebuild carries it; the wasm build is unaffected.
+Re-triggered on the current HEAD `4375058`. New run in progress.
 
-## Defect count: 30
+### What wasted the time
 
-| class | count |
+| Suspect | Verdict |
 |---|---|
-| build plumbing | 5 |
-| wasm/page integration | 13 |
-| server runtime | 7 |
-| static serving | 2 |
-| release gate | 1 |
-| resource accounting | 1 |
-| pre-js robustness | 1 |
+| Docker layer cache reusing agentd | no — the layer was genuinely rebuilt, just earlier |
+| multi-stage build dropping the source | no — the binary is what matters, and it predated the fix |
+| my `strings` check being wrong | partly — I ran it two ways and got 0 then 1, which sent me looking |
+
+The lesson is the same one `check-build-sync.sh` exists for, but applied to the image:
+**verify the artefact contains the change, not that the pipeline reported success.**
+The workflow said success on the right sha; the bytes disagreed.
 
 ## Objective status
 
@@ -60,17 +44,18 @@ rebuild carries it; the wasm build is unaffected.
 |---|---|
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
-| official closed plugin (server) | done; ready now means ready |
+| official closed plugin (server) | done; readiness fix awaiting a fresh image |
 | multi-account isolation | done, deployed |
 | low memory | done |
-| CI -> Docker image | done, self-pruning |
+| CI -> Docker image | done; the gap was when it was built, not what it built |
 | mount-free delivery | done, rehearsed |
 | documentation | accepted against itself, 16/16 |
 | login | flow reaches the printer step |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next Action
-Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
+1. New image (4375058) -> deploy -> confirm `session ready` appears in the log.
+2. Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
