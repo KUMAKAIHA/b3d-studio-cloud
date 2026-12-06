@@ -51,6 +51,22 @@ echo "=== 4. cloud call entry reachable from JS ==="
 ENTRY=$(count 'b3d_lan_incoming' $DIR/bambustudio.js)
 chk "b3d_lan_incoming export" "$ENTRY" gt0
 
+echo "=== 5. the app's own web pages are in the bundle ==="
+if [ -d $DIR/resources/web ]; then
+  PAGES=$(ls $DIR/resources/web | wc -l)
+  echo "  resources/web: $PAGES pages"
+  [ "$PAGES" -ge 10 ] && echo "  PASS  page count" || { echo "  FAIL  too few pages ($PAGES)"; bad=$((bad+1)); }
+  for f in homepage3/home.html device_page/dist/index.html; do
+    if [ -f "$DIR/resources/web/$f" ]; then echo "  PASS  $f"; else echo "  FAIL  missing $f"; bad=$((bad+1)); fi
+  done
+else
+  echo "  FAIL  no resources/web - every wxWebView page will 404"
+  bad=$((bad+1))
+fi
+
+echo "=== 6. favicon (browsers ask unconditionally) ==="
+[ -f $DIR/favicon.ico ] && echo "  PASS  favicon.ico" || { echo "  note  no favicon (cosmetic 404)"; }
+
 echo
 echo "=== detail: what the wasm strings actually say ==="
 strings $DIR/bambustudio.wasm 2>/dev/null | grep b3d_cloud | head -4 | sed 's/^/    /'
