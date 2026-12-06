@@ -52,6 +52,20 @@ if [ -f /usr/local/share/b3d-login-bridge.js ]; then
   echo "[b3d] login bridge refreshed from image"
 fi
 
+# The app asks for bambu/resources/<page>; the bundle ships resources/<page>.
+# Create the alias at boot so a fresh container (or a re-mounted site dir) works
+# without a manual step. Missing resources mean every wxWebView frame 404s.
+if [ -d /opt/b3d/www/resources ] && [ ! -e /opt/b3d/www/bambu/resources ]; then
+  mkdir -p /opt/b3d/www/bambu
+  ln -sfn ../resources /opt/b3d/www/bambu/resources
+  echo "[b3d] bambu/resources alias created"
+fi
+if [ -d /opt/b3d/www/resources ]; then
+  echo "[b3d] resources: $(ls /opt/b3d/www/resources/web 2>/dev/null | wc -l) web pages"
+else
+  echo "[b3d] WARNING: no resources/ - the app's own pages will 404"
+fi
+
 HTML=/opt/b3d/www/index.html
 if [ -f "$HTML" ] && ! grep -q 'b3d-login-bridge.js' "$HTML"; then
   sed -i 's#<body\([^>]*\)>#<body\1><script src=b3d-login-bridge.js></script>#' "$HTML"
