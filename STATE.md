@@ -1,46 +1,67 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 11:15 CST
+Updated: 2026-12-07 11:30 CST
 
-## MILESTONE 30: the patched wasm is structurally valid, and the symbol model is confirmed
+## MILESTONE 31: sixth defect — wrong wasm call convention in the bridge
 
-Inspected the 111 MB patched module produced locally before the CI build:
+My `b3d-cloud.js` delivered events like this:
 
-```
-magic:  \0 a s m 001 000 000 000        <- valid wasm header
-node WebAssembly.Module:  VALID module, exports=92
-b3d exports: ["b3d_bundle_slots_addr","b3d_lan_incoming","b3d_lan_camera_frame",
-              "b3d_lan_camera_size","b3d_door_call","b3d_door_now"]
+```js
+Module._b3d_lan_incoming(p);
+_free(p);
 ```
 
-Two things this settles:
+The official page bridge in this same build does:
 
-1. **The patched C++ compiles and links into a loadable module.** It is not a
-   truncated or corrupt artefact; 92 exports resolve.
-2. **`b3d_cloud_*` correctly does NOT appear in the export list.** Those functions
-   are reached through `dlsym` on the stub handle, not exported to JS. Expecting
-   them as exports would have been a wrong acceptance criterion — worth stating
-   because the earlier acceptance script counted them as *strings*, which is the
-   right check.
+```js
+if (!Module.wxCall || !Module.wxCall('_b3d_lan_incoming', [p], { free: [0] }))
+    Module._free(p);
+```
 
-## What the local artefact cannot do
+`Module.wxCall` is the wx-wasm port's call convention: it routes through the port's
+dispatch and takes explicit ownership of the argument (`free: [0]`). A bare
+`Module._fn()` is a different contract — it may work for exports that take a
+number, but the port's own code never does it that way, and memory ownership is
+left to the caller. With the wrong form the event either never arrives or the
+buffer is double-freed.
 
-Its `bambustudio.js` has **0** occurrences of `B3DCloud`, because that link ran
-before the `--pre-js` patch existed. The JS is generated at link time, so it cannot
-be retrofitted onto an existing wasm — the pair must be produced together.
+Fixed to mirror `lan-printer-link.js` exactly.
 
-That is precisely what CI run `47698062110` does, with all four patches in place.
+### How it was found
 
-## So the gap is exactly one artefact pair
+Not by a failing run — by reading how the neighbouring file calls in before
+trusting my own version. That is cheaper than a 50-minute build plus a browser
+session to discover the callback silently never fires.
 
-| Have | Need |
-|---|---|
-| valid patched wasm (29 cloud strings, 92 exports) | — |
-| — | `bambustudio.js` that includes `B3DCloud` |
-| all server-side pieces | — |
-| proven mount-free delivery | — |
+## Six defects so far, all silent by default
 
-The CI build supplies the missing half in the same artefact pair.
+| # | Defect | How it would have failed |
+|---|---|---|
+| 1 | pre-`extern "C"` tree | 0 cloud symbols |
+| 2 | js copied, no `--pre-js` | page has no `B3DCloud` |
+| 3 | no `LINK_DEPENDS` | edits never relink |
+| 4 | heredoc ate `${...}` | patch no-ops, exit 0 |
+| 5 | edited a temp copy | ALL-PASS, file unchanged |
+| 6 | `Module._fn()` instead of `wxCall` | cloud events never reach the app |
+
+## Symbol model, confirmed by inspection
+
+```
+wasm magic ok, WebAssembly.Module valid, 92 exports
+b3d exports: b3d_bundle_slots_addr, b3d_lan_incoming, b3d_lan_camera_frame,
+             b3d_lan_camera_size, b3d_door_call, b3d_door_now
+```
+
+`b3d_cloud_*` is correctly **absent** from exports: it is reached by `dlsym` on
+the stub handle. Counting exports would be the wrong acceptance criterion;
+counting strings in the binary is the right one.
+
+## Runs
+
+| Run | sha | Why |
+|---|---|---|
+| 47698062110 | f3d68b9 | cancelled: bridge used the wrong call convention |
+| **47698865839** | **25a1f55** | building, six fixes in |
 
 ## Objective status
 
@@ -50,22 +71,14 @@ The CI build supplies the missing half in the same artefact pair.
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done |
-| low memory | done, ~7 MB PSS/session |
+| low memory | done |
 | CI -> Docker image | done |
 | mount-free delivery | done |
-| GUI drives the cloud path | waiting on run 47698062110 |
-
-## Build timing
-
-```
-20:32:08  Overlay our wasm patches  success
-20:32:08  Build                     running
-20:37     still building (~5 min in, ~50 expected)
-```
+| GUI drives the cloud path | waiting on run 47698865839 |
 
 ## Next
-`switch-to-release.sh` on the Release: acceptance must print READY (4 checks) ->
-boot on 8142 -> verify -> replace production.
+Release -> `switch-to-release.sh` (acceptance READY x4 -> boot on 8142 ->
+verify -> replace production).
 
 ## Blocked
-Human sign-in; sign-in page sits behind Cloudflare (documented in docs/LOGIN.md).
+Human sign-in; sign-in page is behind Cloudflare (docs/LOGIN.md).
