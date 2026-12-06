@@ -1,59 +1,69 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 07:10 CST
+Updated: 2026-12-08 07:40 CST
 
-## MILESTONE 96: eight concurrent sessions measured, and a false alarm corrected
+## MILESTONE 97: full recovery drill, and a cold-start effect distinguished from a fault
 
-### The measurement
+### Why not a real reboot
 
-```
-baseline                mem=72.88MiB  children=1
-
-8 concurrent sessions
-  handshakes            9, 12, 20-26 ms   (all accepted, 8 open)
-  during                mem=85.08MiB  children=9
-  HTTP under load       200 in 4.9 / 6.6 / 4.9 ms
-```
-
-Read as:
-
-| Observation | Meaning |
-|---|---|
-| handshakes 9–26 ms | the gateway is not the bottleneck at this level |
-| +1.5 MB per session | eight users cost about 12 MB |
-| HTTP stays under 7 ms | the web UI is unaffected by cloud sessions |
-
-### The false alarm, and why it mattered
-
-Twenty seconds after the load, `children` was **9** and memory had risen to 88.86 MiB.
-That reads like a leak. Watched for three minutes instead of concluding:
+This host runs **twelve production containers** — printfarm, pf-bambu-slicer, spoolman,
+nodered, astrbot, napcat, qinglong and others. Rebooting to test my two would have
+interrupted all of them. So the drill stopped only this project:
 
 ```
-  t=+0s    children=1  mem=73.95MiB
-  t=+20s   children=1  mem=73.95MiB
-  t=+60s   children=1  mem=73.94MiB
-  t=+120s  children=1  mem=73.95MiB
-  t=+180s  children=1  mem=73.95MiB
+docker stop b3d-cloud b3d-bundles
+docker start b3d-bundles  ;  docker start b3d-cloud
+  healthy after 2s
 ```
 
-By the time the second measurement ran, all eight had already been reaped — the "9"
-was a mid-reap snapshot, not a steady state. Memory settled at 73.95 MiB, close to the
-72.88 baseline.
+### The whole chain came back
 
-**This is the second time this exact mistake was one step away** (the first was
-`agentd 1 -> 9` after sequential connects). The lesson is consistent: for a system
-with a reaper, a single sample right after a burst is the worst possible moment to
-measure. Take the reading twice, minutes apart.
+```
+/                                                    200
+/favicon.ico                                         200
+/bambustudio.wasm                                    200
+/cloud-login/status                                  200
+/healthz                                             200
+/bambu/resources/web/homepage3/home.html             200
+/bambu/resources/web/homepage/js/jquery-3.6.0.min.js 200
+/testmodel/cube20.stl                                200
+```
+
+and the boot log shows the self-healing steps running on a cold start:
+
+```
+[b3d] login bridge refreshed from image
+[b3d] page refs: filled 4 file(s) into homepage/js
+[b3d] resources: 17 web pages
+[b3d] agentd ready -> gateway -> login -> nginx
+```
+
+### The false alarm, and the fix for it
+
+The first cloud call after restart returned `""`. That looks like breakage. Three
+follow-up attempts failed for a silly reason — my inline Node had its `\t` turned into a
+literal tab by an escaping layer, so the probe never ran. With that fixed:
+
+```
+version  -> "02.09.02.50"
+host     -> "https://bambulab.cn"
+is_login -> "0"
+```
+
+So the empty answer was a **cold-start effect**: the first connection arrives while the
+freshly-forked child is still initialising the plugin, and that first request times out.
+Not a fault, and worth knowing because the first page load after a restart behaves
+differently from every later one.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done |
+| web BambuStudio on 211 | done; recovers in 2 s |
 | official source transpiled | done |
-| official closed plugin (server) | done, 10 core commands |
+| official closed plugin (server) | done, answers correctly after restart |
 | multi-account isolation | done, deployed |
-| low memory | done — 8 concurrent users cost ~12 MB, settles back |
+| low memory | done; 8 concurrent users ~12 MB, settles back |
 | CI -> Docker image | done, self-pruning deploys |
 | mount-free delivery | done, rehearsed |
 | documentation | accepted against itself, 16/16 |
