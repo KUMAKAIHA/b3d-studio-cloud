@@ -1,50 +1,33 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 23:20 CST
+Updated: 2026-12-07 23:45 CST
 
-## MILESTONE 76: gateway stress test, and a reaping question answered
+## MILESTONE 77: the isolation fix is in production
 
-The gateway is a hand-rolled RFC6455 implementation, so it got exercised rather
-than trusted:
-
-```
-8 sequential connect/close cycles (like reloading a tab)
-  successful upgrades: 8/8
-
-4 concurrent upgrades
-  {0: 101, 1: 101, 2: 101, 3: 101}
-
-nginx errors during all of it: 0
-app afterwards: healthz=200
-```
-
-### The number that looked wrong
-
-Right after the 8 cycles, `agentd` was **9** — which reads like a leak. It was a
-sampling artefact: children live briefly after their socket closes. Measured
-properly over time:
+Image `47705380313` (sha 0e94cc5) was built, pulled and deployed to 8140:
 
 ```
-5 sessions opened and closed
-  t=+0s    agentd=6
-  t=+15s   agentd=1      <- reaped
-  t=+30s   agentd=1
-  t=+60s   agentd=1
-  t=+120s  agentd=1
+docker exec b3d-cloud strings /usr/local/bin/b3d-agentd | grep -c "refusing to reuse"
+-> 1
 
-memory: 79.36 MiB -> 66.39 MiB
-live children after: one (the parent)
+/                      200
+/favicon.ico           200
+/cloud-login/status    200
+/healthz               200
 ```
 
-So: connections create a child, closing it frees the child within ~15 s, and the
-container settles back to its 65 MiB baseline.
+That string is the bail-out branch of the slot allocator, so its presence means the
+rewritten allocation loop is the one compiled into the running binary.
 
-### Worth recording as a method note
+## Two artefacts, both current
 
-I nearly wrote "agentd grows 1 -> 9 and does not come back", which would have been
-a false alarm about a component that works. The difference between that and the
-truth was **waiting 15 seconds and measuring again**. A single sample after a burst
-of connections is not evidence of a leak.
+| Artefact | Run | sha | State |
+|---|---|---|---|
+| docker image | 47705380313 | 0e94cc5 | built, deployed, verified |
+| wasm bundle | 47704074837 | df2811b | Build step in progress |
+
+`check-build-sync.sh` reports both in sync relative to their own inputs — the commits
+since each sha touch only documentation and other-pipeline paths.
 
 ## Objective status
 
@@ -53,15 +36,23 @@ of connections is not evidence of a leak.
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
-| multi-account isolation | done, verified with two live sessions |
+| multi-account isolation | done: fixed, verified live, now deployed |
 | low memory | done: 66 MiB idle, no leak after 12 connections |
-| CI -> Docker image | done, auto-built on push |
-| mount-free delivery | done, rehearsed |
-| login | seed works; A needs a real desktop session |
-| **GUI drives the cloud path** | run 47704074837 @ df2811b |
+| CI -> Docker image | done: auto-built on push, pulled and run |
+| mount-free delivery | done, rehearsed on a spare port |
+| login | seed works; path A needs a real desktop session |
+| **GUI drives the cloud path** | the one open item, waiting on the bundle |
+
+## Why the last item is the only one left
+
+The deployed bundle is the stock stub: `b3d_cloud` strings = 0, so the app own
+NetworkAgent cannot resolve the cloud functions and no in-app cloud call can work.
+Everything behind it is measured — plugin answers, isolation, memory, delivery.
+The bundle under construction is what closes the gap.
 
 ## Next
-Wasm Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
+Bundle Release -> `TAR=<asset> bash /opt/switch-to-release.sh` -> `accept-b3dcloud.sh`
+must print READY.
 
 ## Blocked
 A signed-in desktop config directory (path A) or a real ticket (path C).
