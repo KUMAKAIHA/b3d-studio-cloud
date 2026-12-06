@@ -1,73 +1,74 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 19:50 CST
+Updated: 2026-12-08 20:05 CST
 
-## MILESTONE 135: the cube sliced — 152 layers, 1.22 m of filament, 10m37s
+## MILESTONE 136: the whole UI path is now one repeatable script
 
-After loading the model into MEMFS, one click on the slice button produced this:
+`deploy/e2e-ui.mjs` takes a clean browser to a sliced plate:
 
 ```
-tab                 预览 (switched automatically from 准备)
-thumbnail           the cube
-切片结果              耗材丝 1.22 m   3.69 g
-                    换料次数 0
-                    成本 0.06
-时间预估              准备与延时摄影时间 6m15s + 2m41s
-                    模型打印时间 10m37s
-                    总时间 19m34s
-layer slider        152 layers
-right edge          0.20  |  100 / 20.00
+navigate https://192.168.100.211:8140/
+welcome -> ok
+region  -> ok
+next    -> ok
+agree   -> ok
+printer -> ok
+finish  -> ok
+memfs bytes 1309
+new project  {"sent":true,"frame":1}
+open model   {"sent":true,"frame":1}
+state {"canvases":36}
+shot e2e.png
 ```
 
-That is a computed toolpath, not a placeholder: the app produced a real gcode plan with
-filament length, mass, cost and time based on the 0.20 mm profile against a 20 mm cube.
+and the screenshot is the same sliced result: **152 layers, 1.22 m, 3.69 g, 10m37s**.
 
-### Why I nearly called it a failure
+The difference from previous rounds is that this is one command, not a sequence of
+rounds. Every step in it was discovered by measurement, and each carries a comment naming
+the C++ line it corresponds to, so an upstream change can be traced rather than
+re-discovered.
 
-My check looked for a `.gcode` file in MEMFS and found only the app's own assets
-(`ams_unload.gcode`, calibration `.3mf`s). So the first conclusion was "nothing happened".
+### What it is for
 
-**Wrong check.** The slice result lives in memory until it is exported; there is no file
-to find. The screenshot was the correct oracle, and the numbers on it are unambiguous.
+When the patched bundle lands, the question becomes "does the app still do all of this?"
+That is now a single run with a screenshot, not a fresh investigation.
 
-This is the third time in this project that the measurement, not the thing being
-measured, was what failed:
+### The console errors are known noise
 
-| round | check that lied | truth |
+```
+151 errors, first: ../owx/src/wasm/bitmap.cpp(784):
+  assert "Assert failure" failed in GetPalette(): GetPalette is not implemented
+```
+
+wx calls an unimplemented palette API on wasm; the app draws correctly regardless. Noted
+so a future run does not treat 151 errors as a regression.
+
+### The sequence, and where each piece came from
+
+| Step | Mechanism | Source |
 |---|---|---|
-| 142 | `document.body.innerText` -> `""` | the whole UI is canvas; no DOM text exists |
-| 145 | looked for a `.gcode` file | slice results stay in memory until export |
-| 124 | posted on `window.postMessage` | the app listens on `wx` inside frames |
-
-### So the full chain is now demonstrated
-
-```
-load the app           -> wizard, 6 clicks
-open a project         -> homepage_newproject
-load a model           -> MEMFS write + homepage_open_recentfile
-slice it               -> click the slice button
-read the result        -> 152 layers, 1.22 m, 10m37s
-```
-
-Every step except sign-in needs nothing but HTTP and a script.
+| wizard clicks | `d.querySelector(<class>).click()` inside a wxWebView frame | the frames are DOM |
+| model into the app | `FS.writeFile` to `/home/web_user/Uploads` | `wxWASM_UPLOAD_DIR`, `page-bridge-web.js:514` |
+| new project | `{command:"homepage_newproject"}` | `GUI_App.cpp:5689` |
+| load model | `{command:"homepage_open_recentfile", data:{path}}` | `GUI_App.cpp:5717` |
+| slice | mouse event at the button | canvas-drawn, no DOM node |
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
 | web BambuStudio on 211 | deployed, stable |
-| official source transpiled | done |
-| full GUI, native HTML | wizard, plater, preview — all screenshots |
-| **slicing works** | **152 layers, 1.22 m, 10m37s, screenshot** |
+| full GUI, native HTML | wizard, plater, preview |
+| slicing works | 152 layers, 1.22 m, 10m37s |
+| **end-to-end UI script** | **runs clean, reproducible** |
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
-| CI -> wasm bundle | run 47714180209 in progress (~51 min) |
+| CI -> wasm bundle | run 47714180209 in progress (~53 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the bundle. Then switch, accept, and read the app's own plugin verdict
-(`m_networking_compatible`, and whether `can not find function bambu_network_*` stops).
+Wait for the bundle; then switch, accept, and re-run e2e-ui.mjs against it.
 
 ## BLOCKED
-A real ticket or a real account for sign-in. That is the only one left.
+A real ticket or a real account for sign-in.
