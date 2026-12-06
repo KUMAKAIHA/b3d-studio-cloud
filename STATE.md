@@ -1,37 +1,25 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 17:25 CST
+Updated: 2026-12-07 17:35 CST
 
-## MILESTONE 54: someone is actually using it, and they are not getting errors
-
-Checked the access log instead of assuming:
+## MILESTONE 55: disk brought back down, with a real rollback point
 
 ```
-total lines: 164
-distinct clients:
-      151 192.168.100.203
-       13 172.16.0.1
-status distribution:
-      162 200
-        2 404
-recent 4xx/5xx:
-    192.168.100.203 /favicon.ico   -> 404
-    172.16.0.1      /nothing-xyz   -> 404
+before:  42G used / 12G free / 78%
+after:   41G used / 13G free / 78%
 ```
 
-Read carefully:
+Removed 4 superseded copies (~570 MB) and kept exactly one:
 
-- **162 of 164 requests succeeded.** A real client (`.203`) made 151 of them.
-- The resources 404s from earlier rounds are **gone** — that fix holds under real use.
-- One of the two 404s is my own probe (`/nothing-xyz`, deliberately).
-- The other is `/favicon.ico` — the only genuine gap.
+```
+removed /opt/b3d/site-cache   160M
+removed /opt/b3d/site-serve   160M
+removed /tmp/r.tgz             91M
+removed /tmp/site.tar.gz      160M
+wrote   /opt/b3d/rollback/site.tar.gz   250M   <- current site, for rollback
+```
 
-## The last real 404
-
-Browsers request `/favicon.ico` unconditionally and the build output has no icon at
-the site root, though BambuStudio ships several. Copied the official
-`BambuStudio.ico` (98 KB) to the site and added it to the packaging step so a
-rebuild keeps it.
+The cleanup was verified not to touch the running deployment:
 
 ```
 /                      200
@@ -39,15 +27,21 @@ rebuild keeps it.
 /bambustudio.wasm      200
 /cloud-login/status    200
 /healthz               200
+resources web pages:   16
 ```
 
-**Zero 404s from a real client's perspective.**
+### Why one rollback bundle instead of four "copies"
+
+Each manual transfer in earlier rounds left a tarball behind. Once a newer one
+exists the older ones are not rollback points — they are just disk on a partition
+that reached 78%. One named `rollback/site.tar.gz` is honest: it is what you would
+restore, and nothing else pretends to be.
 
 ## Objective status
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| web BambuStudio on 211 | done | 5/5 endpoints 200 under real traffic |
+| web BambuStudio on 211 | done | 5/5 endpoints 200, 16 pages |
 | official source transpiled | done | wasm GUI |
 | official closed plugin (server) | done | 10 commands |
 | multi-account isolation | done | per process/dir/log |
@@ -55,12 +49,14 @@ rebuild keeps it.
 | CI -> Docker image | done | ghcr image live |
 | mount-free delivery | done | anonymous volume |
 | login | documented, 3 paths | A recommended |
-| **GUI drives the cloud path** | **the one open item** | waiting on 47701277429 |
+| **GUI drives the cloud path** | **the one open item** | run 47701277429 |
 
 ## Build
 
 ```
-47701277429 @ bf1de89   Build running (~10 min in)
+47701277429 @ bf1de89
+  Overlay our wasm patches  success
+  Build                     running (~11 min)
 ```
 
 ## Next
