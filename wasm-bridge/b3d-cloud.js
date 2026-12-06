@@ -75,7 +75,14 @@ var B3DCloud = (function () {
       var line = String(op.payload || '');
       var parts = line.split('\t');
       if (!open) return null;
-      try { ws.send(JSON.stringify({ id: parts[0], cmd: parts[1], payload: parts.slice(2).join('\t') })); }
+      // The C++ side matches replies with m["id"].is_number_integer(), so the id
+      // MUST be a JSON number. Sending it as a string (which is what a split()
+      // gives you) makes every reply land in the "not mine" branch and every
+      // cloud call time out. This is the difference between a working bridge and
+      // one that silently answers nothing.
+      var rid = parseInt(parts[0], 10);
+      if (isNaN(rid)) rid = parts[0];
+      try { ws.send(JSON.stringify({ id: rid, cmd: parts[1], payload: parts.slice(2).join('\t') })); }
       catch (e) { return null; }
       return null;   // the wasm side is already waiting on that id
     }
