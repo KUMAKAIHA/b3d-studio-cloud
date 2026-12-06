@@ -1,65 +1,48 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 21:25 CST
+Updated: 2026-12-07 21:45 CST
 
-## MILESTONE 70: a double free, and the sync check earning its keep within minutes
+## MILESTONE 71: the line protocol could be corrupted by plugin payloads
 
-### Defect 21
+`agentd` talks to the gateway one record per line, tab separated:
 
-`page-extras.js:25` — `Module.wxCall` returns **false** for two different reasons:
-
-```js
-if (!running()) {
-  if (opts.reply) return Promise.reject(...);
-  return false;          // <- "the program is still loading", NOTHING was posted
-}
+```cpp
+void send_event(const std::string& name, const std::string& payload)
+{ send_raw("-\t" + name + "\t" + payload + "\n"); }
 ```
 
-My code treated every `false` as "posting failed, free the buffer". But when
-`wxCall` succeeds it owns the buffer (`free:[0]`) and the worker frees it — so the
-same code path could free a buffer the worker also frees.
+Nothing escaped the payload. But printer messages are **JSON from MQTT**, and JSON can
+contain newlines (pretty-printed, or inside a string value). One newline splits one
+record into two, and every record after it is parsed **misaligned** — replies matched
+to the wrong ids, events attached to the wrong names.
 
-Fixed by separating the two cases and by making readiness consult `wxRunning()`:
+Fixed on both sides:
 
-```js
-if (typeof Module.wxRunning === 'function' && !Module.wxRunning()) return false;
-...
-var posted = Module.wxCall(...);
-if (!posted) { Module._free(p); }   // only when nothing was posted
-```
+| Side | Change |
+|---|---|
+| `agentd` | `wire()` escapes `\n`, `\r`, `\t` in every field of `send_ok`/`send_err`/`send_event` |
+| `gateway.mjs` | `unesc()` decodes them before forwarding to the browser |
+| `login.mjs` | same decode, since it reads the same line protocol |
 
-### The check caught me within three minutes
+Escaping without a matching decode would have replaced the bug with literal `\n`
+text in the UI, so the three changes are one unit.
 
-Committing that fix touched `wasm-bridge/`, which invalidated the in-flight wasm
-build. `check-build-sync.sh` said so immediately:
+Compiled: `g++ -fsyntax-only` -> **errors=0**. JS syntax checked.
 
-```
-== wasm bundle ==
-   latest run: #47703574660  sha=17de565f3195
-   STALE - these commits change its inputs:
-     df2811b fix(bridge): wxCall returns false for 'still loading' ...
-```
+### Why this one is worth the effort
 
-That is exactly the scenario it was written for. Cancelled and re-triggered on
-`df2811b`: **47704074837**.
+It is a **latent** bug: it only fires when a payload contains a delimiter, which is
+rare for the short control messages exercised so far and common for real printer
+traffic. It would appear as "sometimes the printer status is wrong" — the hardest
+kind of report to act on.
 
-### Image deployed, seed support confirmed present
-
-```
-docker exec b3d-cloud strings /usr/local/bin/b3d-agentd | grep -c B3D_AGENT_SEED
--> 1
-```
-
-So path A now has working tooling on the running deployment. What it still needs is
-a real signed-in desktop config directory.
-
-## Defect count: 21
+## Defect count: 22
 
 | class | count |
 |---|---|
 | build plumbing | 5 |
 | wasm/page integration | 9 |
-| server runtime | 2 |
+| server runtime | 3 |
 | static serving | 2 |
 | release gate | 1 |
 | resource accounting | 1 |
@@ -74,14 +57,14 @@ a real signed-in desktop config directory.
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, 4 concurrent sessions |
 | low memory | done, ~7 MB PSS |
-| CI -> Docker image | done, seed support live |
+| CI -> Docker image | done; escaping fix needs a rebuild |
 | mount-free delivery | done, rehearsed |
-| login | `B3D_AGENT_SEED` deployed and verified in the binary |
+| login | `B3D_AGENT_SEED` live in the image |
 | **GUI drives the cloud path** | run 47704074837 @ df2811b |
 
 ## Next
-Wasm Release -> `TAR=<asset> bash /opt/switch-to-release.sh` -> `accept-b3dcloud.sh`
-must print READY.
+1. Rebuild the image (gateway + agentd changed).
+2. Wasm Release -> `TAR=<asset> bash /opt/switch-to-release.sh`.
 
 ## Blocked
 A signed-in desktop config directory (path A) or a real ticket (path C).
