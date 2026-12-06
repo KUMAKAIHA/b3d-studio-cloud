@@ -1,66 +1,70 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 17:35 CST
+Updated: 2026-12-07 17:50 CST
 
-## MILESTONE 55: disk brought back down, with a real rollback point
+## MILESTONE 56: the switch script would have broken production
 
-```
-before:  42G used / 12G free / 78%
-after:   41G used / 13G free / 78%
-```
+Checked it before using it, and found three real problems:
 
-Removed 4 superseded copies (~570 MB) and kept exactly one:
+| # | Problem | Consequence |
+|---|---|---|
+| 1 | `TAR=/opt/b3d/site-cache/site.tar.gz` | I deleted that directory last round — the switch would abort or, worse, use a wrong path |
+| 2 | only `/healthz` + `.wasm` were checked | a bundle missing `resources/` passes, then every app page 404s in production |
+| 3 | `docker rm -f b3d-cloud` **before** starting the replacement | if the new container fails to start, the site is simply gone |
 
-```
-removed /opt/b3d/site-cache   160M
-removed /opt/b3d/site-serve   160M
-removed /tmp/r.tgz             91M
-removed /tmp/site.tar.gz      160M
-wrote   /opt/b3d/rollback/site.tar.gz   250M   <- current site, for rollback
-```
-
-The cleanup was verified not to touch the running deployment:
+### Rewritten with the ordering fixed
 
 ```
-/                      200
-/favicon.ico           200
-/bambustudio.wasm      200
-/cloud-login/status    200
-/healthz               200
-resources web pages:   16
+1. acceptance on the bundle            (refuse unless READY)
+2. serve it on :8903
+3. candidate on :$CAND with production still serving
+4. candidate must serve app + pages + favicon, and 404 unknown paths
+5. only now: park the old container, promote the candidate, then delete the parked one
+6. verify on the final port
 ```
 
-### Why one rollback bundle instead of four "copies"
+Every step has `fail()` which prints "production untouched" and exits — so a bad
+bundle costs a message, not an outage.
 
-Each manual transfer in earlier rounds left a tarball behind. Once a newer one
-exists the older ones are not rollback points — they are just disk on a partition
-that reached 78%. One named `rollback/site.tar.gz` is honest: it is what you would
-restore, and nothing else pretends to be.
+### Acceptance extended
+
+Checks 5 and 6 added: `resources/web` present with ≥10 pages, `homepage3` and
+`device_page` present, `favicon.ico` present.
+
+Run against the current rollback bundle:
+
+```
+CHECK 1-3 (cloud symbols)   FAIL   <- correct, it is a stock bundle
+CHECK 4 (lan entry)         PASS
+CHECK 5 resources/web: 16 pages
+        homepage3/home.html          PASS
+        device_page/dist/index.html  PASS
+CHECK 6 favicon.ico                  PASS
+
+RESULT: NOT READY (3 failed, 1 passed)
+real_rc=2
+```
+
+That is exactly the discrimination needed: it separates "has the pages but not the
+cloud" from "has neither", and it returns non-zero so it can gate an automated
+switch.
 
 ## Objective status
 
-| Requirement | Status | Evidence |
-|---|---|---|
-| web BambuStudio on 211 | done | 5/5 endpoints 200, 16 pages |
-| official source transpiled | done | wasm GUI |
-| official closed plugin (server) | done | 10 commands |
-| multi-account isolation | done | per process/dir/log |
-| low memory | done | measured end to end |
-| CI -> Docker image | done | ghcr image live |
-| mount-free delivery | done | anonymous volume |
-| login | documented, 3 paths | A recommended |
-| **GUI drives the cloud path** | **the one open item** | run 47701277429 |
-
-## Build
-
-```
-47701277429 @ bf1de89
-  Overlay our wasm patches  success
-  Build                     running (~11 min)
-```
+| Requirement | Status |
+|---|---|
+| web BambuStudio on 211 | done |
+| official source transpiled | done |
+| official closed plugin (server) | done |
+| multi-account isolation | done |
+| low memory | done |
+| CI -> Docker image | done |
+| mount-free delivery | done, now with a safe switch |
+| login | documented, 3 paths |
+| **GUI drives the cloud path** | run 47701277429, ~12 min in |
 
 ## Next
-Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
+On READY: `bash /opt/switch-to-release.sh` with `TAR` pointing at the new asset.
 
 ## Blocked
 Human sign-in.
