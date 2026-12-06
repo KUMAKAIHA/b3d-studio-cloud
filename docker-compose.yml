@@ -1,0 +1,38 @@
+# One-file deployment for a LAN server.
+#
+#   docker compose up -d
+#
+# Before the first start, either
+#   a) put a GUI bundle in ./site  (bambustudio.html/js/wasm/data + resources/), or
+#   b) set B3D_SITE_URL to a Release asset and let the container fetch it.
+#
+# Sign-in: see docs/HOW-TO-SIGN-IN.md. The recommended path is to drop a config
+# directory produced by a desktop BambuStudio sign-in into ./agents/preseed and
+# copy it over a session directory.
+services:
+  b3d-studio-cloud:
+    image: ghcr.io/kumakaiha/b3d-studio-cloud:latest
+    container_name: b3d-cloud
+    restart: unless-stopped
+    ports:
+      - "8140:8100"   # https, the app
+      - "8141:8101"   # http -> https redirect
+    environment:
+      B3D_HOST: ${B3D_HOST:-192.168.100.211}
+      B3D_COUNTRY: ${B3D_COUNTRY:-CN}
+      # Leave empty to use the bind mount below; set it to fetch the GUI instead.
+      B3D_SITE_URL: ${B3D_SITE_URL:-}
+    volumes:
+      # The GUI bundle. Anonymous volume when B3D_SITE_URL is set.
+      - ./site:/opt/b3d/www
+      # Per-session plugin state: one subdirectory per session, each holding that
+      # account's encrypted session. This is the only place credentials live.
+      - ./agents:/var/lib/b3d
+      # TLS material. The entrypoint generates a self-signed pair if absent.
+      - ./tls:/etc/nginx/b3d-tls
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8100/healthz | grep -q 200"]
+      interval: 30s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
