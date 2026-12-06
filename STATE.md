@@ -1,48 +1,49 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 12:20 CST
+Updated: 2026-12-08 12:35 CST
 
-## MILESTONE 111: checked the history — this build has never once succeeded
+## MILESTONE 112: checked the packaging step against a real build output before it runs
 
-Asked how long previous wasm builds took, expecting a baseline. Found the opposite:
+The pipeline has never reached Package. Rather than wait to find out where it breaks,
+checked its inputs against the build output that already exists on the build host:
 
 ```
-total wasm runs        17
-  cancelled            15
-  failure               1
-  success               0
+=== all packaging inputs present locally? ===
+  bambustudio.html       OK
+  bambustudio.js         OK
+  bambustudio.wasm       OK
+  bambustudio.data       OK
+  wxwebview-sw.js        OK
+  resources/             OK
 ```
 
-**No wasm build has ever completed.** Every prior attempt was cancelled by me for a
-defect I had found, and the one that was allowed to fail did.
+And the names match upstream's own output line:
 
-### What that changes
+```
+# build.sh:20   Output: <out>/<program>.{html,js,wasm,data}, wxwebview-sw.js
+# build.sh:193  echo "built: $W/bgui/$PROG.html"
+```
 
-Durations of the cancelled runs: 18–22 minutes each — they died when I interrupted
-them, not because the compile stalled. The current run is at **56 minutes**, which is
-longer than any of them by a wide margin. So it is doing real work past every point
-where previous attempts were cut short.
+So the six paths `wasm.yml` copies are the six paths a real build produces. Package
+should not fail on a missing file.
 
-But two things follow that I should say plainly rather than let the milestones imply:
+### What this does NOT establish
 
-1. **The pipeline is unproven end to end.** Overlay, Build, Package and Publish have
-   never run to completion together. Any of them could fail for the first time now.
-2. **The bundle has never existed.** Every acceptance test so far ran against the
-   stock bundle, which is why they all said NOT READY. That is not evidence the
-   patched one will be READY — it is absence of evidence either way.
+It does not mean Package will succeed. What was checked is that its inputs exist with
+the expected names in a build made by the same script — not that the CI environment
+reaches the same state at the same moment, and not that the later steps (tarball,
+release creation) are right. Those have never run either.
 
-### What is still reasonably established
+The distinction I want on record: **one specific failure mode is now ruled out; the
+step as a whole is still unproven.**
 
-| Claim | Basis |
+### Risks that remain in Package, named
+
+| Risk | Why it could still bite |
 |---|---|
-| overlay lands in the right tree | the step passed, and the assertions I added will now prove it |
-| CMakeLists gets the pre-js | verified locally against a real file, ALL-PASS |
-| the stub compiles | it compiled locally (111 MB module, 92 exports, 29 cloud strings) |
-| acceptance would recognise a good bundle | it recognises a bad one correctly |
-
-The gap between "each piece verified in isolation" and "the assembly works" is exactly
-where a 50-minute pipeline earns its keep, and this run is the first time it has been
-given the chance.
+| `set -euo pipefail` | any unexpected non-zero in the chain aborts the step |
+| `cp -r resources` on a 274 MB tree | disk in the runner (already tight enough to need a Free space step) |
+| the `>= 10 pages` assertion | correct for our build, but this is its first real run |
 
 ## Objective status
 
@@ -54,14 +55,13 @@ given the chance.
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | green |
-| CI -> wasm bundle | **never completed; first real attempt is running** |
+| CI -> wasm bundle | never completed; packaging inputs verified this round |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | Build 56 min, longest ever |
+| **GUI drives the cloud path** | Build ~56 min, still running |
 
 ## Next Action
-Wait. If Build fails, read the log for the first error rather than assuming the
-approach is wrong — the pipeline has never reached Package, so failures there are
-expected first-run problems, not verdicts.
+Wait. If Package fails, the log line will now be a surprise rather than a path that
+was never checked.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
