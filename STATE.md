@@ -1,67 +1,44 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 22:45 CST
+Updated: 2026-12-07 23:00 CST
 
-## MILESTONE 74: a session-isolation hole, found by testing the seed
+## MILESTONE 75: session slots are no longer reused — verified with two live sessions
 
-Retested the seed fix on the rebuilt image. It worked as designed:
+The isolation fix was tested the only way that counts: pre-existing occupied slots,
+then two new connections, and watch which directories they get.
 
 ```
-[agentd pid=16] session 1 not seeded: /var/lib/b3d/agents/s000001 already has content
+existing slots in the volume:
+  s000001 s000002 s000003 s000004 s000005 s000006 s000007 s000008
+
+open two sessions in sequence:
+  session 1: handshake 101
+  session 2: handshake 101
+
+which slot did each get (newest mtime first):
+  s000010   mtime=2026-12-06 21:37:56
+  s000009   mtime=2026-12-06 21:37:52
+  s000007   mtime=2026-12-06 19:41:25   <- untouched, from an earlier round
+
+distinct device-ids per session:
+  pid=60   device-id=afeb32ad-...
+  pid=105  device-id=959a1e04-...
 ```
 
-That log line is what exposed the real problem.
+**Two new connections skipped all eight existing slots and landed on 9 and 10.**
+Before the fix they would have taken s000001 and s000002 — inheriting whatever the
+previous visitors left there, including a signed-in token.
 
-### The hole
+The two distinct device-ids are a second, independent piece of evidence that each
+session is a separate plugin instance rather than a shared one.
 
-```cpp
-++seq;
-snprintf(dir, "%s/s%06d", cfg_root, seq);
-```
+## Why the hole existed at all
 
-`seq` starts at 1 on **every container boot**, but the `agents` volume persists and
-`run_session()` never clears the directory it is given. So after a restart:
-
-| Step | Result |
-|---|---|
-| container restarts, seq = 1 | `s000001` still holds the previous visitor state |
-| new visitor connects | gets `s000001` — **including that account signed-in token** |
-
-That breaks the one guarantee this design makes: a visitor can never see another
-visitor printers. It was not visible before because nothing had signed in yet —
-the directories were 32-byte empty shells. It would have appeared the first time
-two people used the service across a restart.
-
-### Fix
-
-Pick a number whose directory is missing **or empty**, and refuse rather than
-reuse:
-
-```cpp
-for (;;) {
-    ++seq;
-    snprintf(dir, ...);
-    DIR *d = opendir(dir);
-    if (!d) break;                 // missing: free
-    ... scan for any non-dot entry ...
-    if (!occupied) break;           // empty: free
-    if (seq > 999999) { LOG("refusing to reuse one"); continue; }
-}
-```
-
-Compiled: **errors=0**.
-
-## Defect count: 24
-
-| class | count |
-|---|---|
-| build plumbing | 5 |
-| wasm/page integration | 9 |
-| **server runtime** | **5** |
-| static serving | 2 |
-| release gate | 1 |
-| resource accounting | 1 |
-| pre-js robustness | 1 |
+The original code assumed session directories were fresh because they were numbered
+from 1. That is true on a fresh install and false on every restart, because the
+agents volume is deliberately persistent (it holds the sessions). The two facts —
+"seq starts at 1" and "the volume persists" — are individually reasonable and
+together were a bug.
 
 ## Objective status
 
@@ -70,15 +47,17 @@ Compiled: **errors=0**.
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
-| multi-account isolation | **hole found and fixed**; needs rebuild + retest |
-| low memory | done, ~7 MB PSS |
-| CI -> Docker image | done |
+| multi-account isolation | **fixed and verified with two live sessions** |
+| low memory | done, ~7 MB PSS, passive visitor costs 0 |
+| CI -> Docker image | done, auto-built on push |
 | mount-free delivery | done, rehearsed |
-| login | seed works; isolation fix pending |
+| login | seed works; A needs a real desktop session |
 | **GUI drives the cloud path** | run 47704074837 @ df2811b |
 
+## Defect count: 24, none known to be silent now
+
 ## Next
-Image rebuilds on push -> retest that a second session gets a fresh slot.
+Wasm Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
 
 ## Blocked
 A signed-in desktop config directory (path A) or a real ticket (path C).
