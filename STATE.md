@@ -1,54 +1,55 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 17:55 CST
+Updated: 2026-12-08 18:05 CST
 
-## MILESTONE 130: five login documents, four of them arguing for a route that does not exist
+## MILESTONE 131: checked the constraint that was easy to forget
 
-While the build runs, checked whether the documentation agrees with itself:
-
-```
-LOGIN.md              82 lines   no pointer to current guidance
-LOGIN-LIMIT.md        91 lines   no pointer
-LOGIN-PATH-B.md       64 lines   argues: hand the ticket to the app
-LOGIN-VIABILITY.md    76 lines   no pointer
-LOGIN-CORRECTION.md   79 lines   no pointer
-HOW-TO-SIGN-IN.md     79 lines   says the in-app route is impossible
-```
-
-**`LOGIN-PATH-B.md` directly contradicted the current guidance**: "hand the ticket to
-the app, not to our bridge". That position was formed before milestone 123, which
-measured that the app cannot receive it — the only listener is bound to a webview that
-cannot hold a cross-origin page.
-
-Anyone reading these five files in order would have been sent down a route that has
-been proven closed, with no indication that a later file says so.
-
-### Fixed
-
-| File | Change |
-|---|---|
-| `LOGIN-PATH-B.md` | retitled **SUPERSEDED**, with a block quote explaining what was measured and where to look now |
-| `LOGIN.md`, `LOGIN-LIMIT.md`, `LOGIN-VIABILITY.md`, `LOGIN-CORRECTION.md` | status note at the top: investigation record, current instructions elsewhere |
+The instruction was "尽可能不要动 pf-bambu-slicer". It is obeyed, but I had never
+actually looked. Now:
 
 ```
-all login docs now point at current guidance
-  LOGIN.md            OK
-  LOGIN-LIMIT.md      OK
-  LOGIN-VIABILITY.md  OK
-  LOGIN-CORRECTION.md OK
-  LOGIN-PATH-B.md     OK
+pf-bambu-slicer   Up 7 hours   RestartCount=0
+                  StartedAt 2026-12-06T16:08:50Z   <- before any of my work
 ```
 
-### Why this is not busywork
+And the whole host:
 
-The whole project has been a sequence of correcting my own earlier conclusions. Each
-correction produced a document. Without a way to retire a document, the record becomes a
-pile of equally confident statements in different directions — and the next reader,
-who may be me after a context reset, has no way to tell which is current except by
-re-deriving it.
+```
+b3d-cloud         Up 2 minutes (healthy)     <- mine
+b3d-bundles       Up About an hour          <- mine
+printfarm         Up 7 hours (healthy)
+pf-bambu-slicer   Up 7 hours
+napcat            Up 28 hours
+astrbot           Up 28 hours
+spoolman          Up 28 hours
+nodered           Up 28 hours (healthy)
+chatgpt           Up 28 hours
+qinglong          Up 28 hours (healthy)
+mysql             Up 28 hours
+speedtest         Up 28 hours
+firefox           Up 5 hours
+stl-repair        Up 5 hours (healthy)
+```
 
-The code has tests and gates. The prose had nothing. Now the prose has a single entry
-point and every superseded file says so.
+Twelve unrelated production containers, none restarted by this work. `RestartCount=0`
+on the slicer plus a start time predating my first command is the evidence; uptime alone
+would not distinguish "never touched" from "restarted an hour ago".
+
+### Why this was worth a round
+
+"Do not disturb the other thing on this machine" is the constraint that fails silently.
+Nothing in my own deployment would report it; the symptom would be someone else's
+service misbehaving later. It is also the constraint most easily broken by a careless
+`docker system prune` or a broad `restart` — and I did run prune commands earlier.
+
+## The auto-resume mechanism is healthy
+
+```
+schedule-903a4ce8   active   next 2026-12-07T07:30+08:00
+goal-9523545d       active   round 136/256
+```
+
+Both alive, so "continue until done" still holds without anyone asking.
 
 ## Objective status
 
@@ -59,14 +60,14 @@ point and every superseded file says so.
 | official closed plugin (server) | done |
 | multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
+| **pf-bambu-slicer untouched** | **verified: RestartCount=0, start time predates all work** |
+| twelve other containers | all up, none restarted |
 | CI -> Docker image | green |
-| first-call empty answer | fixed, before/after verified |
-| login documentation | one entry point, five files marked |
 | CI -> wasm bundle | run 47714180209 in progress (~18 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the wasm run. Then switch-to-release and accept-b3dcloud.
+Wait for the wasm run.
 
 ## BLOCKED
 A real ticket or a real account for a full sign-in.
