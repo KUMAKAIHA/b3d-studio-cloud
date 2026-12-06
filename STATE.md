@@ -1,62 +1,63 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 11:45 CST
+Updated: 2026-12-07 12:00 CST
 
-## MILESTONE 32: seventh defect — hand-rolled string marshalling
+## MILESTONE 33: eighth defect — cloud commands went to the printer helper
 
-After fixing the call convention, I read the official bridge's `deliver()` in full
-instead of assuming the rest matched:
+`page_send()` in the C++ stub did:
 
-```js
-// lan-printer-link.js
-const p = stringToNewUTF8(text);
-if (!Module.wxCall || !Module.wxCall('_b3d_lan_incoming', [p], { free: [0] }))
-    Module._free(p);
+```cpp
+MAIN_THREAD_EM_ASM({ B3DLan.send(UTF8ToString($0)); }, msg.c_str());
 ```
 
-Mine did:
+and every cloud call used it:
 
-```js
-var n = lengthBytesUTF8(s) + 1;
-var p = _malloc(n);
-stringToUTF8(s, p, n);
-Module.wxCall(...); else _free(p);
+```cpp
+page_send(json{{"op","cloud"},{"id",id},{"cmd",cmd},{"payload",payload}}.dump());
 ```
 
-`stringToNewUTF8` is this port's own convenience allocator (malloc + encode in one
-step). The hand-rolled trio works in plain Emscripten, but it is not what this
-build uses, and it leaves free ownership in the wrong place: the `free:[0]`
-contract assumes the callee owns the buffer, so a manual path risks either a leak
-or a double free.
+`B3DLan` is the **printer helper on the home network**. Posting a `"cloud"` op
+there means the message is handed to a service that does not know the op, and it
+is dropped. Every cloud request would have timed out with no error anywhere in
+the logs.
 
-Now byte-for-byte the same shape as the official file, including `Module._free`
-rather than a bare `_free`.
+Fix: a separate `cloud_page_send()` targeting `B3DCloud`, plus a `relay` form in
+`B3DCloud.send` that forwards the whole `<id>\t<cmd>\t<payload>` line so the reply
+id matches the waiter the wasm side is holding.
 
-### Pattern: when a neighbouring file does the same job, copy its shape
+```cpp
+void cloud_page_send(const std::string &msg)
+{
+    MAIN_THREAD_EM_ASM({ if (window.B3DCloud) B3DCloud.send({ cmd: "relay", payload: UTF8ToString($0) }); },
+                       msg.c_str());
+}
+```
 
-Two defects in two rounds (6 and 7) came from writing my own version of something
-the adjacent file already does correctly. Both were invisible until read
-side by side. Reading the neighbour is minutes; a wrong call convention costs a
-50-minute build plus a browser session to observe nothing happening.
-
-## Seven defects, all silent by default
+## Eight defects, one root pattern
 
 | # | Defect | Failure mode |
 |---|---|---|
 | 1 | pre-`extern "C"` tree | 0 cloud symbols |
-| 2 | js copied, no `--pre-js` | page has no `B3DCloud` |
+| 2 | js copied, no `--pre-js` | no `B3DCloud` |
 | 3 | no `LINK_DEPENDS` | edits never relink |
 | 4 | heredoc ate `${...}` | patch no-ops, exit 0 |
 | 5 | edited a temp copy | ALL-PASS, file unchanged |
-| 6 | `Module._fn()` vs `wxCall` | cloud events never arrive |
-| 7 | hand-rolled UTF-8 marshalling | leak or double free |
+| 6 | `Module._fn()` vs `wxCall` | events never arrive |
+| 7 | hand-rolled UTF-8 marshalling | leak / double free |
+| 8 | cloud ops sent to `B3DLan` | requests silently dropped |
+
+1–5 are build-plumbing, 6–8 are integration-contract. **Every one of 6–8 was found
+by reading the adjacent file rather than by a failing run**, because the failure
+mode is "nothing happens", which no assertion catches unless you assert on the
+right layer.
 
 ## Runs
 
-| Run | sha | Why |
+| Run | sha | Why cancelled |
 |---|---|---|
-| 47698865839 | 25a1f55 | cancelled: string marshalling differed |
-| **47698977776** | **dddb20d** | building, seven fixes in |
+| 47698865839 | 25a1f55 | string marshalling |
+| 47698977776 | dddb20d | cloud ops went to B3DLan |
+| **47699104172** | **bd5ce84** | building, eight fixes in |
 
 ## Objective status
 
@@ -69,11 +70,12 @@ side by side. Reading the neighbour is minutes; a wrong call convention costs a
 | low memory | done |
 | CI -> Docker image | done |
 | mount-free delivery | done |
-| GUI drives the cloud path | waiting on run 47698977776 |
+| GUI drives the cloud path | waiting on run 47699104172 |
 
 ## Next
-Release -> `switch-to-release.sh` (acceptance READY x4 -> boot on 8142 ->
-verify -> replace production).
+Release -> `switch-to-release.sh` -> re-run the UI probe; the
+`can not find function bambu_network_*` lines must be gone and a cloud call must
+return the plugin's answer through the app's own NetworkAgent.
 
 ## Blocked
 Human sign-in; sign-in page behind Cloudflare (docs/LOGIN.md).
