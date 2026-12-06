@@ -1,102 +1,89 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 05:30 CST
+Updated: 2026-12-07 06:00 CST
 
-## MILESTONE 13: multi-account isolation verified, zombie bug fixed
+## MILESTONE 14: "low memory" is now measured and bounded
 
-### Isolation measured, not claimed
+### Per-session cost, by PSS not RSS
 
-Two concurrent websocket sessions against the live gateway:
+RSS double-counts the shared 64 MB plugin image, so it looks like 54 MB per
+session. PSS charges shared pages once:
 
 ```
-agentd processes during: 8  (6 before)
-  1121112  parent
-  1142274  child for session A   rss 55588 KB
-  1142276  child for session B   rss 55576 KB
-per-session config dirs:
-  /var/lib/b3d/agents/s000001 .. s000005
+pid=16   rss=52884KB  pss=5913KB     parent
+pid=78   rss=54800KB  pss=7079KB     session child
+pid=135  rss=54796KB  pss=7074KB
+pid=184  rss=54856KB  pss=7075KB
+pid=233  rss=54800KB  pss=7078KB
 ```
 
-Each session gets its own forked process, its own agent, its own config dir, and
-its own ~55 MB footprint of which only ~2.6 MB is private (the rest is the shared
-plugin image). No session can see another's user: they are different processes.
+**A session costs ~7 MB of real memory**, not 54 MB. Container baseline 65 MB.
 
-### Real bug found by that test: children were never reaped
+### Second real bug found by measuring: idle sessions never exited
 
-The reaper thread was:
+Four sessions opened, then closed, left ten agentd processes alive. The read loop
+was a blocking `read()`, so a child whose client had gone sat forever.
+
+Fix — poll with a deadline:
 
 ```cpp
-std::thread([] {
-    for (;;) { int st; pid_t p = waitpid(-1, &st, 0); if (p < 0) break; }
-}).detach();
+struct pollfd pf{ fd, POLLIN, 0 };
+if (poll(&pf, 1, 1000) == 0) {
+    g_idle_ms += 1000;
+    if (g_idle_ms >= kIdleTimeoutMs) break;   // 120 s
+    continue;
+}
 ```
 
-`waitpid(-1, ..., 0)` blocks with no children, gets `-1/EINTR`, and the loop
-**exits**. Every session child after that became a zombie — observed three
-`[agentd] <defunct>` entries.
-
-Fix:
-
-```cpp
-pthread_sigmask(SIG_BLOCK, &chld_set, nullptr);   // own SIGCHLD exclusively
-std::thread([chld_set] {
-    sigwait(&set, &sig);                          // sleep until a child changes
-    waitpid(-1, &st, WNOHANG);                    // drain all of them
-}).detach();
-```
-
-Verified after the fix:
+Verified locally (`IDLE-REAP-OK`, zombies 0) and in production:
 
 ```
-4 sequential sessions -> zombie children: 0
-inside the container after 4 sessions -> zombies: 0
+before=1   after=1   mem=65.05MiB / 11.67GiB
 ```
 
-### Shipped through CI
+Back to baseline. Memory is now bounded by *concurrent* users, not by how many
+ever visited.
+
+### Third fix: the CI was building the wrong bundle
+
+`wasm.yml` checked out only `boolean3d/slicers.wasm`, so its output had **no
+cloud bridge** — the stub it builds leaves every `bambu_network_*` cloud symbol
+unset, which is the exact gap this project exists to close. It now checks out
+this repo too and overlays `wasm-bridge/lan_printer_agent.cpp` and
+`wasm-bridge/b3d-cloud.js` before building, and ships the login bridge in the
+bundle.
+
+### Disk
+
+211 was at 76%. Removing the superseded local image, dangling layers and build
+cache freed ~1.3 GB -> 74%. The container stayed healthy through it.
+
+## Live
 
 ```
-push e25861c -> docker.yml success -> pull sha256:66969245... -> redeployed
-push 3db033a -> docker.yml success -> pull sha256:6daa92a7... -> redeployed
-```
-
-Latest container probes:
-
-```
-  healthz   200
-  index     200
-  wasm      200
-  login     200      <- /cloud-login/status, now baked into the image
-  zombie children: 0
-```
-
-Entrypoint log confirms all four daemons:
-
-```
-[b3d] plugin: 5 shared objects
-[b3d] starting agentd
-[b3d] agentd ready
-[b3d] starting gateway
-[b3d] starting login callback server
-[b3d] starting nginx
+ghcr.io/kumakaiha/b3d-studio-cloud:latest  digest 451c2ef0...
+b3d-cloud  Up (healthy)
+healthz 200 / index 200 / wasm 200 / login 200 / zombies 0
+daemons: agentd, gateway, login callback, nginx
 ```
 
 ## Next
-1. wasm.yml (still building) publishes `site.tar.gz` -> point the container at it.
-2. A human runs `b3dLogin()` with a real account.
+wasm.yml is building the patched bundle. When `site.tar.gz` lands, point the
+container at the Release and the last manual step is gone.
 
 ## Blocked
-Human sign-in. Everything up to and including the ticket exchange is proven.
+Human sign-in for the final authentication exchange.
 
 ## Roadmap
 1. [x] Official plugin + headless load
-2. [x] fork/COW per-user isolation — **measured with concurrent sessions**
+2. [x] fork/COW isolation — measured, ~7 MB PSS per session
 3. [x] agentd + official init order
 4. [x] GUI live in a real browser over HTTPS
-5. [x] gateway + agentd services
+5. [x] gateway + agentd + login services
 6. [x] browser -> wss -> plugin
-7. [x] login bridge + server-side callback
-8. [x] Docker image, CI proven
-9. [x] login flow proven with a bad ticket (401)
-10. [x] **zombie reaper fixed and shipped**
-11. [ ] wasm.yml publishes the bundle
+7. [x] login flow proven with a bad ticket (401)
+8. [x] Docker image + CI proven
+9. [x] **idle reaping: memory bounded, verified in production**
+10. [x] CI builds the patched bundle, not the stub-only one
+11. [ ] wasm.yml completes -> container uses the Release
 12. [ ] human sign-in
