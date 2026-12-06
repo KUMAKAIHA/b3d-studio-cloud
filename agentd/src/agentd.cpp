@@ -445,20 +445,19 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     // made the first cloud_call after a cold start time out - observed after a restart,
     // where the first request answered "" and every later one was fine.
     //
-    // So poll until the plugin actually answers, then announce. Bounded, so a plugin
-    // that never comes up still lets the session run (it will just fail its calls).
+    // Kick off the connection and announce immediately. Do NOT wait here.
+    //
+    // An earlier version polled up to 10 s before announcing; that blocked the read
+    // loop for the first ten seconds of every session, so commands sent right after
+    // connecting timed out - measured as version/server_connected/host all returning
+    // "timeout" while connect_server still answered -2. The wait made the cold start
+    // worse, not better.
+    //
+    // The right shape is: start it, say so, and let the caller see the state it is in.
+    if (api.connect_server && api.is_server_connected && !api.is_server_connected(agent))
+        api.connect_server(agent);
+
     std::string ver = api.get_version ? api.get_version() : "?";
-    if (api.is_server_connected) {
-        for (int i = 0; i < 40; ++i) {              // up to ~10 s
-            if (api.is_server_connected(agent)) break;
-            if (api.connect_server) {
-                static int once = 0;
-                if (once++ < 1) api.connect_server(agent);
-            }
-            struct timespec ts { 0, 250 * 1000 * 1000 };
-            nanosleep(&ts, nullptr);
-        }
-    }
     LOG("session ready (server_connected=%d)",
         api.is_server_connected ? (int)api.is_server_connected(agent) : -1);
     send_event("ready", ver);
