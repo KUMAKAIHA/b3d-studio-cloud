@@ -87,6 +87,26 @@ jobs:
             sleep 1
           done
           curl -sk https://127.0.0.1:8100/healthz
+
+          # /healthz only proves nginx started. Check the things that actually have to
+          # work, because a green health check once sat on top of an agentd that was
+          # still initialising - and separately, a config error once crash-looped the
+          # container while the smoke test's curl loop still succeeded long enough to
+          # look fine.
+          echo "--- nginx config valid ---"
+          docker exec b3d nginx -t
+          echo "--- no crash loop ---"
+          for i in $(seq 1 20); do
+            st=$(docker inspect b3d --format '{{.State.Status}}' 2>/dev/null || echo gone)
+            [ "$st" = "running" ] || { echo "container is $st"; exit 1; }
+            sleep 1
+          done
+          echo "still running after 20s"
+          echo "--- app page and wasm ---"
+          for p in / /bambustudio.wasm /cloud-login/status; do
+            code=$(curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:8100$p")
+            echo "  $p -> $code"; [ "$code" = "200" ] || exit 1
+          done
           echo "--- gateway ---"
           docker exec b3d sh -c 'curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8200/healthz'
           echo "--- plugin present ---"
