@@ -1,58 +1,45 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 08:55 CST
+Updated: 2026-12-07 09:15 CST
 
-## MILESTONE 22: third CI defect found before it cost another 50 minutes
+## MILESTONE 23: fourth CI defect — LINK_DEPENDS
 
-### The defect: copying the JS does not include it
-
-The overlay copied `b3d-cloud.js` into `printer-link/` and stopped there. But the
-build only emits a JS file into `bambustudio.js` for scripts passed as `--pre-js`.
-From `CMakeLists.txt:612`:
+Read the comment at `CMakeLists.txt:617` before trusting the previous fix:
 
 ```
-"SHELL:--pre-js .../printer-link/lan-printer-link.js"
-"SHELL:--pre-js .../script-door/script-door.js"
+# A changed --pre-js or page template relinks (CMake does not see them otherwise).
+set_property(TARGET bambu_app APPEND PROPERTY LINK_DEPENDS
+  ".../printer-link/lan-printer-link.js" ".../template.html" ...)
 ```
 
-`b3d-cloud.js` was in neither list, so the page would **never define `B3DCloud`**
-and the C++ side would post into nothing — the same silent failure mode as before,
-one layer deeper.
+Adding `--pre-js b3d-cloud.js` alone is not enough: without a matching
+`LINK_DEPENDS` entry, editing that file does not relink, so the emitted
+`bambustudio.js` can keep the old pre-js set. The workflow now patches both.
 
-Fix: the workflow now injects the flag itself.
+Also checked: the `--pre-js .../lan-printer-link.js` marker occurs **twice**
+(lines 612 and 620). `replace(..., 1)` hits line 612 — the `target_link_options`
+line, which is the one that matters — so a single replacement is correct, not a
+missing patch.
 
-```python
-marker = '--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/printer-link/lan-printer-link.js'
-add    = ' "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/printer-link/b3d-cloud.js"'
-```
+## Three consecutive CI defects, all in the "it copied, so it works" family
 
-Verified the layout first (`CMakeLists.txt:612` and `:620` both name
-`lan-printer-link.js`), so the marker exists.
-
-### Two stale builds cancelled this round
-
-| Run | sha | Why cancelled |
+| # | Defect | Symptom if shipped |
 |---|---|---|
-| `47693779409` | `bd857ea` | before `extern "C"` — would emit 0 cloud symbols |
-| `47697498313` | `5247039` | before `--pre-js` — page would have no `B3DCloud` |
-| `47697631195` | `0156900` | **current**, has both fixes |
+| 1 | bundle built from a pre-`extern "C"` tree | 0 cloud symbols in wasm |
+| 2 | `b3d-cloud.js` copied but never `--pre-js` | page never defines `B3DCloud` |
+| 3 | `--pre-js` added but no `LINK_DEPENDS` | edits to the bridge do not relink |
 
-Cancelling two 50-minute builds is the point of checking `head_sha` against the
-fix rather than trusting a green pipeline.
+Each one is invisible in a green pipeline and only shows up when you ask "what is
+actually inside the artefact". That is why `accept-release.sh` exists.
 
-### Acceptance is scripted, not eyeballed
+## Runs cancelled this session
 
-`deploy/accept-release.sh` answers one question when a `site.tar.gz` lands:
-
-```
-1. wasm size vs stock 64,009,438
-2. b3d_cloud symbols in the wasm   (stock = 0)
-3. cloud entry points reachable from the JS
-4. verdict: READY / NOT READY
-```
-
-Baseline against the currently deployed bundle: **0** — confirming it is the
-stock stub, exactly as diagnosed.
+| Run | sha | Missing |
+|---|---|---|
+| 47693779409 | bd857ea | extern "C" |
+| 47697498313 | 5247039 | --pre-js |
+| 47697631195 | 0156900 | LINK_DEPENDS |
+| **47697743314** | **680a3de** | **all three present** |
 
 ## Objective status
 
@@ -64,12 +51,12 @@ stock stub, exactly as diagnosed.
 | multi-account isolation | working |
 | low memory | working, ~7 MB PSS/session |
 | CI -> Docker image | working |
-| **GUI drives the cloud path** | run `47697631195` in progress |
+| GUI drives the cloud path | run 47697743314 in progress |
 
 ## Next
-`47697631195` -> Release -> `bash /opt/accept-release.sh` must print READY ->
-`deploy-latest-release.sh` -> UI probe: the
-`can not find function bambu_network_*` lines gone.
+Run `47697743314` -> Release -> `bash /opt/accept-release.sh` must print
+**READY** -> deploy -> UI probe shows no
+`can not find function bambu_network_*`.
 
 ## Blocked
 Human sign-in.
