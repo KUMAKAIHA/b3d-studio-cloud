@@ -1,50 +1,57 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 05:15 CST
+Updated: 2026-12-08 05:30 CST
 
-## MILESTONE 92: the wizard completes, and the console confirms the app wants the cloud
+## MILESTONE 93: found where automation stops — the native file picker
 
-Drove the whole first-run flow to the end: 开始 → 中国内地(大陆) → 下一步 → 同意 → 下一步.
-The dialog closed and the app returned to the main window (sidebar: 模型库 / 近期打开文件 /
-使用引导). Six clicks, every one landing where expected.
+To exercise slicing I needed a model in the app. Read how the wasm port opens files:
 
-### The console told me what the app is trying to do
-
-```
-[GUI_App.cpp:7013] report consent failed http_code=0 error=Couldn't connect to server
-[WebViewDialog.cpp:1008] get academy list error, status: 0, err: Couldn't connect to server
+```cpp
+// owx/src/wasm/filedlg.cpp:56
+char *picked = wxWasmPickFiles(AcceptFromWildcard(m_wildCard).utf8_str(),
+                               HasFlag(wxFD_MULTIPLE), wxWASM_UPLOAD_DIR);
+if (!picked) return wxID_CANCEL;
 ```
 
-The app **actively tries to reach Bambu Cloud** for consent reporting and the academy
-list, and fails because the deployed bundle is the stock stub — no cloud functions, so
-no server connection. That is exactly the gap the in-flight build closes, and it is now
-observed from the app side rather than inferred from symbol counts.
+`wxWasmPickFiles` opens the **browser native file chooser**. No synthetic event can
+put a file into it — the browser requires a genuine user gesture plus a real selection.
 
-### Two harmless warnings, judged rather than chased
+So there is a hard boundary:
 
-| Warning | Verdict |
+| Step | Automatable |
 |---|---|
-| `SetContainingSizer(): Adding a window already in a sizer` | a wx layout assertion in the oxw port; the dialog still rendered and advanced correctly |
-| `EnumerateFacenames is not implemented` | font enumeration stub in the wasm port; text renders (the screenshots prove it) |
+| open the app, drive menus and dialogs | yes — done, six clicks |
+| click 文件 → 打开, reach the picker | yes |
+| choose a file in the picker | **no — needs a person** |
+| slice, export G-code | yes, once a model is loaded |
 
-Neither blocks the flow: the wizard completed and the UI is legible in the captures.
+I prepared the thing that makes the human step one click: a 20 mm cube is now served
+at `/testmodel/cube20.stl` (1309 bytes, HTTP 200), so anyone testing can download it
+and pick it immediately.
+
+### Why this is worth recording rather than working around
+
+I could have faked a model by calling internals. That would prove nothing about the
+path a user takes, and it would hide the real question — whether the picker works at
+all. **The honest statement is: the flow is automated up to the file chooser, and one
+human click is needed from there.**
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done — first-run flow completed by real clicks |
+| web BambuStudio on 211 | done — interactive, wizard completed |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 core commands |
 | multi-account isolation | done, deployed |
 | low memory | done, 66 MiB idle |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| slice engine | present; not yet exercised |
-| login / cloud from the app | **app asks for it and fails on the stock stub — precisely the open item** |
+| slice engine | present; a slice needs one human file-pick |
+| login | flow reaches the printer step; app asks for cloud and fails on the stock stub |
 
 ## Next Action
 Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
 
 ## BLOCKED
-Real account sign-in (needs an account, not a technical step).
+Two human steps, both one click: choosing a model file, and signing in with a real account.
