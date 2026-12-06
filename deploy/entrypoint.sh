@@ -47,13 +47,17 @@ echo "[b3d] starting gateway"
 AGENTD_SOCK=/run/b3d/agentd.sock PORT=8200 node /opt/b3d/gateway.mjs &
 GPID=$!
 
+echo "[b3d] starting login callback server"
+LOGIN_PORT=13618 GATEWAY_SOCK=http://127.0.0.1:8200 node /opt/b3d/login.mjs &
+LPID=$!
+
 echo "[b3d] starting nginx"
 nginx -g 'daemon off;' &
 NPID=$!
 
 # If any daemon dies, take the container down so the orchestrator restarts it.
-wait -n $APID $GPID $NPID
+wait -n $APID $GPID $LPID $NPID
 echo "[b3d] a daemon exited; shutting down"
-kill $APID $GPID $NPID 2>/dev/null
+kill $APID $GPID $LPID $NPID 2>/dev/null
 wait 2>/dev/null
 exit 1

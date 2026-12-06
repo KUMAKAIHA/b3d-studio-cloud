@@ -15,7 +15,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl nginx openssl nodejs g++ gcc libc6-dev make \
-      unzip libstdc++6 libgcc-s1 \
+      unzip procps libstdc++6 libgcc-s1 \
     && rm -rf /var/lib/apt/lists/*
 
 # ── native host for the closed-source plugin ────────────────────────────────
@@ -28,7 +28,8 @@ RUN cd /opt/b3d/build/agentd && bash build.sh \
 
 # ── gateway (no npm deps on purpose) ────────────────────────────────────────
 COPY gateway/gateway.mjs /opt/b3d/gateway.mjs
-RUN node --check /opt/b3d/gateway.mjs
+COPY gateway/login.mjs   /opt/b3d/login.mjs
+RUN node --check /opt/b3d/gateway.mjs && node --check /opt/b3d/login.mjs
 
 # ── the official plugin + its cert, fetched at build time ───────────────────
 # Public CDN, no auth: the same URL the slicer itself hits on a fresh install.
