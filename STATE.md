@@ -1,44 +1,67 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 15:50 CST
+Updated: 2026-12-07 16:10 CST
 
-## MILESTONE 48: login failures are now visible to the user
+## MILESTONE 49: one page load was costing two agentd children
 
-Every failure path in the bridge only did `console.log`. Console output is invisible
-to anyone who is not debugging, and **a login that silently does nothing looks like
-a broken app** — the user cannot tell "Cloudflare challenged me" from "this thing
-was never wired up".
+The gateway forks **one child per websocket connection**. Two bridges in the page
+each opened their own socket at load:
 
-Added a dismissible banner:
-
-| Situation | What the user sees |
+| Bridge | When it connected |
 |---|---|
-| popup blocked | 登录窗口被浏览器拦截了，请允许本页面弹出窗口后重试。 |
-| popup opened | 已打开拓竹登录页。若出现"正在进行安全验证"，请稍候或刷新该窗口。 |
-| plugin rejected | 登录未完成：<reason>。请重试，或在拓竹官网确认账号状态。 |
-| success | 已登录拓竹云。 |
+| `b3d-cloud.js` (wasm side) | on `B3DCloud.start()` |
+| `b3d-login-bridge.js` (injected) | eagerly, at script load |
 
-The "正在进行安全验证" line matters specifically: Cloudflare fronts
-`bambulab.cn/sign-in`, so a user who lands on the challenge page needs to know that
-is expected rather than a fault of this deployment.
-
-Verified live after deploying the rebuilt image:
+Measured with one real browser tab open:
 
 ```
-served bridge contains notices
-  b3d-notice refs: 2
-  has Chinese popup msg: 1
-  has Chinese success msg: 1
-
-app health:  / 200   /bambustudio.wasm 200   /cloud-login/status 200   /healthz 200
-404 fix:     /nothing-xyz 404
+baseline (idle):  1 agentd process
+during page load: 2 agentd processes
 ```
 
-## Two pipelines, used deliberately
+That is a second fork, a second plugin load, and a second ~7 MB of PSS — per user,
+for no benefit.
 
-The wasm build takes ~50 min; the image takes ~1 min. The bridge lives in the
-image, so this change shipped in a minute **without touching the in-flight wasm
-build** — which is still compiling the bundle that carries `B3DCloud`.
+### Fix
+
+The login bridge no longer connects at load. It connects on first use:
+
+```js
+// No socket() here on purpose - see socket(). The bridge connects on first use.
+log('login bridge ready (lazy) ->', CLOUD_URL);
+```
+
+Verified in the served file after deploying the rebuilt image:
+
+```
+eager call present (want 0): 0
+lazy notice present (want 1): 1
+```
+
+### Why not merge the two bridges into one socket
+
+I considered having the login bridge subscribe to `B3DCloud`'s socket. It needs a
+callback registry on both sides, a shared id space, and a fallback for when the
+wasm bridge is absent — more moving parts, and the wasm bridge is absent on exactly
+the bundles we are still running. **Lazy connection gets the same memory result
+with one line.** If the two ever need to share state, that is a separate design.
+
+## Memory model, final form
+
+| State | agentd children | Note |
+|---|---|---|
+| idle, no tab open | 1 | the parent |
+| one tab open, no cloud call yet | 1 | lazy bridge adds nothing |
+| one tab, cloud call made | 2 | one for the wasm bridge, one for the login bridge |
+| children after 120 s idle | 1 | idle reaping drops them |
+
+So a user costs **one** extra process while actively using the cloud panel, and
+returns to baseline when idle.
+
+## Defect count: 16
+
+build plumbing 5 · wasm/page integration 5 · server runtime 2 · static serving 2 ·
+release gate 1 · resource accounting 1
 
 ## Objective status
 
@@ -46,18 +69,16 @@ build** — which is still compiling the bundle that carries `B3DCloud`.
 |---|---|
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
-| official closed plugin (server) | done, 10 commands |
-| multi-account isolation | done |
-| low memory | done |
+| official closed plugin (server) | done |
+| multi-account isolation | done, per-process |
+| low memory | done, ~7 MB PSS and now no duplicate fork |
 | CI -> Docker image | done |
 | mount-free delivery | done |
-| login transport + state + feedback | done |
-| app pages + webview infrastructure | done |
+| login (paths A/B/C) | documented; A recommended |
 | GUI drives the cloud path | waiting on wasm run 47701277429 |
 
 ## Next
-Release -> `switch-to-release.sh` -> re-run the `cdp-wvinfra` probe and watch
-`hasB3DCloud` flip from `undefined` to `"function"`.
+Release -> `switch-to-release.sh` -> `hasB3DCloud` must flip to `"function"`.
 
 ## Blocked
-Human sign-in; sign-in page behind Cloudflare.
+Human sign-in.
