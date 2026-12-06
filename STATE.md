@@ -1,66 +1,40 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 16:05 CST
+Updated: 2026-12-08 16:20 CST
 
-## MILESTONE 125: the build failed because my patch left two adjacent quotes
+## MILESTONE 126: verified the fix on a clean file — after two useless checks
 
-`Build` reported success but its log contains:
+The corrected regex needed proving. My first two attempts proved nothing:
 
-```
-FAILED: bambustudio.html
-```
+| Attempt | Input | Why it was worthless |
+|---|---|---|
+| 1 | `/opt/b3dwork/.../CMakeLists.txt` on 202 | **already patched by the old script**, so it still had `""` |
+| 2 | `python3 /opt/cmake-sync-patch.py /tmp/t.txt` | `/tmp/t.txt` was already patched too; the script printed `already patched` and returned |
 
-and `Package` then failed on the missing file:
+Both times I read `ALL-PASS` and nearly accepted it. `ALL-PASS` from a script that did
+nothing is not a pass.
 
-```
-cp: cannot stat '.../bgui/bambustudio.html': No such file or directory
-```
+### What actually worked
 
-The link command shows why:
-
-```
---pre-js /w/.../lan-printer-link.js"" --pre-js /w/.../b3d-cloud.js"" --pre-js /w/.../script-door.js
-                                 ^^                                  ^^
-```
-
-**Two adjacent quotes.** `cmake-sync-patch.py` matched `--pre-js ...lan-printer-link.js`
-but stopped before the closing quote, so the inserted text landed *inside* the existing
-quoted argument. em++ saw a malformed argument list and failed to link.
-
-### Fix
-
-```python
-pat = re.compile(r"(--pre-js [^\s\"]*" + re.escape(LINK_JS_TAIL) + r"\")")   # + closing quote
-```
-
-Verified on the real CMakeLists:
+Stripped the injected argument back out to make a clean file, confirmed it was clean,
+then applied the fixed script:
 
 ```
-lan-printer-link.js" "SHELL:--pre-js .../b3d-cloud.js" "SHELL:--pre-js .../script-door.js
+removed injection: 1 -> 0
+clean segment:  lan-printer-link.js" "SHELL:--pre-js .../script-door/...
+clean has double-double: False
+
+after patch:    lan-printer-link.js" "SHELL:--pre-js .../b3d-cloud.js" "SHELL:--pre-js ...
 ```
 
-Three separate arguments, each with its own quotes.
+Three arguments, each properly quoted, **no `""` anywhere**. This is the shape em++ needs.
 
-### Two failures that compounded
+### The build is running on the corrected script
 
-| Failure | Effect |
-|---|---|
-| the stray quotes | link failed; no html produced |
-| `bash build.sh ... \| tail -200` swallowed the exit code | the step still said **success** |
-
-The second is why a broken build looked green and `Package` took the blame. I had already
-fixed that in milestone 114 — but that commit landed **after** this run started, so this
-run used the old code. The two fixes now cover each other: bad argument fails loudly, and
-the log keeps the first error.
-
-### A note on my earlier verification
-
-Milestone 112 checked the packaging paths against a build output on the 202 host and found
-all six present. That was a **stale** tree, built before this regex change. It gave me
-false confidence about `bambustudio.html` — the file existed there because that build had
-not been run with the broken patch.
-
-## Defect count: 37
+`aaf23f2` was pushed before this verification, and the workflow checks out its own copy of
+`cmake-sync-patch.py` from the repo. Since the fix was already committed then, the running
+build uses the corrected regex. The verification above confirms that regex produces valid
+arguments.
 
 ## Objective status
 
@@ -72,12 +46,13 @@ not been run with the broken patch.
 | multi-account isolation | done |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| CI -> wasm bundle | Build ran 78 min, failed at link on my patch; fixed |
-| login | mechanism analysed; in-app path impossible by construction |
-| **GUI drives the cloud path** | needs a new run with the corrected patch |
+| pre-js patch | fixed, and **verified on a clean file** |
+| CI -> wasm bundle | run 47714180209 in progress on the corrected script |
+| login | in-app path impossible by construction; three alternatives documented |
+| **GUI drives the cloud path** | waiting on the build |
 
 ## Next Action
-Re-trigger wasm.yml on this commit. Build should now link, and Package should find its six files.
+Wait for the run. Build should link; Package should find its six files.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
