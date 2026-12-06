@@ -1,42 +1,61 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 08:30 CST
+Updated: 2026-12-08 08:50 CST
 
-## MILESTONE 99: the fix was correct and absent — a timing mistake, not a code one
+## MILESTONE 100: my own fix made it worse, and the measurements said so
 
-The readiness fix from milestone 98 did not appear in the running binary:
-
-```
-strings b3d-agentd | grep -c "session ready"   ->  0
-agentd log after restart                        ->  no ready line
-```
-
-I spent several probes suspecting Docker layer caching, multi-stage build, and a stale
-object file. None of them were the cause. The layer history gave it away:
+Milestone 98 replaced an immediate `ready` with a poll that waited for
+`is_server_connected`. Milestone 99 got the code into the image. The result:
 
 ```
-agentd build layer   created 42 minutes ago
-fix commit ae3e725                   ~40 minutes ago
+version           -> "timeout"
+server_connected  -> "timeout"
+connect_server    -> "-2"        <- this one answered
+host              -> "timeout"
 ```
 
-**The image was built before the commit existed.** The workflow ran on sha `ae3e725`,
-which is the fix commit — but the layer predates it, meaning that run started from a
-tree that did not yet contain the change and the sha label came from the push that
-landed immediately after.
+The tell is that `connect_server` replied while the others timed out: the process was
+alive and handling one command, but the others never came back. The poll sleeps up to
+10 s **before** the read loop starts, so every command sent in the first seconds of a
+session sat unanswered.
 
-Re-triggered on the current HEAD `4375058`. New run in progress.
+**The "fix" for a cold-start timeout introduced a worse one.** Before it, the first
+call returned `""` once; after it, the first ten seconds were dead.
 
-### What wasted the time
+### Reverted to non-blocking, with the reason recorded in the code
 
-| Suspect | Verdict |
+```cpp
+if (api.connect_server && api.is_server_connected && !api.is_server_connected(agent))
+    api.connect_server(agent);          // start it, do not wait
+std::string ver = api.get_version ? api.get_version() : "?";
+LOG("session ready (server_connected=%d)", ...);
+send_event("ready", ver);
+```
+
+Now `ready` means "the session is up and the connection has been requested", and the
+log states the connection state so a cold start is visible rather than blocking.
+
+Compiled: **errors=0**. Needs an image rebuild to reach production.
+
+### What I should have done differently
+
+The original symptom was one empty answer on the first call after a restart. A 10 s
+blocking wait is a wildly disproportionate response to that — and I did not test it
+against the case it would obviously break (a command sent immediately after
+connecting). The probe for that already existed; I just did not run it before
+committing.
+
+## Defect count: 31
+
+| class | count |
 |---|---|
-| Docker layer cache reusing agentd | no — the layer was genuinely rebuilt, just earlier |
-| multi-stage build dropping the source | no — the binary is what matters, and it predated the fix |
-| my `strings` check being wrong | partly — I ran it two ways and got 0 then 1, which sent me looking |
-
-The lesson is the same one `check-build-sync.sh` exists for, but applied to the image:
-**verify the artefact contains the change, not that the pipeline reported success.**
-The workflow said success on the right sha; the bytes disagreed.
+| build plumbing | 5 |
+| wasm/page integration | 13 |
+| server runtime | 8 |
+| static serving | 2 |
+| release gate | 1 |
+| resource accounting | 1 |
+| pre-js robustness | 1 |
 
 ## Objective status
 
@@ -44,18 +63,17 @@ The workflow said success on the right sha; the bytes disagreed.
 |---|---|
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
-| official closed plugin (server) | done; readiness fix awaiting a fresh image |
-| multi-account isolation | done, deployed |
+| official closed plugin (server) | done; readiness now non-blocking |
+| multi-account isolation | done |
 | low memory | done |
-| CI -> Docker image | done; the gap was when it was built, not what it built |
-| mount-free delivery | done, rehearsed |
+| CI -> Docker image | done |
+| mount-free delivery | done |
 | documentation | accepted against itself, 16/16 |
 | login | flow reaches the printer step |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next Action
-1. New image (4375058) -> deploy -> confirm `session ready` appears in the log.
-2. Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
+Rebuild image -> deploy -> run the existing probe to confirm no timeouts.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
