@@ -24,10 +24,19 @@ if [ ! -f /opt/b3d/www/bambustudio.wasm ] && [ ! -f /opt/b3d/www/index.html ]; t
       [ -f /opt/b3d/www/bambustudio.html ] && mv -f /opt/b3d/www/bambustudio.html /opt/b3d/www/index.html
       echo "[b3d] site bundle unpacked: $(ls /opt/b3d/www | tr '\n' ' ')"
     else
-      echo "[b3d] WARNING: could not fetch the site bundle"
+      echo "[b3d] ERROR: could not fetch the site bundle from $B3D_SITE_URL"
     fi
   else
-    echo "[b3d] WARNING: no GUI bundle and no B3D_SITE_URL"
+    echo "[b3d] ERROR: no GUI bundle and no B3D_SITE_URL"
+  fi
+  # Fail loudly if the payload still is not there. A container that starts with an
+  # empty site directory answers 200 on /healthz and serves nothing, which looks like
+  # a healthy deployment until a user opens it. Refusing to start is the honest
+  # outcome: docker will report the container as restarting/failed instead.
+  if [ ! -f /opt/b3d/www/bambustudio.wasm ] && [ ! -f /opt/b3d/www/index.html ]; then
+    echo "[b3d] FATAL: site directory has no payload; refusing to serve an empty app"
+    ls -la /opt/b3d/www 2>/dev/null | head -5
+    exit 1
   fi
 fi
 
