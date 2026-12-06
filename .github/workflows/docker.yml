@@ -102,11 +102,18 @@ jobs:
             sleep 1
           done
           echo "still running after 20s"
-          echo "--- app page and wasm ---"
-          for p in / /bambustudio.wasm /cloud-login/status; do
+          # Only endpoints that do not depend on a site bundle. The image ships no
+          # bambustudio.wasm - the GUI comes from a Release or a mount - so asserting
+          # / or /bambustudio.wasm here fails on a correct image. Caught by running the
+          # same three checks by hand: / -> 403, wasm -> 404, login -> 200.
+          echo "--- endpoints independent of the site bundle ---"
+          for p in /cloud-login/status /healthz; do
             code=$(curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:8100$p")
             echo "  $p -> $code"; [ "$code" = "200" ] || exit 1
           done
+          echo "--- 404s are real 404s, not the app shell ---"
+          nf=$(curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:8100/nothing-xyz")
+          echo "  /nothing-xyz -> $nf"; [ "$nf" = "404" ] || exit 1
           echo "--- gateway ---"
           docker exec b3d sh -c 'curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8200/healthz'
           echo "--- plugin present ---"
