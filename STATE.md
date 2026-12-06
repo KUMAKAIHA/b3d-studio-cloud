@@ -1,61 +1,75 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 08:40 CST
+Updated: 2026-12-07 08:55 CST
 
-## MILESTONE 21: the CI was building a pre-fix tree (again, and I caught it)
+## MILESTONE 22: third CI defect found before it cost another 50 minutes
 
-### What happened
+### The defect: copying the JS does not include it
 
-Run `47693779409` was on sha `bd857ea`. The `extern "C"` fix that makes the cloud
-symbols survive landed in `5247039` — **after** that run started. So that 50-minute
-build would have produced a bundle with the same 0 cloud symbols as before.
-
-Caught by checking the run's `head_sha` against the commit that actually contains
-the fix, not by waiting for the build to finish and hoping.
+The overlay copied `b3d-cloud.js` into `printer-link/` and stopped there. But the
+build only emits a JS file into `bambustudio.js` for scripts passed as `--pre-js`.
+From `CMakeLists.txt:612`:
 
 ```
-HEAD                                5247039
-extern "C" cloud functions in HEAD  31
-old run head_sha                    bd857ea   <- before the fix
-=> cancelled 47693779409
-=> new run 47697498313 on 5247039
+"SHELL:--pre-js .../printer-link/lan-printer-link.js"
+"SHELL:--pre-js .../script-door/script-door.js"
 ```
 
-### A false alarm I had to clear first
+`b3d-cloud.js` was in neither list, so the page would **never define `B3DCloud`**
+and the C++ side would post into nothing — the same silent failure mode as before,
+one layer deeper.
 
-`grep -c 'extern "C" b3d_cloud'` returned 0 and briefly looked like the fix was
-lost. It was a pattern artefact: the declarations have aligned spacing
-(`extern "C" bool        b3d_cloud_login`), so a single-space pattern misses them.
-The correct check is the regex:
+Fix: the workflow now injects the flag itself.
+
+```python
+marker = '--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/printer-link/lan-printer-link.js'
+add    = ' "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/printer-link/b3d-cloud.js"'
+```
+
+Verified the layout first (`CMakeLists.txt:612` and `:620` both name
+`lan-printer-link.js`), so the marker exists.
+
+### Two stale builds cancelled this round
+
+| Run | sha | Why cancelled |
+|---|---|---|
+| `47693779409` | `bd857ea` | before `extern "C"` — would emit 0 cloud symbols |
+| `47697498313` | `5247039` | before `--pre-js` — page would have no `B3DCloud` |
+| `47697631195` | `0156900` | **current**, has both fixes |
+
+Cancelling two 50-minute builds is the point of checking `head_sha` against the
+fix rather than trusting a green pipeline.
+
+### Acceptance is scripted, not eyeballed
+
+`deploy/accept-release.sh` answers one question when a `site.tar.gz` lands:
 
 ```
-git show HEAD:wasm-bridge/lan_printer_agent.cpp | grep -cE 'extern "C" (bool|int|std::string).*b3d_cloud'
--> 31
+1. wasm size vs stock 64,009,438
+2. b3d_cloud symbols in the wasm   (stock = 0)
+3. cloud entry points reachable from the JS
+4. verdict: READY / NOT READY
 ```
 
-### Reusable lesson
+Baseline against the currently deployed bundle: **0** — confirming it is the
+stock stub, exactly as diagnosed.
 
-**Before trusting a long CI build, compare its `head_sha` with the commit that
-contains the fix.** A 50-minute build on a stale tree looks identical to a
-successful one until you inspect the artefact. This is the second time in this
-project that a run was building pre-fix code.
-
-## Current state of the objective
+## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | working (`https://192.168.100.211:8140/`) |
-| official source transpiled | working (wasm GUI, 37 canvases) |
-| official closed plugin, server side | working (10 commands) |
-| multi-account isolation | working (process/dir/log per session) |
-| low memory | working (~7 MB PSS/session) |
+| web BambuStudio on 211 | working |
+| official source transpiled | working |
+| official closed plugin (server) | working, 10 commands |
+| multi-account isolation | working |
+| low memory | working, ~7 MB PSS/session |
 | CI -> Docker image | working |
-| **GUI drives the cloud path** | waiting on run `47697498313` |
+| **GUI drives the cloud path** | run `47697631195` in progress |
 
 ## Next
-Run `47697498313` (on `5247039`) -> publishes `site.tar.gz` -> deploy with
-`deploy-latest-release.sh` -> re-run the UI probe; the
-`can not find function bambu_network_*` lines should be gone.
+`47697631195` -> Release -> `bash /opt/accept-release.sh` must print READY ->
+`deploy-latest-release.sh` -> UI probe: the
+`can not find function bambu_network_*` lines gone.
 
 ## Blocked
 Human sign-in.
