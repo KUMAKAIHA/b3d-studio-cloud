@@ -7,9 +7,13 @@
 set -u
 PORT="${PORT:-8140}"
 GHCR=ghcr.io/kumakaiha/b3d-studio-cloud:latest
-TAR="${TAR:-/opt/b3d/rollback/site.tar.gz}"
+TAR="${TAR:-/opt/b3d/bundles/current.tar.gz}"
 CAND=$((PORT+2))
 SRV=8903
+# Bundles are served by the b3d-bundles container (restart unless-stopped).
+# A python http.server launched over ssh dies with the session, and then any
+# container restart cannot fetch the GUI - that happened twice already.
+BUNDLE_DIR=/opt/b3d/bundles
 
 fail() { echo "ABORT: $1"; echo "production untouched."; exit "${2:-2}"; }
 
@@ -18,13 +22,13 @@ echo "=== 1. acceptance on the bundle ==="
 bash /opt/accept-release.sh "$TAR" || fail "bundle failed acceptance" 2
 
 echo
-echo "=== 2. serve it for the candidate to fetch ==="
-pkill -f "http.server $SRV" 2>/dev/null
-mkdir -p "$(dirname "$TAR")"
-cd "$(dirname "$TAR")" && nohup python3 -m http.server $SRV --bind 0.0.0.0 >/tmp/srsrv.log 2>&1 &
-sleep 2
+echo "=== 2. publish it on the persistent bundle server ==="
+bash /opt/bundle-server.sh start >/dev/null 2>&1 || fail "cannot start the bundle server" 2
+mkdir -p "$BUNDLE_DIR"
+cp -f "$TAR" "$BUNDLE_DIR/current.tar.gz" || fail "cannot publish the bundle" 2
+sleep 1
 curl -s -o /dev/null -w "  served=%{http_code} bytes=%{size_download}\n" \
-  "http://192.168.100.211:$SRV/$(basename "$TAR")" || fail "cannot serve the bundle" 2
+  "http://192.168.100.211:$SRV/current.tar.gz" || fail "bundle not reachable on :$SRV" 2
 
 echo
 echo "=== 3. candidate on :$CAND (production still serving) ==="
@@ -33,7 +37,7 @@ docker run -d --name b3d-next -p $CAND:8100 \
   -v /opt/b3d/container-agents:/var/lib/b3d \
   -v /opt/b3d/tls:/etc/nginx/b3d-tls \
   -e B3D_HOST=192.168.100.211 \
-  -e B3D_SITE_URL="http://192.168.100.211:$SRV/$(basename "$TAR")" \
+  -e B3D_SITE_URL="http://192.168.100.211:$SRV/current.tar.gz" \
   "$GHCR" >/dev/null || fail "cannot start the candidate" 2
 
 OK=0
