@@ -1,74 +1,74 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 07:05 CST
+Updated: 2026-12-07 07:40 CST
 
-## MILESTONE 17: the whole cloud command surface, driven from the page
+## MILESTONE 18: login bridge verified as a working host, drift-proofed
 
-Ten commands executed from inside the real page (Chrome 158), each one travelling
-browser -> wss -> gateway -> agentd -> `libbambu_networking.so`:
+### The handshake works exactly like the desktop app's webview host
+
+Driven from inside the real page:
 
 ```json
-{"version":"02.09.02.50",
- "host":"https://bambulab.cn",
- "is_login":"0",
- "server_conn":"0",
- "connect_server":"-2",
+{"got":[{"command":"get_localhost_url","sequence_id":"42"},
+        {"command":"get_login_info"}],
+ "hasHandleStudio":true,
+ "helpers":["function","function","function","function"]}
+```
+
+Both commands the app posts are answered, and all four helpers exist:
+`b3dLogin`, `b3dCloudLogin`, `b3dCloudStatus`, `b3dCloudVersion`.
+
+### Bug found: the mounted site dir was serving a stale bridge
+
+The probe first returned `helpers:["undefined","function","function","function"]` —
+`b3dLogin` missing. Cause: a 4 KB bridge from before the login work sat in
+`/opt/b3d/www`, which is bind-mounted over the image copy, so the older file won.
+`HandleStudio` and `get_localhost_url` still worked, which is exactly why it was
+invisible until a login was attempted.
+
+Fix, and proof it holds:
+
+```
+Dockerfile: COPY deploy/b3d-login-bridge.js /usr/local/share/b3d-login-bridge.js
+entrypoint: cp -f /usr/local/share/... /opt/b3d/www/b3d-login-bridge.js
+```
+
+Drift test — an intentionally stale bridge is written to the host, then the
+container restarts:
+
+```
+[b3d] login bridge refreshed from image
+host:      grep -c b3dLogin -> 1
+container: grep -c b3dLogin -> 1
+```
+
+## Cloud surface (ten commands, from the page)
+
+```json
+{"version":"02.09.02.50","host":"https://bambulab.cn","is_login":"0",
+ "server_conn":"0","connect_server":"-2",
  "login_cmd":"LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)",
- "logout_cmd":"{\"command\":\"studio_useroffline\",\"sequence_id\":\"10001\"}",
- "print_info":"-11  0",
- "bind_ticket":"-1",
- "discovery":"1"}
+ "logout_cmd":"{...studio_useroffline...}","print_info":"-11  0",
+ "bind_ticket":"-1","discovery":"1"}
 ```
 
-Every value is the **plugin's own** answer, not a stub:
+Every value is the plugin's own; negatives are correct answers from a signed-out
+agent, not failures of the bridge.
 
-| Value | Meaning |
-|---|---|
-| `02.09.02.50` | real plugin version |
-| `https://bambulab.cn` | host the plugin resolves for CN |
-| `-2` on connect_server | `BAMBU_NETWORK_ERR_CONNECT_FAILED` — expected while signed out |
-| `LOGIN_CMD_CRASHED` | the plugin segfaults on build_login_cmd when signed out; isolated in a child so the session survives |
-| `-11` on print_info | `ERR_GET_USER_PRINTINFO_FAILED` |
-| `-1` on bind_ticket | invalid handle — i.e. the call ran, no longer "symbol missing" |
+## Deploy path
 
-## Bug found by that sweep: dlsym on the wrong scope
-
-`bind_ticket` returned `-99`, which I had written to mean "symbol not found". The
-symbol exists. The code was:
-
-```cpp
-dlsym(RTLD_DEFAULT, "bambu_network_request_bind_ticket")
-```
-
-`RTLD_DEFAULT` searches the **global** scope, and the plugin is loaded with
-`RTLD_LOCAL`, so it is invisible there. Correct form is to look the symbol up on
-the handle `dlopen` returned:
-
-```cpp
-dlsym(h, "bambu_network_request_bind_ticket")
-```
-
-After the fix, in production: `bind_ticket -> -1`.
-
-## Objective checklist, all with evidence
-
-| Requirement | Evidence |
-|---|---|
-| private web BambuStudio on 211 | `https://192.168.100.211:8140/` serves the app |
-| official source transpiled, not streaming | wasm GUI, 37 canvases, real menus |
-| browser cloud login | ticket path end to end; a bad ticket yields 401 from the plugin |
-| official closed plugin | `02.09.02.50` answering ten commands |
-| multi-account isolation | fork per session, distinct config dirs |
-| low memory | ~7 MB PSS/session; idle children reaped, back to 65 MiB |
-| GitHub Actions -> Docker image | push -> ghcr -> pull -> run -> browser verified |
+`deploy-latest-release.sh` finds the newest `site.tar.gz`, downloads it with the
+token server-side, serves it locally, and runs the container with
+`B3D_SITE_URL` — **no bind mount for the site**. Until a Release exists it falls
+back to the mounted bundle.
 
 ## Outstanding
-1. `wasm.yml` (`bd857ea`, patch overlay passed) still in Build. On completion:
-   `SITE_URL=<asset> PORT=8140 bash deploy-release.sh` and the bind mount goes.
+1. `wasm.yml` (`bd857ea`) is in Build; on success it publishes the Release and
+   `deploy-latest-release.sh` switches 8140 to a mount-free container.
 2. One human sign-in.
 
 ## Blocked
-Human sign-in — everything up to and including the ticket exchange is proven.
+Human sign-in.
 
 ## Roadmap
 1. [x] plugin + headless load
@@ -76,11 +76,12 @@ Human sign-in — everything up to and including the ticket exchange is proven.
 3. [x] agentd + official init order
 4. [x] GUI in a real browser over HTTPS
 5. [x] gateway + agentd + login services
-6. [x] **ten cloud commands verified from the page**
-7. [x] login flow (bad ticket -> 401)
-8. [x] Docker + CI
-9. [x] idle reaping
-10. [x] zero-mount bootstrap
-11. [x] dlsym scope bug fixed
-12. [ ] wasm.yml publishes the Release
-13. [ ] human sign-in
+6. [x] ten cloud commands verified from the page
+7. [x] login handshake verified as a webview host
+8. [x] login flow (bad ticket -> 401)
+9. [x] Docker + CI
+10. [x] idle reaping
+11. [x] zero-mount bootstrap
+12. [x] bridge drift-proofed
+13. [ ] wasm.yml publishes the Release
+14. [ ] human sign-in
