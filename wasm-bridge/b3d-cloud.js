@@ -8,7 +8,20 @@
 // Nothing here holds credentials. The ticket login happens server-side; the tab
 // only carries the command.
 var B3DCloud = (function () {
-  var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/cloud';
+  // Resolve the socket URL lazily. This file runs as a --pre-js, i.e. inside the
+  // emitted script before main(); reading location at module scope is the earliest
+  // possible moment, and one throw there would abort the whole wasm bootstrap. The
+  // official pre-js does its work inside callbacks for the same reason.
+  function socketUrl() {
+    try {
+      var p = (typeof location !== 'undefined' && location.protocol) || 'https:';
+      var h = (typeof location !== 'undefined' && location.host) || 'localhost';
+      return (p === 'https:' ? 'wss://' : 'ws://') + h + '/cloud';
+    } catch (e) {
+      return 'wss://localhost/cloud';
+    }
+  }
+  var url = null;
   var ws = null;
   var open = false;
   var nextId = 1;
@@ -37,6 +50,7 @@ var B3DCloud = (function () {
   function start() {
     if (open || starting) return;
     starting = true;
+    if (!url) url = socketUrl();
     try { ws = new WebSocket(url); } catch (e) { starting = false; return; }
     ws.onopen = function () { open = true; starting = false; };
     ws.onclose = function () {
