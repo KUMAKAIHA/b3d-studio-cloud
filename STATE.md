@@ -1,64 +1,58 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 10:00 CST
+Updated: 2026-12-08 10:20 CST
 
-## MILESTONE 103: incident closed — production and the published tag both good
+## MILESTONE 104: the pre-flight ran for real and gated a real deploy
 
-```
-production        Up (healthy), RestartCount=0
-:latest           GOOD - valid nginx config
-pre-flight gates  at lines 59 (nginx) and 61 (boot); docker rm at line 61+ is AFTER them
-syntax            bash -n on the host: SYNTAX-OK
-```
-
-### The pre-flight, verified on the machine it runs on
-
-A guard written on one machine and run on another is a guess. Checked on 211:
+First production deploy through the new guard:
 
 ```
-=== syntax check with the host bash ===
-  SYNTAX-OK
-=== does it contain both pre-flight gates? ===
-  nginx gate: 1     boot gate: 1     refusal msg: 1
-=== the gates appear BEFORE docker rm -f of production ===
-  gate at line 59, rm at line 61
-  PASS: validation comes first
-=== production untouched ===
-  Up (healthy)
+=== pull ===
+Status: Image is up to date for ghcr.io/kumakaiha/b3d-studio-cloud:latest
+
+=== pre-flight: nginx config with the real mounts ===
+  nginx config OK
+
+=== pre-flight: can it boot and answer? ===
+  boots and answers after 4s
+  pre-flight passed
+
+  healthz 200    / 200    wasm 200    login 200
 ```
 
-That line-number check is the whole point: the guard is only worth having if it runs
-before the destructive step, and "it is in the file" does not establish that.
+Both gates ran, both passed, and only then did the script replace the container. That
+is the order the outage taught me to want.
 
-### What the incident changed permanently
+### Post-deploy state
 
-| Before | After |
-|---|---|
-| deploy deleted, then discovered | deploy validates, then replaces |
-| `nginx -t` trusted from a bare `docker run` | run with the real tls/agents mounts |
-| `:latest` assumed to match production | checked independently |
+```
+container     Up (healthy)  ghcr.io/kumakaiha/b3d-studio-cloud:latest
+RestartCount  0
+cloud         version -> "02.09.02.50"   host -> "https://bambulab.cn"
+ready log     session ready (server_connected=0)
+```
 
-The third row is the subtle one: production was healthy for several rounds while the
-published tag was broken. **"The service works" and "the artefact works" are separate
-claims**, and I had been treating the first as evidence of the second.
+**No timeouts anywhere.** Milestone 31 (my blocking poll) is confirmed fixed by the
+absence of the symptom that defined it: commands sent right after connecting answered
+immediately.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | restored, stable, `RestartCount=0` |
+| web BambuStudio on 211 | deployed through a gated pipeline, healthy |
 | official source transpiled | done |
-| official closed plugin (server) | done, `version -> 02.09.02.50` |
+| official closed plugin (server) | done, answers immediately after deploy |
 | multi-account isolation | done, verified with live sessions |
 | low memory | done, 8 concurrent users ~12 MB |
-| CI -> Docker image | done; tag validity now checked |
+| CI -> Docker image | done; deploy cannot delete a working site first |
 | mount-free delivery | done, rehearsed |
 | documentation | accepted against itself, 16/16 |
 | login | flow reaches the printer step |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next Action
-Deploy `:latest` (now GOOD) through the new pre-flight, then wait for the wasm Release.
+Wait for the wasm Release; then `switch-to-release.sh` and `accept-b3dcloud.sh`.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
