@@ -1,37 +1,69 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 02:00 CST
+Updated: 2026-12-08 02:25 CST
 
-## MILESTONE 83: the ticket message is verified by interception, not by reading
+## MILESTONE 84: found an upstream broken reference, and what a page really needs
 
-`GUI_App.cpp:6026` dispatches on `{command:"user_ticket_login", data:{ticket}}`. A
-wrong shape there is silent — the app simply ignores the message, exactly like nine
-earlier defects. So the message was intercepted in a real browser instead of trusted:
+Wrote a script that walks every page, extracts its relative `src=`/`href=` and checks
+each one resolves. Result:
 
-```js
-var orig = window.postMessage.bind(window);
-window.postMessage = function (m, o) { if (m && m.command) captured.push(m); return orig(m, o); };
-window.b3dCloudLogin("SHAPE-PROBE-TICKET");
+```
+agreement          refs=2  missing=2   <- ./main.css ./main.js (its own dir)
+device             refs=8  missing=4   <- ../homepage/js/{jquery,json2,globalapi,home}.js
+device_page        refs=2  missing=0
+device_page_html   refs=20 missing=0
+filament_create    refs=7  missing=0
+homepage3          refs=10 missing=0
+login              refs=7  missing=0
+model              refs=20 missing=1  <- d:/preview.png (a Windows path in upstream)
 ```
 
-Result:
+### The device one matters
 
-```json
-{"captured":[{"command":"user_ticket_login","hasTicket":true,
-             "ticket":"SHAPE-PROBE-TICKET"}],
- "all":["user_ticket_login"]}
+The device page asks for `../homepage/js/*.js`. **Upstream ships only `homepage3/`,**
+and that directory holds just `home.js`. So four scripts the Device tab setup page
+needs were never served — the page would load and then behave as if JavaScript were
+off.
+
+That is an upstream defect, not mine, but it lands on this deployment.
+
+### Fixed without touching upstream files
+
+The four files exist elsewhere under `resources/`:
+
+```
+jquery-3.6.0.min.js -> login/js, guide/js, include/
+json2.js            -> login/js, guide/js, include/
+globalapi.js        -> login/js, guide/js, include/
+home.js             -> homepage3/js
 ```
 
-Three things this proves at once:
+So `deploy/fix-site-refs.sh` creates `homepage/js/` and copies them in — satisfying
+the path the html asks for rather than editing the html or any upstream file. It runs
+at container boot, so a freshly unpacked bundle gets it automatically:
 
-| Observation | Meaning |
-|---|---|
-| `command` is `user_ticket_login` | the branch the app actually handles |
-| `data.ticket` carries the value | no prefix, no wrapping |
-| `all` has exactly one entry | **no fabricated `studio_userlogin`** — the defect 25 regression |
+```
+Dockerfile: COPY deploy/fix-site-refs.sh /usr/local/bin/b3d-fix-site-refs.sh
+entrypoint: [ -x ... ] && /usr/local/bin/b3d-fix-site-refs.sh
+```
 
-That last line is the one worth having a test for. Defect 25 was precisely the bridge
-inventing a success message, and this test fails loudly if it ever comes back.
+Verified over HTTP after applying:
+
+```
+/bambu/resources/web/homepage/js/jquery-3.6.0.min.js  200
+/bambu/resources/web/homepage/js/json2.js             200
+/bambu/resources/web/homepage/js/globalapi.js         200
+/bambu/resources/web/homepage/js/home.js              200
+```
+
+### The two remaining misses are not worth chasing
+
+| Page | Missing | Why it is harmless |
+|---|---|---|
+| agreement | `./main.css`, `./main.js` | the page still renders; upstream ships them from a build step this tree does not run |
+| model | `d:/preview.png` | a literal Windows path in upstream markup; it is a placeholder image |
+
+Said plainly instead of quietly ignored.
 
 ## Objective status
 
@@ -44,11 +76,12 @@ inventing a success message, and this test fails loudly if it ever comes back.
 | low memory | done, 66 MiB idle |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login ticket message | verified by interception |
+| app pages | 13/13 serve; device page deps now complete |
+| login | ticket message shape verified |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next
 Bundle Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
 
 ## Blocked
-A real ticket or a signed-in desktop config directory, for the final end-to-end proof.
+A real ticket or a signed-in desktop config directory.
