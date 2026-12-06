@@ -1,85 +1,84 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 09:35 CST
+Updated: 2026-12-07 09:55 CST
 
-## MILESTONE 24: the CI patch itself was broken — caught by dry-running it
+## MILESTONE 25: acceptance gate proven; patch script write-back fixed
 
-The workflow's CMake patch was an inline `python3 - <<'PY'` heredoc containing:
+### The acceptance gate actually refuses bad bundles
+
+Ran the switch against the bundle currently in `/opt/b3d/site-cache` (the stock
+one) to test the guard, not the happy path:
+
+```
+=== 1. acceptance on the bundle ===
+  size: 64009438 bytes  (stock build was 64,009,438)
+  b3d_cloud symbols: 0
+REFUSING: bundle not ready
+
+=== production still up? ===
+b3d-cloud Up 13 minutes (healthy)
+prod=200
+```
+
+A wrong bundle cannot reach production. That is the point of the gate.
+
+### Fifth CI defect: the patch edited a temp copy
+
+`cmake-sync-patch.py` did:
 
 ```python
-marker = '--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/printer-link/lan-printer-link.js'
+tmp = tempfile.mkdtemp()
+dst = pathlib.Path(tmp) / "CMakeLists.txt"
+shutil.copy(src, dst)
+s = dst.read_text()      # ...and never wrote back to src
 ```
 
-Inside a YAML block scalar the `\$` survives into the shell, so Python received a
-literal backslash before `$` and the marker never matched the real file. The step
-would print "marker not found", **exit 0**, and the build would proceed with no
-cloud bridge — a fourth silent failure stacked on the previous three.
+It printed ALL-PASS, exited 0, and left the real `CMakeLists.txt` untouched. The
+workflow's next line was `grep -c 'b3d-cloud.js' "$CM"`, which found 0 matches and
+**exited 1** — which is why the step failed.
 
-### Caught by testing the patch instead of trusting it
+So the failure was real and useful: the guard (a `grep` after the patch) caught a
+patch that silently did nothing.
 
-`deploy/test-cmake-patch.py` reproduces both edits on a copy of the real
-`CMakeLists.txt` and asserts the outcome. First run:
-
-```
-PASS  pre-js injected
-PASS  LINK_DEPENDS injected
-FAIL  b3d-cloud.js appears :: 0 occurrences
-```
-
-That contradiction (two PASS, zero occurrences) is what exposed the escaping bug.
-
-### Rewritten to avoid `$` entirely
-
-`deploy/cmake-sync-patch.py` matches on **path tails**, never on
-`${CMAKE_CURRENT_SOURCE_DIR}`, so no shell layer can mangle it. Run against the
-real file:
+Fix: edit the real file, write it, then **read it back** and fail if the marker is
+absent. Verified on a real copy:
 
 ```
 PASS  pre-js injected
 PASS  LINK_DEPENDS injected
-PASS  b3d-cloud.js appears :: 2x
-PASS  pre-js before wrap flags
-PASS  LINK_DEPENDS mentions it
-
+wrote 39211 bytes to /tmp/CM2.txt
 RESULT: ALL-PASS
+rc=0
+--- does the FILE have it now? ---
+2
 ```
 
-The workflow now calls that file instead of an inline heredoc.
+## Five defects, all silent-by-default
 
-## Four CI defects, one family: "I copied it, so it works"
-
-| # | Defect | How it fails silently |
+| # | Defect | How it hid |
 |---|---|---|
-| 1 | built from pre-`extern "C"` tree | 0 cloud symbols in wasm |
-| 2 | js copied, never `--pre-js` | page has no `B3DCloud` |
-| 3 | no `LINK_DEPENDS` | edits to the bridge never relink |
-| 4 | **heredoc ate `${...}`** | patch no-ops, step still exits 0 |
+| 1 | pre-`extern "C"` tree | 0 cloud symbols |
+| 2 | js copied, no `--pre-js` | page has no `B3DCloud` |
+| 3 | no `LINK_DEPENDS` | edits never relink |
+| 4 | heredoc ate `${...}` | patch no-ops, exit 0 |
+| 5 | edited a temp copy | ALL-PASS, file unchanged |
 
-## Runs cancelled (each a 50-minute build)
+Each was caught by asserting on the artefact rather than trusting the step's own
+success message.
 
-| Run | sha | Missing |
+## Runs
+
+| Run | sha | Result |
 |---|---|---|
-| 47693779409 | bd857ea | extern "C" |
-| 47697498313 | 5247039 | --pre-js |
-| 47697631195 | 0156900 | LINK_DEPENDS |
-| 47697743314 | 680a3de | tested patch file |
-| **47697872372** | **f2e7690** | **all four present** |
-
-## Objective status
-
-| Requirement | Status |
-|---|---|
-| web BambuStudio on 211 | working |
-| official source transpiled | working |
-| official closed plugin (server) | working, 10 commands |
-| multi-account isolation | working |
-| low memory | working, ~7 MB PSS/session |
-| CI -> Docker image | working |
-| GUI drives the cloud path | run 47697872372 in progress |
+| 47693779409 | bd857ea | cancelled (no extern "C") |
+| 47697498313 | 5247039 | cancelled (no --pre-js) |
+| 47697631195 | 0156900 | cancelled (no LINK_DEPENDS) |
+| 47697743314 | 680a3de | cancelled (untested patch) |
+| 47697872372 | f2e7690 | **failed** at overlay — grep caught the temp-copy bug |
+| **47698062110** | **f3d68b9** | in progress |
 
 ## Next
-Run `47697872372` -> Release -> `bash /opt/accept-release.sh` must print
-**READY** -> deploy -> UI probe clean.
+Run `47698062110` -> Release -> `switch-to-release.sh` (acceptance + swap).
 
 ## Blocked
 Human sign-in.
