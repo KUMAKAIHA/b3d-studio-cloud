@@ -162,6 +162,10 @@ struct AgentApi {
 namespace {
 
 int g_sock = -1;
+// How long a session may sit with no request before its child exits. The panel
+// reconnects on demand, so a short timeout costs nothing and bounds memory.
+static const int kIdleTimeoutMs = 120000;
+static int g_idle_ms = 0;
 std::mutex g_wr_m;
 std::string g_country = "CN";
 std::string g_slicer_uuid;
@@ -425,6 +429,18 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     std::string buf;
     char tmp[8192];
     for (;;) {
+        // A session that goes quiet must not pin a process forever: with four
+        // idle tabs we measured four live children and a container that never
+        // dropped back to baseline. Poll with a deadline instead of blocking.
+        struct pollfd pf{ fd, POLLIN, 0 };
+        int pr = poll(&pf, 1, 1000);
+        if (pr == 0) {
+            g_idle_ms += 1000;
+            if (g_idle_ms >= kIdleTimeoutMs) { LOG("session idle, closing"); break; }
+            continue;
+        }
+        if (pr < 0) { if (errno == EINTR) continue; break; }
+        g_idle_ms = 0;
         ssize_t n = read(fd, tmp, sizeof tmp);
         if (n <= 0) break;
         buf.append(tmp, (size_t)n);
