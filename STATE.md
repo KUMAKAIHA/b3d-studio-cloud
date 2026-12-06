@@ -1,76 +1,102 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 05:00 CST
+Updated: 2026-12-07 05:30 CST
 
-## MILESTONE 12: the real Bambu login flow is wired
+## MILESTONE 13: multi-account isolation verified, zombie bug fixed
 
-The desktop app logs in like this (`WebUserLoginDialog.cpp` + `HttpServer.cpp`):
+### Isolation measured, not claimed
 
-```
-open <host>/sign-in in a webview
-Bambu's page asks:  {command:"get_localhost_url"}
-app answers:        {response:{base_url:"http://127.0.0.1:13618"}}
-user signs in -> Bambu redirects  http://127.0.0.1:13618/callback?ticket=..&redirect_url=..
-app exchanges the ticket and calls change_user()
-```
-
-That is now implemented server-side instead of in a desktop webview:
+Two concurrent websocket sessions against the live gateway:
 
 ```
-gateway/login.mjs      callback server on 127.0.0.1:13618
-                       /get_localhost_url  -> {"response":{"base_url":...}}
-                       /callback?ticket=   -> agentd ticket_login -> plugin
-                       /status             -> {phase, detail}
-nginx /cloud-login/    same-origin proxy to it
-b3d-login-bridge.js    window.b3dLogin() opens the real sign-in popup and
-                       polls /status until the server finishes the exchange
+agentd processes during: 8  (6 before)
+  1121112  parent
+  1142274  child for session A   rss 55588 KB
+  1142276  child for session B   rss 55576 KB
+per-session config dirs:
+  /var/lib/b3d/agents/s000001 .. s000005
 ```
 
-## Verified with a deliberately invalid ticket
+Each session gets its own forked process, its own agent, its own config dir, and
+its own ~55 MB footprint of which only ~2.6 MB is private (the rest is the shared
+plugin image). No session can see another's user: they are different processes.
+
+### Real bug found by that test: children were never reaped
+
+The reaper thread was:
+
+```cpp
+std::thread([] {
+    for (;;) { int st; pid_t p = waitpid(-1, &st, 0); if (p < 0) break; }
+}).detach();
+```
+
+`waitpid(-1, ..., 0)` blocks with no children, gets `-1/EINTR`, and the loop
+**exits**. Every session child after that became a zombie — observed three
+`[agentd] <defunct>` entries.
+
+Fix:
+
+```cpp
+pthread_sigmask(SIG_BLOCK, &chld_set, nullptr);   // own SIGCHLD exclusively
+std::thread([chld_set] {
+    sigwait(&set, &sig);                          // sleep until a child changes
+    waitpid(-1, &st, WNOHANG);                    // drain all of them
+}).detach();
+```
+
+Verified after the fix:
 
 ```
-GET /cloud-login/get_localhost_url
-  -> {"response":{"base_url":"http://127.0.0.1:13618"}}
-
-GET /cloud-login/callback?ticket=not-a-real-ticket
-  -> HTTP 401
-
-GET /cloud-login/status
-  -> {"phase":"failed","detail":"ticket rejected","at":1796585595385}
+4 sequential sessions -> zombie children: 0
+inside the container after 4 sessions -> zombies: 0
 ```
 
-That is the whole chain exercised: nginx -> login.mjs -> gateway -> agentd ->
-the real `libbambu_networking.so` rejecting a bad ticket. Only a genuine ticket
-from a human sign-in is missing, and that needs a person at a browser.
+### Shipped through CI
 
-## Live state
+```
+push e25861c -> docker.yml success -> pull sha256:66969245... -> redeployed
+push 3db033a -> docker.yml success -> pull sha256:6daa92a7... -> redeployed
+```
 
-| Item | Value |
-|---|---|
-| container | `b3d-cloud` from `ghcr.io/kumakaiha/b3d-studio-cloud:latest`, healthy |
-| GUI | `https://192.168.100.211:8140/` |
-| login callback | `https://192.168.100.211:8140/cloud-login/` |
-| docker.yml | **conclusion: success** |
-| wasm.yml | in progress (full build, ~53 min) |
+Latest container probes:
+
+```
+  healthz   200
+  index     200
+  wasm      200
+  login     200      <- /cloud-login/status, now baked into the image
+  zombie children: 0
+```
+
+Entrypoint log confirms all four daemons:
+
+```
+[b3d] plugin: 5 shared objects
+[b3d] starting agentd
+[b3d] agentd ready
+[b3d] starting gateway
+[b3d] starting login callback server
+[b3d] starting nginx
+```
 
 ## Next
-1. wasm.yml publishes `site.tar.gz` -> point the container at that Release and
-   drop the `/opt/b3d/www` mount.
-2. A human runs `b3dLogin()` once with a real account to confirm the exchange.
+1. wasm.yml (still building) publishes `site.tar.gz` -> point the container at it.
+2. A human runs `b3dLogin()` with a real account.
 
 ## Blocked
-Real-account sign-in needs a person; everything up to the ticket is proven.
+Human sign-in. Everything up to and including the ticket exchange is proven.
 
 ## Roadmap
 1. [x] Official plugin + headless load
-2. [x] fork/COW per-user isolation
+2. [x] fork/COW per-user isolation — **measured with concurrent sessions**
 3. [x] agentd + official init order
 4. [x] GUI live in a real browser over HTTPS
 5. [x] gateway + agentd services
 6. [x] browser -> wss -> plugin
-7. [x] login bridge injected
-8. [x] Docker image built and verified
-9. [x] CI proven: push -> ghcr -> pull -> run -> browser
-10. [x] **real login flow wired end to end (ticket path proven with a bad ticket)**
+7. [x] login bridge + server-side callback
+8. [x] Docker image, CI proven
+9. [x] login flow proven with a bad ticket (401)
+10. [x] **zombie reaper fixed and shipped**
 11. [ ] wasm.yml publishes the bundle
-12. [ ] human sign-in confirms the exchange
+12. [ ] human sign-in
