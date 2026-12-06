@@ -1,82 +1,78 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 09:15 CST
+Updated: 2026-12-08 09:45 CST
 
-## MILESTONE 101: I took production down with an nginx condition that does not exist
+## MILESTONE 102: the deploy now refuses to replace something that works
 
-I wrote this into the health endpoint:
+The outage in milestone 101 happened because the deploy script did this:
 
-```nginx
-if (!-S /run/b3d/agentd.sock) { return 503 "agentd not ready\n"; }
+```sh
+docker rm -f $NAME          # delete production
+docker run ...              # then find out whether the new image works
 ```
 
-**nginx has no `-S` test.** It refused to start:
+It now validates first, with the mounts the container will really have:
 
-```
-[emerg] invalid condition "!-S" in /etc/nginx/sites-enabled/b3d:72
-[b3d] a daemon exited; shutting down
-```
-
-The container entered a restart loop. Production was down for several minutes.
-
-### Why the earlier check did not catch it
-
-`nginx -t` inside the **fresh image** failed — but on a *different* error (missing
-certificate, because the cert lives on a mount not present in that `docker run`), so I
-read it as "test cannot run here" and moved on. That was the moment to stop. A config
-test that fails for any reason is not a config test that passed.
-
-### Recovery
-
-1. reverted the config and pushed;
-2. rebuilt from the previous good image with `docker run`;
-3. verified: `Up (healthy)`, `nginx -t` successful, six paths 200, cloud answers
-   `version -> 02.09.02.50`.
-
-### What the health endpoint is now, deliberately
-
-```nginx
-location = /healthz {
-    access_log off;
-    add_header Content-Type text/plain;
-    return 200 "ok\n";
-}
+```sh
+1. nginx -t in the new image, with tls + agents mounts
+   -> fail: print the error, say production is untouched, exit 5
+2. boot it for real on port 8199 and wait for /healthz
+   -> fail: print it, say production is untouched, exit 6
+3. only then remove and replace
 ```
 
-Plain 200, with the reason in the comments: probing the backend from nginx needs a
-`proxy_pass` to something that can fail, which is more machinery than this earns. The
-container healthcheck means "the web server is up"; application readiness is what
-`session ready (server_connected=...)` in the agentd log reports.
+The mounts matter: a bare `docker run` without the tls mount reports a missing
+certificate, which is what misled me last round.
 
-## Defect count: 32 — and two of them are mine from the last three rounds
+### And the pre-flight immediately found a real problem
 
-| round | my error | effect |
-|---|---|---|
-| 98 | blocking 10 s poll before the read loop | every session dead for 10 s |
-| 101 | `if (!-S ...)` in nginx | nginx would not start; production down |
+Testing it against the current images:
 
-Both came from reaching for a cleverer mechanism than the problem justified. The
-original symptom these were meant to fix: one empty answer on the first call after a
-restart.
+```
+BAD   341d390b0f72     <- what :latest pointed at
+GOOD  add2c0b80269     <- what production actually runs
+GOOD  aae2c92d9464
+GOOD  48dfbf66a2a3
+```
+
+**`:latest` was still the broken build.** Production was fine only because the
+emergency restore had run an older image by id; nothing had fixed the tag. Anyone
+running `docker pull ghcr.io/...:latest` would have got the image whose nginx refuses
+to start.
+
+Rebuilt on `2fa181b` (the revert plus the pre-flight), so `:latest` becomes good again.
+
+### The state, stated plainly
+
+| Thing | State |
+|---|---|
+| production | healthy, `Up`, `RestartCount=0`, running a GOOD image |
+| `:latest` | was BAD, rebuilding now |
+| deploy script | cannot delete production before the new image proves itself |
+| `/healthz` | plain 200; application readiness is in the agentd log |
+
+## Defect count: 33
+
+Two of them were mine, and the second one shipped to a public tag. Both came from the
+same habit: reaching for a mechanism more elaborate than the problem.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | **restored and verified healthy** |
+| web BambuStudio on 211 | restored, verified, stable |
 | official source transpiled | done |
 | official closed plugin (server) | done, `version -> 02.09.02.50` |
 | multi-account isolation | done |
 | low memory | done |
-| CI -> Docker image | done |
+| CI -> Docker image | done; tag correctness now checked |
 | mount-free delivery | done |
 | documentation | accepted against itself, 16/16 |
 | login | flow reaches the printer step |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next Action
-Leave production on the verified-good image. Deploy only after `nginx -t` passes in a
-mount-correct environment, or after the container reports healthy post-deploy.
+Wait for the rebuild, re-run the pre-flight to confirm `:latest` is GOOD, then deploy.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
