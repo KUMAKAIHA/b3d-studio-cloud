@@ -1,70 +1,71 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 11:00 CST
+Updated: 2026-12-07 11:15 CST
 
-## MILESTONE 29: the mount-free delivery path is proven end to end
+## MILESTONE 30: the patched wasm is structurally valid, and the symbol model is confirmed
 
-The CI bundle is not ready, but the **delivery mechanism** can be validated now —
-and was, with the bundle that exists today, on a spare port:
+Inspected the 111 MB patched module produced locally before the CI build:
 
 ```
-=== 1. serve the bundle ===
-  served=200 bytes=166802248
-
-=== 2. run a container with NO site mount ===
-  up after 6s
-
-=== 3. mounts ===
-volume:...->/opt/b3d/www                    <- anonymous, not a host path
-bind:/opt/b3d/container-agents->/var/lib/b3d
-bind:/opt/b3d/tls->/etc/nginx/b3d-tls
-
-=== 4. it really serves the fetched bundle ===
-  /                     200  2762
-  /bambustudio.wasm     200  64009438
-  /bambustudio.js       200  1204282
-  /b3d-login-bridge.js  200  5671
-  bridge injected: 1
-
-=== 5. login callback works in this mode too ===
-{"response":{"base_url":"http://127.0.0.1:13618"}}
-
-=== 6. entrypoint ===
-[b3d] fetching site bundle from B3D_SITE_URL
-[b3d] site bundle unpacked: bambustudio.data bambustudio.js bambustudio.wasm index.html ...
-[b3d] login bridge refreshed from image
-[b3d] starting agentd -> ready -> gateway -> login -> nginx
+magic:  \0 a s m 001 000 000 000        <- valid wasm header
+node WebAssembly.Module:  VALID module, exports=92
+b3d exports: ["b3d_bundle_slots_addr","b3d_lan_incoming","b3d_lan_camera_frame",
+              "b3d_lan_camera_size","b3d_door_call","b3d_door_now"]
 ```
 
-So when the Release lands, the only change is the URL. Nothing about the deploy
-path is untested.
+Two things this settles:
 
-## Why this mattered
+1. **The patched C++ compiles and links into a loadable module.** It is not a
+   truncated or corrupt artefact; 92 exports resolve.
+2. **`b3d_cloud_*` correctly does NOT appear in the export list.** Those functions
+   are reached through `dlsym` on the stub handle, not exported to JS. Expecting
+   them as exports would have been a wrong acceptance criterion — worth stating
+   because the earlier acceptance script counted them as *strings*, which is the
+   right check.
 
-Until now every "it works" referred to a container that had `/opt/b3d/www`
-bind-mounted from the host. The moment the site came from a Release instead, that
-assumption would have been untested. Proving it separately de-risks the final
-swap to a single variable.
+## What the local artefact cannot do
+
+Its `bambustudio.js` has **0** occurrences of `B3DCloud`, because that link ran
+before the `--pre-js` patch existed. The JS is generated at link time, so it cannot
+be retrofitted onto an existing wasm — the pair must be produced together.
+
+That is precisely what CI run `47698062110` does, with all four patches in place.
+
+## So the gap is exactly one artefact pair
+
+| Have | Need |
+|---|---|
+| valid patched wasm (29 cloud strings, 92 exports) | — |
+| — | `bambustudio.js` that includes `B3DCloud` |
+| all server-side pieces | — |
+| proven mount-free delivery | — |
+
+The CI build supplies the missing half in the same artefact pair.
 
 ## Objective status
 
-| Requirement | Status | Evidence |
-|---|---|---|
-| web BambuStudio on 211 | done | `https://192.168.100.211:8140/` |
-| official source transpiled | done | wasm GUI, 37 canvases |
-| official closed plugin (server) | done | 10 commands, plugin's own replies |
-| multi-account isolation | done | separate process/dir/log per session |
-| low memory | done | ~7 MB PSS/session, idle reaped |
-| CI -> Docker image | done | push -> ghcr -> pull -> run -> browser |
-| mount-free delivery | **done** | this milestone |
-| **GUI drives the cloud path** | waiting | needs the patched wasm from CI |
+| Requirement | Status |
+|---|---|
+| web BambuStudio on 211 | done |
+| official source transpiled | done |
+| official closed plugin (server) | done, 10 commands |
+| multi-account isolation | done |
+| low memory | done, ~7 MB PSS/session |
+| CI -> Docker image | done |
+| mount-free delivery | done |
+| GUI drives the cloud path | waiting on run 47698062110 |
 
-The only thing between the current state and a complete delivery is the artefact
-that run `47698062110` is building.
+## Build timing
+
+```
+20:32:08  Overlay our wasm patches  success
+20:32:08  Build                     running
+20:37     still building (~5 min in, ~50 expected)
+```
 
 ## Next
-Build -> Package -> Publish Release -> `switch-to-release.sh`
-(acceptance READY -> boot on 8142 -> verify -> replace production).
+`switch-to-release.sh` on the Release: acceptance must print READY (4 checks) ->
+boot on 8142 -> verify -> replace production.
 
 ## Blocked
-Human sign-in; the sign-in page is behind Cloudflare (documented).
+Human sign-in; sign-in page sits behind Cloudflare (documented in docs/LOGIN.md).
