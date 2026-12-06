@@ -1,0 +1,20 @@
+<!doctype html><html><body><pre id="out">running...</pre><script>
+const out = [];
+out.push('page.crossOriginIsolated=' + self.crossOriginIsolated);
+const code = 'self.postMessage(JSON.stringify({coi: self.crossOriginIsolated, origin: self.location.origin, proto: self.location.protocol, href: self.location.href}));';
+// 1) blob URL worker (what emscripten pthread uses)
+const b = new Blob([code], {type:'text/javascript'});
+const w1 = new Worker(URL.createObjectURL(b));
+w1.onmessage = e => { out.push('blobWorker=' + e.data); testSab(w1); };
+w1.onerror = e => out.push('blobWorker error ' + e.message);
+function testSab(w) {
+  try { const sab = new SharedArrayBuffer(16); w.postMessage({sab}); out.push('blobSabTransfer=OK'); }
+  catch (e) { out.push('blobSabTransfer=FAIL ' + e.name + ': ' + e.message); }
+  // 2) same-origin script worker
+  const w2 = new Worker('/t-worker.js');
+  w2.onmessage = e => { out.push('fileWorker=' + e.data); done(); };
+  w2.onerror = e => { out.push('fileWorker error ' + (e.message||'?')); done(); };
+}
+function done(){ document.getElementById('out').textContent = out.join('\n'); }
+setTimeout(()=>{ if(!document.getElementById('out').textContent.includes('fileWorker')) done(); }, 4000);
+</script></body></html>
