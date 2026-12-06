@@ -43,9 +43,16 @@ var B3DCloud = (function () {
   var MAXQ = 200;
 
   function programReady() {
-    return typeof Module !== 'undefined'
-        && typeof stringToNewUTF8 === 'function'
-        && typeof Module.wxCall === 'function';
+    if (typeof Module === 'undefined') return false;
+    if (typeof stringToNewUTF8 !== 'function') return false;
+    if (typeof Module.wxCall !== 'function') return false;
+    // wxCall returns false when the program is "still loading" (page-extras.js:25).
+    // In that case nothing was posted and nothing will free the buffer, so buffer it
+    // the same way as not-ready rather than posting and losing it.
+    try {
+      if (typeof Module.wxRunning === 'function' && !Module.wxRunning()) return false;
+    } catch (e) { return false; }
+    return true;
   }
 
   function deliver(obj) {
@@ -66,11 +73,17 @@ var B3DCloud = (function () {
     var p;
     try { p = stringToNewUTF8(s); } catch (e) { return; }
     if (!p) return;
+    var posted = false;
     try {
-      if (!Module.wxCall('_b3d_lan_incoming', [p], { free: [0] })) Module._free(p);
+      posted = Module.wxCall('_b3d_lan_incoming', [p], { free: [0] });
     } catch (e) {
-      try { Module._free(p); } catch (e2) {}
+      posted = false;
     }
+    // Only free when the call did NOT post. When it posted with free:[0] the worker
+    // owns the buffer and frees it after the call - freeing here would be a double
+    // free. wxCall signals "not posted" by returning false, so this branch is
+    // exactly the unposted case.
+    if (!posted) { try { Module._free(p); } catch (e2) {} }
   }
 
   // Called from the wasm side once the program is running.
