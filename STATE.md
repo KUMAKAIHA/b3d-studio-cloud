@@ -1,38 +1,46 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 19:30 CST
+Updated: 2026-12-07 19:45 CST
 
-## MILESTONE 63: the sign-in helper was the kind of tool I keep criticising
+## MILESTONE 64: nineteen defects, and the new one silently broke login feedback
 
-`deploy/inject-session.sh` copied a config directory and printed success. It never
-asked the plugin whether that directory was actually signed in. **Copying files is
-the easy half; `is_login() == 1` is the only claim that matters.**
+All seven cloud callback setters read:
 
-Rewritten to do three things in order:
+```cpp
+extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn)
+{ if (g_cloud) g_cloud->on_user_login = fn; return 0; }
+```
 
-1. **Inspect the source** — report the `BambuNetworkEngine.conf` size and say plainly
-   that 32 bytes is the *signed-out* size, so a user who points it at a fresh
-   `~/.config/BambuStudio` finds out immediately instead of deploying nothing.
-2. **Stage it on the server** under `/opt/b3d/container-agents/preseed-<ts>`.
-3. **State the verification step** rather than implying completion: copy into a
-   session dir, open the app, confirm `b3dCloudStatus()` returns true.
+`g_cloud` is only created when a `cloud_event` arrives. The app registers its
+callbacks during **startup**, before any cloud traffic — so `g_cloud` is null,
+the `if` is false, and **the callback is discarded while the function still returns 0
+(success)**.
 
-The 32-byte threshold is measured, not guessed — every session directory observed on
-production has exactly 32 bytes and none is signed in.
+Consequence: the app would log in successfully and never be told. `on_user_login`,
+`on_server_connected`, `on_message` — all silently unregistered.
 
-## Why this is the right level of automation
+Fixed with a lazy accessor used by every setter:
 
-I cannot complete path A myself: it needs a GUI machine and a real account. What I
-*can* do is remove every step after that, and make the one step I cannot do
-self-checking. A tool that reports "staged, now verify X" is honest; one that reports
-"done" would have let you believe a signed-out directory had worked.
+```cpp
+static CloudAgent *ensure_cloud() { if (!g_cloud) g_cloud = new CloudAgent(); return g_cloud; }
+```
 
-## Defect count: 18 (no new code defect this round)
+Verified the definition order is legal: `struct CloudAgent` at line 115,
+`ensure_cloud` at 392, all eight call sites after it.
+
+### Why this one is worth highlighting
+
+A setter that returns 0 means "stored". Returning 0 while dropping the value is the
+worst possible contract: the caller has no way to know. This is the same failure
+family as the nginx fake 200 and the swallowed pre-js exception — **success reported,
+work not done**.
+
+## Defect count: 19
 
 | class | count |
 |---|---|
 | build plumbing | 5 |
-| wasm/page integration | 6 |
+| wasm/page integration | 7 |
 | server runtime | 2 |
 | static serving | 2 |
 | release gate | 1 |
@@ -50,11 +58,11 @@ self-checking. A tool that reports "staged, now verify X" is honest; one that re
 | low memory | done, ~7 MB PSS |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | path A tooling now verifies state; B and C documented |
-| **GUI drives the cloud path** | run 47701277429, Build in progress |
+| login | path A tooling verifies state |
+| **GUI drives the cloud path** | run 47701277429, Build in progress (~18 min) |
 
 ## Next
 Release -> `TAR=<asset> bash /opt/switch-to-release.sh`.
 
 ## Blocked
-Human sign-in (path A needs a desktop session; B needs redirect verification).
+Human sign-in.
