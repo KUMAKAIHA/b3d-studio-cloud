@@ -96,7 +96,22 @@
 
   function call(cmd, payload, timeout) {
     var s = socket();
-    if (!s || !open) return new Promise(function (r) { setTimeout(function () { r(''); }, 50); });
+    // Wait for the socket instead of returning an empty string immediately.
+    // The old version resolved with "" after 50 ms whenever the connection was not
+    // open yet, so the first call after a page load always looked like an empty
+    // answer - measured as b3dCloudVersion() -> "" on a freshly loaded tab while the
+    // same call a moment later returned 02.09.02.50. An empty reply and a slow reply
+    // are different things and should not look alike.
+    if (!s || !open) {
+      return new Promise(function (res) {
+        var waited = 0;
+        var iv = setInterval(function () {
+          waited += 100;
+          if (open && ws && ws.readyState === 1) { clearInterval(iv); res(call(cmd, payload, timeout)); return; }
+          if (waited >= (timeout || 30000)) { clearInterval(iv); res(""); }
+        }, 100);
+      });
+    }
     var id = String(seq++);
     return new Promise(function (res) {
       waiting[id] = res;
