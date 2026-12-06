@@ -77,5 +77,14 @@ if not dry:
     print("wrote %d bytes to %s" % (len(back), target))
 
 print()
-print("RESULT:", "ALL-PASS")
-sys.exit(0)
+# The checks above accumulate into ok, and this line used to print ALL-PASS and
+# exit 0 regardless of it. That made every ALL-PASS in the logs meaningless: the
+# script could fail every check and still report success, and CI would carry on to a
+# build that failed much later with a confusing link error. That is exactly what
+# happened in milestone 125 - the message said ALL-PASS while the injected
+# arguments were malformed.
+if ok:
+    print("RESULT: ALL-PASS")
+    sys.exit(0)
+print("RESULT: FAILED - at least one check did not pass")
+sys.exit(1)
