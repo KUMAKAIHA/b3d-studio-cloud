@@ -1,46 +1,61 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 19:45 CST
+Updated: 2026-12-07 20:00 CST
 
-## MILESTONE 64: nineteen defects, and the new one silently broke login feedback
+## MILESTONE 65: audited the whole class, found the one I missed
 
-All seven cloud callback setters read:
+Defect 19 was "return success, do nothing". Rather than fixing that one setter, I
+listed every `extern "C"` cloud entry point and looked for the same shape:
 
-```cpp
-extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn)
-{ if (g_cloud) g_cloud->on_user_login = fn; return 0; }
+```
+grep 'extern "C"' lan_printer_agent.cpp | grep -i cloud
 ```
 
-`g_cloud` is only created when a `cloud_event` arrives. The app registers its
-callbacks during **startup**, before any cloud traffic — so `g_cloud` is null,
-the `if` is false, and **the callback is discarded while the function still returns 0
-(success)**.
-
-Consequence: the app would log in successfully and never be told. `on_user_login`,
-`on_server_connected`, `on_message` — all silently unregistered.
-
-Fixed with a lazy accessor used by every setter:
+Found **one more** of the identical bug:
 
 ```cpp
-static CloudAgent *ensure_cloud() { if (!g_cloud) g_cloud = new CloudAgent(); return g_cloud; }
+b3d_cloud_set_server_err_fn  { if (g_cloud) ...; return 0; }   <- line 523
 ```
 
-Verified the definition order is legal: `struct CloudAgent` at line 115,
-`ensure_cloud` at 392, all eight call sites after it.
+That is the 8th setter; last round I fixed the other seven and walked past this one.
+Now every setter uses `ensure_cloud()`; verified:
 
-### Why this one is worth highlighting
+```
+any remaining "if (g_cloud)" in setters?  ->  none
+```
 
-A setter that returns 0 means "stored". Returning 0 while dropping the value is the
-worst possible contract: the caller has no way to know. This is the same failure
-family as the nginx fake 200 and the swallowed pre-js exception — **success reported,
-work not done**.
+### The two no-ops, now labelled
 
-## Defect count: 19
+`b3d_cloud_ok0` / `ok1` return 0 unconditionally and are mapped to:
+
+| bambu_network_* | Why a no-op is correct |
+|---|---|
+| `enable_multi_machine` | a UI preference the page already handles |
+| `set_user_selected_machine` | selection state the app tracks itself |
+
+Their names say "ok" rather than pretending to be handlers, and a comment now says
+so explicitly. A no-op that is *documented* is honest; one that looks like a handler
+is a trap for the next reader.
+
+## The pattern this round targeted
+
+Three separate defects now come from one shape: **a function that reports success
+without doing the work.**
+
+| # | Where | How it lied |
+|---|---|---|
+| 14 | nginx `try_files` | 200 with the app shell for missing files |
+| 18 | pre-js `catch {}` | event dropped, no log |
+| 19 | callback setters | returns 0, stores nothing |
+
+Searching for the *shape* rather than the instance is what found #20.
+
+## Defect count: 20
 
 | class | count |
 |---|---|
 | build plumbing | 5 |
-| wasm/page integration | 7 |
+| wasm/page integration | 8 |
 | server runtime | 2 |
 | static serving | 2 |
 | release gate | 1 |
@@ -59,7 +74,7 @@ work not done**.
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
 | login | path A tooling verifies state |
-| **GUI drives the cloud path** | run 47701277429, Build in progress (~18 min) |
+| **GUI drives the cloud path** | run 47701277429, Build in progress |
 
 ## Next
 Release -> `TAR=<asset> bash /opt/switch-to-release.sh`.
