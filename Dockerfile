@@ -1,0 +1,66 @@
+# b3d — private web BambuStudio with the OFFICIAL cloud plugin.
+#
+# Two things run in this image:
+#   agentd   native process that dlopens libbambu_networking.so (x86-64), forks
+#            one child per session so each visitor has their own Bambu account
+#   gateway  websocket door from the browser to agentd
+# nginx serves the wasm bundle with the COOP/COEP headers that pthreads need.
+#
+# The wasm bundle (432 MB) is NOT built here: it is pulled from a Release asset
+# so this image stays buildable in seconds and the 53-minute wasm build runs
+# once, in its own workflow.
+FROM debian:12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl nginx openssl nodejs g++ gcc libc6-dev make \
+      unzip libstdc++6 libgcc-s1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── native host for the closed-source plugin ────────────────────────────────
+WORKDIR /opt/b3d/build
+COPY agentd/ /opt/b3d/build/agentd/
+COPY third_party/ /opt/b3d/build/third_party/
+RUN cd /opt/b3d/build/agentd && bash build.sh \
+    && install -Dm755 agentd  /usr/local/bin/b3d-agentd \
+    && install -Dm755 agentctl /usr/local/bin/b3d-agentctl
+
+# ── gateway (no npm deps on purpose) ────────────────────────────────────────
+COPY gateway/gateway.mjs /opt/b3d/gateway.mjs
+RUN node --check /opt/b3d/gateway.mjs
+
+# ── the official plugin + its cert, fetched at build time ───────────────────
+# Public CDN, no auth: the same URL the slicer itself hits on a fresh install.
+ARG PLUGIN_URL=https://public-cdn.bblmw.com/upgrade/studio/plugins/02.09.02.50/8c6a3bef27/linux_02.09.02.50.zip
+RUN mkdir -p /opt/b3d/plugin /opt/b3d/plugin/resources/cert \
+    && curl -fsSL "$PLUGIN_URL" -o /tmp/p.zip \
+    && unzip -oq /tmp/p.zip -d /opt/b3d/plugin \
+    && rm -f /tmp/p.zip \
+    && ls -la /opt/b3d/plugin
+COPY plugin-assets/cert/ /opt/b3d/plugin/resources/cert/
+
+# ── the wasm site ───────────────────────────────────────────────────────────
+# B3D_SITE_URL points at a Release asset with bambustudio.{html,js,wasm,data}.
+ARG B3D_SITE_URL=""
+RUN mkdir -p /opt/b3d/www && \
+    if [ -n "$B3D_SITE_URL" ]; then \
+      curl -fsSL "$B3D_SITE_URL" -o /tmp/site.tar.gz && \
+      tar -xzf /tmp/site.tar.gz -C /opt/b3d/www && rm -f /tmp/site.tar.gz; \
+    else echo "no B3D_SITE_URL: image has no GUI bundle, mount one at /opt/b3d/www"; fi
+COPY deploy/b3d-login-bridge.js /opt/b3d/www/b3d-login-bridge.js
+
+# ── config ──────────────────────────────────────────────────────────────────
+COPY deploy/nginx-docker.conf /etc/nginx/sites-available/b3d
+COPY deploy/entrypoint.sh     /usr/local/bin/b3d-entrypoint
+RUN rm -f /etc/nginx/sites-enabled/default \
+    && ln -sf /etc/nginx/sites-available/b3d /etc/nginx/sites-enabled/b3d \
+    && chmod +x /usr/local/bin/b3d-entrypoint
+
+VOLUME ["/opt/b3d/www", "/var/lib/b3d", "/etc/nginx/b3d-tls"]
+EXPOSE 8100 8101
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+  CMD curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8100/healthz | grep -q 200 || exit 1
+
+ENTRYPOINT ["/usr/local/bin/b3d-entrypoint"]

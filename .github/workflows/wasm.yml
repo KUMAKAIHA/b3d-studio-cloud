@@ -1,0 +1,68 @@
+name: wasm
+
+# Builds the BambuStudio wasm bundle. This is the long one (~53 min on 8 cores):
+# it compiles the whole GUI, wxWidgets, OCCT, OpenCV, FFmpeg and the slicer
+# engine into bambustudio.{js,wasm,data}.
+#
+# Output: site.tar.gz attached to a Release, which docker.yml consumes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: 'BambuStudio tag to build (empty = slicers.wasm pin)'
+        required: false
+        default: ''
+  schedule:
+    # Weekly: pick up upstream BambuStudio releases automatically.
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          repository: boolean3d/slicers.wasm
+          path: slicers
+
+      - name: Build
+        env:
+          BAMBU_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          cd slicers
+          # The build script fetches every upstream itself; no submodules.
+          export JOBS=$(nproc)
+          bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tail -200
+          ls -la "$RUNNER_TEMP/w/bgui/"
+
+      - name: Package the site
+        run: |
+          mkdir -p site
+          cp "$RUNNER_TEMP/w/bgui/bambustudio.html" site/index.html
+          cp "$RUNNER_TEMP/w/bgui/bambustudio.js"   site/
+          cp "$RUNNER_TEMP/w/bgui/bambustudio.wasm" site/
+          cp "$RUNNER_TEMP/w/bgui/bambustudio.data" site/
+          [ -f "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" ] && cp "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" site/ || true
+          tar -czf site.tar.gz -C site .
+          ls -la site.tar.gz
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="wasm-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" site.tar.gz \
+            --title "$TAG" \
+            --notes "BambuStudio wasm bundle built from boolean3d/slicers.wasm"
+          echo "released $TAG"

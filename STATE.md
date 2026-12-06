@@ -1,71 +1,84 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 03:45 CST
+Updated: 2026-12-07 04:00 CST
 
-## Working right now on https://192.168.100.211:8100/
+## MILESTONE 10: Docker image builds and runs
 
-| Layer | State | Evidence |
+Image built from source on 211, 15/15 layers, then run and verified.
+
+```
+=== container ===
+b3d-cloud | Up | 0.0.0.0:8140->8100/tcp, 0.0.0.0:8141->8101/tcp
+
+=== probes from outside ===
+  healthz     200
+  index       200 2762
+  wasm        200 64009438
+  bridge      200
+  http redir  301
+
+=== inside ===
+  plugins: 5
+  agentd socket ok
+  gateway 200
+```
+
+Real browser against the container (port 8140):
+
+```json
+{"crossOriginIsolated":true,"hasSAB":true,"canvases":37,"title":"未命名",
+ "handleStudio":true,"bridge":["function","function"],"version":"02.09.02.50","isLogin":false}
+```
+
+Every layer works: isolation, GUI, login bridge, and the official plugin
+(version 02.09.02.50) reached from inside the page.
+
+## Two deployments now live on 211
+
+| Port | How | Notes |
 |---|---|---|
-| BambuStudio GUI in a browser | **working** | real Chrome 158, 37 canvases, 中文 tabs |
-| HTTPS + cross-origin isolation | **working** | `crossOriginIsolated=true` |
-| Official plugin headless | **working** | `version 02.09.02.50` |
-| fork/COW per-user isolation | **working** | own agent ptr, **+2.6 MB RSS each** |
-| agentd + gateway services | **working** | both active, systemd enabled |
-| browser -> wss -> plugin | **working** | 4/4 replies in-page |
-| **login bridge in the page** | **working** | `HandleStudio` defined, `b3dCloudVersion()` = `02.09.02.50` |
+| 8100 | bare metal (nginx + systemd) | first deployment, still up |
+| 8140 | Docker container b3d-cloud | --restart unless-stopped, GUI mounted from /opt/b3d/www |
+| 8141 | container http->https redirect | 301 verified |
 
-## The no-rebuild win
+## What the image contains
 
-The wasm export list is fixed and my C++ cloud symbols are not in it, so patching
-the stub could never be enough without a successful relink. Instead:
+| Part | Detail |
+|---|---|
+| base | debian:12-slim |
+| agentd | compiled from agentd/ + vendored headers, /usr/local/bin/b3d-agentd |
+| gateway | gateway/gateway.mjs, no npm dependencies |
+| plugin | 5 .so from public-cdn.bblmw.com, 22 MB networking lib |
+| certs | official slicer_base64.cer + printer.cer |
+| nginx | TLS, COOP/COEP/CORP, /cloud ws, /bambu-api proxy |
+| entrypoint | generates a cert if none mounted, starts all three, exits if any dies |
 
-```
-<script src=b3d-login-bridge.js>   <- one tag, no rebuild
-```
+## CI added
 
-registers the `window.HandleStudio` the app was calling for (the source of
-`HandleStudio is not defined`) and forwards login to `wss://<host>/cloud`.
-Measured in the real page:
-
-```
-{"handleStudioDefined":true,
- "bridgeHelpers":["function","function","function"],
- "version":"02.09.02.50",
- "isLogin":false,
- "canvases":37}
-```
-
-`isLogin:false` is correct — nobody has signed in yet.
-
-## Relink saga: what each attempt proved (do not repeat)
-
-| Attempt | Result | Lesson |
+| Workflow | Trigger | Does |
 |---|---|---|
-| `ninja` target | reconfigures CMake | fails on `PNG::PNG` imported target |
-| `embuilder build libpng` | complete APIs, no atomics | wasm-ld: "--shared-memory is disallowed" |
-| compile 13 libpng files | atomics OK, missing APIs | needs `pngget.c` etc |
-| compile all 16 files | atomics + APIs OK | then `emscripten_longjmp` undefined |
-| `-DPNG_NO_SETJMP` | 0 refs in objects | still fails: emscripten regenerates the port archive at link time |
-| `emar qc` to fix archive | members replaced | link still pulls the cache-built archive |
+| wasm.yml | manual + weekly cron | full build.sh bambu, publishes site.tar.gz Release |
+| docker.yml | push to Dockerfile/agentd/gateway | pulls that asset, builds, pushes ghcr.io, smoke-tests |
 
-Conclusion: the sysroot port is rebuilt by em++ during the link, so hand-made
-archives are discarded. A clean fix needs the full dependency rebuild
-(`bash build.sh bambu`), not surgical relinking. That is what CI is for.
+Splitting them is deliberate: the 53-minute wasm build runs once per upstream
+release, while the image rebuilds in ~2 minutes on every code change.
 
 ## Next Action
-1. Wire the real Bambu web login into `b3d-login-bridge.js` (`b3dCloudLogin(ticket)`
-   already exists and is tested to reach the plugin).
-2. GitHub Actions: full `build.sh bambu` + docker image, so the relink problem
-   disappears (clean sysroot, no surgery).
-3. Deploy that image to 211.
+1. Make wasm.yml actually run once end-to-end (it is the only unverified piece).
+2. Point the container at that Release instead of the mounted /opt/b3d/www.
+3. Real Bambu ticket login through b3dCloudLogin().
+
+## Blocked
+none.
 
 ## Roadmap
 1. [x] Official plugin located + downloaded
 2. [x] Headless load + fork/COW isolation
 3. [x] agentd daemon + official init order
 4. [x] GUI live in a real browser on 211 over HTTPS
-5. [x] gateway + agentd as systemd services
+5. [x] gateway + agentd services
 6. [x] browser -> wss -> plugin verified in-page
-7. [x] **login bridge in the page, no rebuild** (HandleStudio + cloud helpers)
-8. [ ] real ticket login end-to-end
-9. [ ] GitHub Actions docker image
+7. [x] login bridge injected (no rebuild)
+8. [x] Docker image built, run, and verified end to end
+9. [ ] CI wasm workflow proven once
+10. [ ] real ticket login
