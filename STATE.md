@@ -1,40 +1,56 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 16:20 CST
+Updated: 2026-12-08 16:35 CST
 
-## MILESTONE 126: verified the fix on a clean file — after two useless checks
+## MILESTONE 127: the word ALL-PASS was hardcoded
 
-The corrected regex needed proving. My first two attempts proved nothing:
+The patch script ended with:
 
-| Attempt | Input | Why it was worthless |
-|---|---|---|
-| 1 | `/opt/b3dwork/.../CMakeLists.txt` on 202 | **already patched by the old script**, so it still had `""` |
-| 2 | `python3 /opt/cmake-sync-patch.py /tmp/t.txt` | `/tmp/t.txt` was already patched too; the script printed `already patched` and returned |
-
-Both times I read `ALL-PASS` and nearly accepted it. `ALL-PASS` from a script that did
-nothing is not a pass.
-
-### What actually worked
-
-Stripped the injected argument back out to make a clean file, confirmed it was clean,
-then applied the fixed script:
-
-```
-removed injection: 1 -> 0
-clean segment:  lan-printer-link.js" "SHELL:--pre-js .../script-door/...
-clean has double-double: False
-
-after patch:    lan-printer-link.js" "SHELL:--pre-js .../b3d-cloud.js" "SHELL:--pre-js ...
+```python
+print("RESULT:", "ALL-PASS")
+sys.exit(0)
 ```
 
-Three arguments, each properly quoted, **no `""` anywhere**. This is the shape em++ needs.
+Every check accumulates into a variable `ok`, and the variable was **never read**. The
+script could fail all seven checks and still print `ALL-PASS`, exit 0, and let CI proceed
+to a build that would fail twenty minutes later with a link error that pointed at
+CMakeLists.
 
-### The build is running on the corrected script
+This is the same sentence I wrote two rounds ago — "ALL-PASS from a script that did
+nothing is not a pass" — and it turns out that was literally true in the code.
 
-`aaf23f2` was pushed before this verification, and the workflow checks out its own copy of
-`cmake-sync-patch.py` from the repo. Since the fix was already committed then, the running
-build uses the corrected regex. The verification above confirms that regex produces valid
-arguments.
+### Now
+
+```python
+if ok:
+    print("RESULT: ALL-PASS"); sys.exit(0)
+print("RESULT: FAILED - at least one check did not pass"); sys.exit(1)
+```
+
+Verified both paths on the host:
+
+```
+bad input       rc=1   RESULT: HAS-FAILURES (file left untouched)
+clean input     rc=0   RESULT: ALL-PASS
+```
+
+Before the fix both inputs returned 0 and said ALL-PASS.
+
+## Defect count: 38
+
+### The family this belongs to
+
+| Defect | Shape |
+|---|---|
+| nginx `/healthz` always 200 | reports success regardless of state |
+| callback setters return 0 without storing | reports success without acting |
+| `build.sh ... \| tail -200` swallows exit code | step reports success when it failed |
+| `cmake-sync-patch.py` hardcoded ALL-PASS | **reports success literally unconditionally** |
+| entrypoint warned and continued on a missing bundle | reports healthy while serving nothing |
+
+Five instances of one idea: **a success signal that is not derived from the thing it
+claims to describe**. They are cheap to write, they look fine in logs, and each one
+cost rounds to find because the symptom appears somewhere else entirely.
 
 ## Objective status
 
@@ -46,13 +62,14 @@ arguments.
 | multi-account isolation | done |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| pre-js patch | fixed, and **verified on a clean file** |
-| CI -> wasm bundle | run 47714180209 in progress on the corrected script |
-| login | in-app path impossible by construction; three alternatives documented |
+| pre-js patch | regex fixed, verified on a clean file |
+| patch script exit code | fixed; both paths verified |
+| CI -> wasm bundle | run 47714180209 queued |
+| login | in-app path impossible by construction; alternatives documented |
 | **GUI drives the cloud path** | waiting on the build |
 
 ## Next Action
-Wait for the run. Build should link; Package should find its six files.
+Wait for the run. If it fails now, the failure will be real rather than hidden.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
