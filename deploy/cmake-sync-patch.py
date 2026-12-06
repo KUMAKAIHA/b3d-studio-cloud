@@ -25,8 +25,14 @@ ok = True
 if NEW_JS_TAIL in s:
     ok &= report("already patched", True)
 else:
-    # 1. --pre-js : append right after the lan-printer-link pre-js argument
-    pat = re.compile(r"(--pre-js [^\s\"]*" + re.escape(LINK_JS_TAIL) + r")")
+    # 1. --pre-js : append a new argument AFTER the whole lan-printer-link one,
+    #    INCLUDING its closing quote. The first version stopped matching at the file
+    #    name, so the insertion landed before the existing closing quote and produced
+    #    ... lan-printer-link.js""SHELL:--pre-js ... - two adjacent quotes that broke
+    #    em++ argument parsing. The build then failed at link time with
+    #    "FAILED: bambustudio.html", while the step still reported success because the
+    #    whole build was piped into tail. Both halves of that are fixed now.
+    pat = re.compile(r"(--pre-js [^\s\"]*" + re.escape(LINK_JS_TAIL) + r"\")")
     m = pat.search(s)
     if m:
         s = s[:m.end()] + " \"SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + "\"" + s[m.end():]
