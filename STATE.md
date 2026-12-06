@@ -1,68 +1,70 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 16:25 CST
+Updated: 2026-12-07 16:40 CST
 
-## MILESTONE 50: lazy bridge confirmed — a page load costs nothing
+## MILESTONE 51: the repo is now usable by someone who is not me
 
-The fix from last round was verified against the live deployment with one real
-browser tab:
+Two things were missing for that: an entry point that tells the truth, and a
+one-file deployment.
 
+### README rewritten
+
+The old one predated almost every finding. It now leads with a table of what works
+**with the evidence for each line**, then states plainly what cannot work (the
+in-app login dialog) and links to the three alternatives. Someone reading it knows
+within a screen what they are getting.
+
+### docker-compose.yml, validated on the target
+
+```sh
+docker compose -f docker-compose.yml config -q   ->  rc=0   (on 211)
 ```
-before (idle)        children=1
-during page load     children=1
-after (closed)       children=1
 
-verdict: LAZY-OK: page load added no child at all
-```
+Three volumes, each with a comment saying what it is for:
 
-Compare with the measurement that motivated the change:
-
-| | before the fix | after |
-|---|---|---|
-| one page load | 2 children | **1** |
-| extra PSS per user | ~7 MB | **0** |
-
-The remaining child is the parent process; a session child only appears once the
-page actually issues a cloud command, and idle reaping removes it 120 s later.
-
-## Memory model, measured end to end
-
-| State | agentd children |
+| Volume | Holds |
 |---|---|
-| idle, no tab | 1 |
-| tab open, no cloud call | 1 |
-| tab open, cloud call made | 2 |
-| 120 s after the call | 1 |
+| `./site` | the GUI bundle (anonymous volume when `B3D_SITE_URL` is set) |
+| `./agents` | per-session plugin state — the only place credentials live |
+| `./tls` | TLS material, generated if absent |
 
-That is the answer to "low memory": a visitor who only watches costs nothing, a
-visitor actively using the cloud panel costs one extra process (~7 MB PSS), and it
-returns to baseline on its own.
+Healthcheck included, so `docker compose up -d` gives a container that reports
+healthy rather than one you have to poke.
+
+## Documentation index
+
+| File | Answers |
+|---|---|
+| README.md | what this is, what works, how to deploy |
+| ARCHITECTURE.md | how the pieces fit |
+| BRIDGE-CONTRACT.md | the wasm↔page contract, 8 points each tied to a defect |
+| LOGIN-LIMIT.md | why the in-app dialog cannot work |
+| HOW-TO-SIGN-IN.md | three paths with tradeoffs |
+| TLS.md | why HTTPS is mandatory, cert options |
+| STATE.md | status and next action |
 
 ## Objective status
 
-| Requirement | Status | Evidence |
-|---|---|---|
-| web BambuStudio on 211 | done | 4/4 endpoints 200, 13/13 app pages |
-| official source transpiled | done | wasm GUI, 37 canvases |
-| official closed plugin (server) | done | 10 commands, plugin's own replies |
-| multi-account isolation | done | per-process, separate dirs and logs |
-| low memory | done | measured above |
-| CI -> Docker image | done | ghcr image live |
-| mount-free delivery | done | anonymous volume only |
-| login | documented; 3 paths, A recommended | LOGIN-LIMIT.md |
-| GUI drives the cloud path | waiting | wasm run 47701277429 |
+| Requirement | Status |
+|---|---|
+| web BambuStudio on 211 | done — 4/4 endpoints, 13/13 app pages |
+| official source transpiled | done |
+| official closed plugin (server) | done — 10 commands |
+| multi-account isolation | done — per process/dir/log |
+| low memory | done — passive visitor 0, active ~7 MB, idles back |
+| CI -> Docker image | done |
+| mount-free delivery | done |
+| login | documented, 3 paths, A recommended |
+| GUI drives the cloud path | waiting — run 47701277429 |
 
 ## Build
 
 ```
-47701277429 @ bf1de89
-  Overlay our wasm patches  success   21:03:29
-  Build                     running   (~6 min in at last check)
-  packaging guard armed: no resources -> the release fails
+47701277429 @ bf1de89   Build running (~7 min in)
 ```
 
 ## Next
-Release -> `switch-to-release.sh` -> `hasB3DCloud` must flip `undefined` -> `"function"`.
+Release -> `switch-to-release.sh` -> `hasB3DCloud` flips to `"function"`.
 
 ## Blocked
-Human sign-in (any of the three documented paths).
+Human sign-in.
