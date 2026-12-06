@@ -1,5 +1,11 @@
 # Can the official login dialog actually run in this wasm build?
 
+> **Status note.** This file records an investigation; the current instructions are in
+> `HOW-TO-SIGN-IN.md`. Where the two differ, that file is right — the in-app dialog is
+> not reachable in this build (see `WHY-TICKET-CANNOT-REACH-APP.md`), and the working
+> route is the callback server calling `agentd ticket_login`.
+
+
 The previous note corrected *which* path is real. This one answers whether that
 path can work here at all, because the answer is not obvious: the dialog is a
 modal nested event loop plus an embedded webview, and neither is free in a browser.

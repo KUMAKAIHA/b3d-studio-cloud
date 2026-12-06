@@ -1,67 +1,54 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 17:40 CST
+Updated: 2026-12-08 17:55 CST
 
-## MILESTONE 129: the first call after a page load returned an empty string
+## MILESTONE 130: five login documents, four of them arguing for a route that does not exist
 
-Two tabs, both loaded, both queried immediately:
-
-```
-before the fix
-  tab A -> {"ver":"",  "login":false,"host":"https://bambulab.cn"}
-  tab B -> {"ver":"",  "login":false,"host":"https://bambulab.cn"}
-```
-
-`host` came back but `ver` did not — because `host` was asked a moment later. The
-cause was one line in `call()`:
-
-```js
-if (!s || !open) return new Promise(r => setTimeout(() => r(""), 50));
-```
-
-**When the socket was not open yet, the call resolved with `""` after 50 ms.** So the
-first thing a page asked for after loading always looked like an empty answer, and an
-empty answer is indistinguishable from a plugin that cannot answer.
-
-### Fix
-
-Wait for the connection, up to the caller's timeout, then give up:
-
-```js
-if (!s || !open) {
-    return new Promise(function (res) {
-        var waited = 0;
-        var iv = setInterval(function () {
-            waited += 100;
-            if (open && ws && ws.readyState === 1) { clearInterval(iv); res(call(cmd, payload, timeout)); return; }
-            if (waited >= (timeout || 30000)) { clearInterval(iv); res(""); }
-        }, 100);
-    });
-}
-```
-
-### After deploying it
+While the build runs, checked whether the documentation agrees with itself:
 
 ```
-  tab A -> {"ver":"02.09.02.50","login":false,"host":"https://bambulab.cn"}
-  tab B -> {"ver":"02.09.02.50","login":false,"host":"https://bambulab.cn"}
+LOGIN.md              82 lines   no pointer to current guidance
+LOGIN-LIMIT.md        91 lines   no pointer
+LOGIN-PATH-B.md       64 lines   argues: hand the ticket to the app
+LOGIN-VIABILITY.md    76 lines   no pointer
+LOGIN-CORRECTION.md   79 lines   no pointer
+HOW-TO-SIGN-IN.md     79 lines   says the in-app route is impossible
 ```
 
-Both tabs, same two URLs, the empty strings are gone. A before/after pair on the same
-probe is the only kind of evidence that actually closes a defect.
+**`LOGIN-PATH-B.md` directly contradicted the current guidance**: "hand the ticket to
+the app, not to our bridge". That position was formed before milestone 123, which
+measured that the app cannot receive it — the only listener is bound to a webview that
+cannot hold a cross-origin page.
 
-## Also measured this round: two tabs really are two sessions
+Anyone reading these five files in order would have been sent down a route that has
+been proven closed, with no indication that a later file says so.
+
+### Fixed
+
+| File | Change |
+|---|---|
+| `LOGIN-PATH-B.md` | retitled **SUPERSEDED**, with a block quote explaining what was measured and where to look now |
+| `LOGIN.md`, `LOGIN-LIMIT.md`, `LOGIN-VIABILITY.md`, `LOGIN-CORRECTION.md` | status note at the top: investigation record, current instructions elsewhere |
 
 ```
-agentd children with two tabs open   3
-session dirs                         s000074 / s000075 / s000076
-gateway log                          no errors
+all login docs now point at current guidance
+  LOGIN.md            OK
+  LOGIN-LIMIT.md      OK
+  LOGIN-VIABILITY.md  OK
+  LOGIN-CORRECTION.md OK
+  LOGIN-PATH-B.md     OK
 ```
 
-Each tab took its own directory, and each has its own child process. That is the
-multi-account isolation claim, observed rather than asserted.
+### Why this is not busywork
 
-## Defect count: 39
+The whole project has been a sequence of correcting my own earlier conclusions. Each
+correction produced a document. Without a way to retire a document, the record becomes a
+pile of equally confident statements in different directions — and the next reader,
+who may be me after a context reset, has no way to tell which is current except by
+re-deriving it.
+
+The code has tests and gates. The prose had nothing. Now the prose has a single entry
+point and every superseded file says so.
 
 ## Objective status
 
@@ -70,12 +57,12 @@ multi-account isolation claim, observed rather than asserted.
 | web BambuStudio on 211 | deployed, stable |
 | official source transpiled | done |
 | official closed plugin (server) | done |
-| multi-account isolation | measured: separate dirs and processes |
+| multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| first-call empty answer | fixed and verified before/after |
-| CI -> wasm bundle | run 47714180209 in progress |
-| login | ticket path verified end to end with a bad ticket |
+| first-call empty answer | fixed, before/after verified |
+| login documentation | one entry point, five files marked |
+| CI -> wasm bundle | run 47714180209 in progress (~18 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action

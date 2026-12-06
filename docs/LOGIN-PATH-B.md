@@ -1,7 +1,19 @@
-# Path B, corrected: hand the ticket to the app, not to our bridge
+# Path B — SUPERSEDED, and why
+
+> **This document is kept for history, not as instructions.** It argued for handing the
+> ticket to the app over the script-message channel. That route was later measured to be
+> impossible in this build: the only listener for `user_ticket_login`
+> (`WebUserLoginDialog.cpp:121`) is bound to the webview that loads
+> `bambulab.cn/sign-in`, and a cross-origin page opens in a new tab with `noopener`
+> instead of loading there. Three frames accepted the post and the app received nothing.
+>
+> **Current guidance is `HOW-TO-SIGN-IN.md`.** The ticket goes to the callback server,
+> which calls `agentd ticket_login` — the same plugin sequence the app would have run.
 
 Earlier I assumed the ticket had to come back to *our* callback server and then be
-poked into agentd. Reading the app changed that.
+poked into agentd. For a while I believed reading the app changed that. It did not:
+reading `GUI_App.cpp:6026` shows what the app *would* do with a ticket, but not how to
+get one to it.
 
 ## What the app actually does with a ticket
 

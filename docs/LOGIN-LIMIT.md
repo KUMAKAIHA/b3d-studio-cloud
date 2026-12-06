@@ -1,5 +1,11 @@
 # The hard limit: this build cannot show Bambu's sign-in page inside the app
 
+> **Status note.** This file records an investigation; the current instructions are in
+> `HOW-TO-SIGN-IN.md`. Where the two differ, that file is right — the in-app dialog is
+> not reachable in this build (see `WHY-TICKET-CANNOT-REACH-APP.md`), and the working
+> route is the callback server calling `agentd ticket_login`.
+
+
 Found by reading the webview backend's own header comment, not by guessing.
 
 ## What the port says

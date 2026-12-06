@@ -1,5 +1,11 @@
 # Cloud login: the full path, and where it can stall outside our control
 
+> **Status note.** This file records an investigation; the current instructions are in
+> `HOW-TO-SIGN-IN.md`. Where the two differ, that file is right — the in-app dialog is
+> not reachable in this build (see `WHY-TICKET-CANNOT-REACH-APP.md`), and the working
+> route is the callback server calling `agentd ticket_login`.
+
+
 ## The flow, as implemented
 
 ```

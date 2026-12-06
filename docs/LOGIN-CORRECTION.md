@@ -1,5 +1,11 @@
 # Correction: what the real login path is, and what my bridge actually does
 
+> **Status note.** This file records an investigation; the current instructions are in
+> `HOW-TO-SIGN-IN.md`. Where the two differ, that file is right — the in-app dialog is
+> not reachable in this build (see `WHY-TICKET-CANNOT-REACH-APP.md`), and the working
+> route is the callback server calling `agentd ticket_login`.
+
+
 This file exists because I described the login flow wrong for several rounds. The
 implementation still works, but the *story* was wrong and would have misled
 anyone reading it.
