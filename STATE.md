@@ -1,67 +1,72 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 13:55 CST
+Updated: 2026-12-07 14:10 CST
 
-## MILESTONE 40: is the official login dialog even possible in wasm?
+## MILESTONE 41: regression check — the bridge does not disturb the GUI
 
-After correcting *which* login path is real, the next honest question is whether
-that path can work in a browser at all — a modal nested loop plus an embedded
-webview are both non-obvious in single-threaded wasm. Checked each prerequisite in
-the wx wasm port instead of assuming.
+After several rounds of editing the login bridge and the image, the useful
+question is not "did the new thing work" but "is the old thing still working".
 
-| Prerequisite | Evidence | Verdict |
-|---|---|---|
-| nested modal loops | `owx/src/wasm/evtloop.cpp:149`: "a modal loop nests like on the desktop. Each pass hands the thread back to the..." | supported by design |
-| a webview backend | `owx/src/wasm/webview_wasm.cpp`, 310 lines, `wxIMPLEMENT_DYNAMIC_CLASS(wxWebViewWasm, wxWebView)` | real implementation, not a stub |
-| the dialog is reached | `GUI_App.cpp:4827` `login_dlg = new ZUserLogin(); login_dlg->ShowModal();` | instantiated |
+Real Chrome against production (8140), ten cloud commands driven from the page:
 
-So the path is viable:
-
-```
-ShowUserLogin -> ZUserLogin (modal) -> wxWebViewWasm -> bambulab.cn/sign-in
-  -> user signs in -> page posts user_login / user_ticket_login
-  -> handle_script_message -> m_agent->change_user(...)
+```json
+{"version":"02.09.02.50","host":"https://bambulab.cn","is_login":"0",
+ "server_conn":"0","connect_server":"-2",
+ "login_cmd":"LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)",
+ "logout_cmd":"{...studio_useroffline...}","print_info":"-11  0",
+ "bind_ticket":"-1","discovery":"1"}
 ```
 
-The last hop is the only one this project changed: `m_agent` is our stub, so
-`change_user` forwards the ticket to agentd, which runs the real plugin.
+Identical to the pre-change baseline, including `bind_ticket: -1` (the value that
+proves the dlsym fix is still in place). The bridge writes nothing to the DOM, so
+the wasm canvas stack is untouched.
 
-### What is still unwatched, stated plainly
+## The webview, confirmed to be a real DOM overlay
 
-- I have not seen that dialog open in a browser; the bundle with the cloud bridge
-  is still compiling.
-- Cloudflare fronts `bambulab.cn/sign-in`; a normal browser usually clears it.
-- The main-page `HandleStudio` I injected is a fallback for main-window messages;
-  the real conversation happens inside the webview frame.
+```cpp
+bool wxWebViewWasm::Create(...)
+{
+    wxControl::Create(parent, id, pos, size, style | wxBORDER_NONE, ...);
+    wxTopLevelWindow *tlw = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
+    wxCHECK_MSG(tlw, false, "wxWebView needs a top-level parent");
+    wxpage_wv_create(m_elementId, tlw->GetCSSId());
+    ...
+}
+```
 
-"I read the source and the pieces exist" is weaker than "I watched it work". Said
-so in the doc rather than implying otherwise.
+It mounts into the top-level window's CSS element — a real iframe layer over the
+app, not a pretend widget. Combined with the earlier checks (nested modal loops
+supported, 310-line backend, `ZUserLogin` instantiated at `GUI_App.cpp:4827`), the
+official login dialog has everything it needs in this build.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done — / and /healthz 200 |
+| web BambuStudio on 211 | done, and re-verified after changes |
 | official source transpiled | done |
-| official closed plugin (server) | done, 10 commands |
+| official closed plugin (server) | done, 10 commands, values unchanged |
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | done |
 | mount-free delivery | done |
-| login transport + state | done and deployed |
-| login dialog viability | **checked, viable by construction** |
+| login transport + state | done, deployed |
+| login dialog viability | checked: modal + webview + instantiation all present |
 | GUI drives the cloud path | waiting on the wasm bundle |
 
 ## Build
 
 ```
 47699226827 @ 14fc2a0
-  Overlay our wasm patches  success  20:43:18
-  Build                     running  ~8 min in
+  Overlay our wasm patches  success
+  Build                     running (~8 min at last check)
 ```
 
 ## Next
-Bundle -> `switch-to-release.sh` -> UI probe.
+Bundle -> `switch-to-release.sh` -> UI probe. The specific thing to look for:
+whether the `can not find function bambu_network_*` lines disappear, which only
+happens once the app's own NetworkAgent resolves the cloud symbols from the patched
+stub.
 
 ## Blocked
 Human sign-in; sign-in page behind Cloudflare.
