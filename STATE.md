@@ -1,40 +1,53 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 18:20 CST
+Updated: 2026-12-07 18:35 CST
 
-## MILESTONE 58: the switch was rehearsed, not assumed
+## MILESTONE 59: multi-account isolation shown with four live sessions
 
-Brought up a candidate on :8146 from the published bundle URL, ran the same checks
-the real switch runs, then removed it. **Production was never touched.**
+Opened four concurrent websocket sessions to `/cloud` and held them:
 
 ```
-production before      8140 healthz=200
-bundle reachable       current.tar.gz 200 261833437
+baseline:  agentd=1   sessions=8
+handshake: all four -> 101
+during:    agentd=5
 
-candidate               up after 10s, booted from the bundle URL
-mounts                 bind:/var/lib/b3d  bind:/etc/nginx/b3d-tls  volume:/opt/b3d/www
-  /                     200  2762
-  /bambustudio.wasm     200  64009438
-  /favicon.ico          200  98006
-  /cloud-login/status   200  35
-  /bambu/resources/web/homepage3/home.html          200  34169
-  /bambu/resources/web/device_page/dist/index.html  200   1383
-  /nothing-xyz          404   <- not masked
+pid  ppid  rss    what
+17   1     52472  parent
+220  17    54908  child
+222  17    54972  child
+224  17    54892  child
+226  17    54972  child
 
-cleanup                removed
-production after       8140 healthz=200
+per-session state
+  s000001 conf=32B logs=13
+  s000002 conf=32B logs=8
+  ...
+  s000008 conf=32B logs=2
 ```
 
-### Why this matters more than the checks themselves
+Read as:
 
-`volume:/opt/b3d/www` in the mount list is the proof: the candidate has **no host
-site directory**, it fetched everything from the bundle URL and still serves all 13
-app pages. That is the "mount-free delivery" requirement demonstrated end to end,
-with production standing untouched throughout.
+| Observation | Meaning |
+|---|---|
+| 4 connections → 4 children | one process per session, by construction |
+| distinct pids, parent 17 | each is its own address space — no shared globals |
+| separate `s00NNNN` dirs | separate config and separate encrypted plugin log |
+| conf=32B everywhere | no session is signed in yet, so no credentials exist on disk |
 
-The rehearsal deliberately ran on a *stock* bundle, so it proves the **mechanics**
-of the switch and knows the cloud checks will fail until the patched bundle lands.
-Separating these two questions is why the rehearsal is useful now instead of later.
+**RSS ≈ 55 MB per child looks alarming until you account for sharing.** The plugin's
+text is mapped read-only and shared across all children; PSS is the honest number,
+measured earlier at ~7 MB per session. Reporting RSS alone would have made this look
+like 55 MB × N.
+
+## The isolation claim, stated precisely
+
+Each visitor's Bambu account lives in a **forked process**. One session cannot read
+another's memory because they are separate address spaces; it cannot read another's
+credentials because they are in a different directory; and there is no server-side
+account table to leak, because the Bambu account *is* the identity.
+
+What this does **not** claim: a visitor with shell access to the host could read the
+session directories. That is a host-security question, not an application one.
 
 ## Objective status
 
@@ -43,16 +56,15 @@ Separating these two questions is why the rehearsal is useful now instead of lat
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
-| multi-account isolation | done |
-| low memory | done |
+| multi-account isolation | **done, shown with 4 live sessions** |
+| low memory | done — ~7 MB PSS, RSS is misleading |
 | CI -> Docker image | done |
-| mount-free delivery | **done and rehearsed** |
+| mount-free delivery | done and rehearsed |
 | login | documented, 3 paths |
-| **GUI drives the cloud path** | run 47701277429, ~14 min in |
+| **GUI drives the cloud path** | run 47701277429 |
 
 ## Next
-On Release: `TAR=<asset> bash /opt/switch-to-release.sh` — its candidate phase is
-already proven, so a failure there would mean the bundle, not the machinery.
+On Release: `TAR=<asset> bash /opt/switch-to-release.sh`.
 
 ## Blocked
 Human sign-in.
