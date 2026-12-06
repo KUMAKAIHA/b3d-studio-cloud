@@ -1,69 +1,73 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 16:55 CST
+Updated: 2026-12-07 17:10 CST
 
-## MILESTONE 52: a single acceptance test, and it caught its own bug
+## MILESTONE 53: restart drill — it comes back on its own
 
-`deploy/accept-b3dcloud.sh` gives one verdict on four independent checks:
+The check that catches "it worked until the container restarted":
 
 ```
-asset sizes
-  js   1204282
-  wasm 64009438
+=== before ===
+  agentd: 1
+  resources: present
+  alias: present
 
-CHECK 1  B3DCloud in bambustudio.js     : 0
-CHECK 2  /cloud in bambustudio.js        : 0
-CHECK 3  b3d_cloud strings in wasm       : 0
-CHECK 4  login bridge served w/ notices  : 2
+=== restart ===
+  healthy after 2s
 
-VERDICT: NOT-READY - stock stub or bridge missing
+=== after (nothing touched by hand) ===
+  agentd: 1
+  alias: present
+  alias target ok: 200
+
+=== the full probe set ===
+  /                       200
+  /bambustudio.wasm       200
+  /cloud-login/status     200
+  /healthz                200
+  /nothing-xyz (want 404) 404
+
+=== entrypoint log ===
+[b3d] plugin: 5 shared objects
+[b3d] login bridge refreshed from image
+[b3d] resources: 16 web pages
+[b3d] starting agentd -> ready -> gateway -> login -> nginx
 ```
 
-**That is the correct baseline, not a failure.** The deployed bundle is the stock
-stub; the whole point of the build in flight is to change CHECK 1–3 to non-zero.
-CHECK 4 = 2 confirms the login bridge updates did land, so the script is not
-uniformly reporting zero.
+Four things came back unaided:
 
-### The bug it had first
+| Thing | Why it used to be fragile |
+|---|---|
+| the `bambu/resources` alias | it was a manual step; now created in the entrypoint and logged |
+| the login bridge | a mounted site dir could carry a stale copy; now refreshed from the image at boot |
+| TLS material | mounted, so it survives; the entrypoint leaves an existing pair alone |
+| the agentd socket | recreated in `/run/b3d` by the entrypoint before the gateway starts |
 
-The initial version fetched the wasm over HTTP with a 2 MB cap and reported
-"no symbols". A 64 MB module can place its strings anywhere, so that check would
-have **passed a correct bundle as broken**. Fixed by scanning the whole file on the
-server instead of streaming a prefix.
+The `resources: 16 web pages` line is the useful one: if a future bundle ships
+without them, the log says so at boot instead of leaving you with silent 404s.
 
-Worth recording because it is the same class as the nginx `try_files` mistake:
-the check itself was wrong, and a wrong check is worse than no check — it sends you
-looking in the wrong place.
+## Objective status
 
-## Where the objective stands
-
-| Requirement | Status | Evidence |
-|---|---|---|
-| web BambuStudio on 211 | done | 4/4 endpoints 200, 13/13 app pages |
-| official source transpiled | done | wasm GUI, 37 canvases |
-| official closed plugin (server) | done | 10 commands, plugin's own replies |
-| multi-account isolation | done | process/dir/log per session |
-| low memory | done | passive 0, active ~7 MB, idles back to 65 MiB |
-| CI -> Docker image | done | ghcr image live on 8140 |
-| mount-free delivery | done | anonymous volume only |
-| login | documented: 3 paths, A recommended | LOGIN-LIMIT.md |
-| **GUI drives the cloud path** | **the one open item** | needs CHECK 1–3 > 0 |
-
-Everything except that last line is measured. That line depends on one artefact
-which is compiling right now.
+| Requirement | Status |
+|---|---|
+| web BambuStudio on 211 | done, survives restarts |
+| official source transpiled | done |
+| official closed plugin (server) | done, 10 commands |
+| multi-account isolation | done |
+| low memory | done, measured end to end |
+| CI -> Docker image | done |
+| mount-free delivery | done |
+| login | documented, 3 paths |
+| **GUI drives the cloud path** | **the one open item** |
 
 ## Build
 
 ```
-47701277429 @ bf1de89
-  Overlay our wasm patches  success  21:03:29
-  Build                     running  ~8 min
-  packaging guard armed
+47701277429 @ bf1de89   Build running (~9 min in)
 ```
 
 ## Next
-Release -> `switch-to-release.sh` -> re-run `accept-b3dcloud.sh`; CHECK 1–3 must
-be > 0 and the verdict READY.
+Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
 
 ## Blocked
-Human sign-in (any of the three documented paths).
+Human sign-in.
