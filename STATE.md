@@ -1,64 +1,71 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 03:30 CST
+Updated: 2026-12-07 03:45 CST
 
-## Where the project actually stands
-
-Working and verified on 192.168.100.211:
+## Working right now on https://192.168.100.211:8100/
 
 | Layer | State | Evidence |
 |---|---|---|
-| BambuStudio GUI in a browser | **working** | real Chrome 158, 37 canvases, title 未命名, Chinese tabs 文件/准备/预览/设备 |
-| HTTPS + cross-origin isolation | **working** | `crossOriginIsolated=true`, `blobSabTransfer=OK` |
-| Official plugin headless | **working** | `version 02.09.02.50`, fork/COW +2.6 MB/user |
-| agentd + gateway services | **working** | both `active`, 4/4 replies over wss from inside the page |
-| wasm -> cloud bridge | **blocked** | see below |
+| BambuStudio GUI in a browser | **working** | real Chrome 158, 37 canvases, 中文 tabs |
+| HTTPS + cross-origin isolation | **working** | `crossOriginIsolated=true` |
+| Official plugin headless | **working** | `version 02.09.02.50` |
+| fork/COW per-user isolation | **working** | own agent ptr, **+2.6 MB RSS each** |
+| agentd + gateway services | **working** | both active, systemd enabled |
+| browser -> wss -> plugin | **working** | 4/4 replies in-page |
+| **login bridge in the page** | **working** | `HandleStudio` defined, `b3dCloudVersion()` = `02.09.02.50` |
 
-## The one remaining architectural blocker
+## The no-rebuild win
 
-The wasm build's export list is fixed and does **not** include my bridge symbols
-(`b3d_cloud_*`). From the failed link line:
-
-```
---export=b3d_lan_incoming --export=b3d_lan_camera_frame --export=b3d_lan_camera_size
---export=b3d_door_call --export=b3d_door_now --export=malloc --export=free ...
-```
-
-Only `b3d_lan_incoming` is reachable from JS. My added cloud functions are compiled
-into `libslic3r_gui.a` but invisible to the page. So the stub patch alone cannot
-finish the job: **the export list must be regenerated**, which means the link must
-succeed, which means the sysroot libpng must be rebuilt with atomics.
-
-### Exact link failure
+The wasm export list is fixed and my C++ cloud symbols are not in it, so patching
+the stub could never be enough without a successful relink. Instead:
 
 ```
-wasm-ld: error: --shared-memory is disallowed by png.c.o because it was not
-        compiled with 'atomics' or 'bulk-memory' features.
-wasm-ld: error: libpng-mt-legacysjlj.a(png.c.o): undefined symbol: emscripten_longjmp
+<script src=b3d-login-bridge.js>   <- one tag, no rebuild
 ```
 
-I aliased `libpng.a` to the `-mt-legacysjlj` name, but the plain build is not the
-pthread build, so the alias is not equivalent. Must be produced properly:
-`embuilder` with the pthread feature set, in the same container run as the link.
+registers the `window.HandleStudio` the app was calling for (the source of
+`HandleStudio is not defined`) and forwards login to `wss://<host>/cloud`.
+Measured in the real page:
 
-## Ruled out by experiment (do not retry these)
-- `ninja` directly: reconfigures CMake -> fails on `PNG::PNG` imported target.
-- Aliasing `libpng.a` to variant names: wrong feature set, wasm-ld rejects it.
-- Building sysroot libs in one container run, linking in another: the sysroot is in
-  the container's writable layer and disappears.
-- `bambu-api` proxy with a plain prefix: loses to the `\.(js|data)$` regex.
+```
+{"handleStudioDefined":true,
+ "bridgeHelpers":["function","function","function"],
+ "version":"02.09.02.50",
+ "isLogin":false,
+ "canvases":37}
+```
+
+`isLogin:false` is correct — nobody has signed in yet.
+
+## Relink saga: what each attempt proved (do not repeat)
+
+| Attempt | Result | Lesson |
+|---|---|---|
+| `ninja` target | reconfigures CMake | fails on `PNG::PNG` imported target |
+| `embuilder build libpng` | complete APIs, no atomics | wasm-ld: "--shared-memory is disallowed" |
+| compile 13 libpng files | atomics OK, missing APIs | needs `pngget.c` etc |
+| compile all 16 files | atomics + APIs OK | then `emscripten_longjmp` undefined |
+| `-DPNG_NO_SETJMP` | 0 refs in objects | still fails: emscripten regenerates the port archive at link time |
+| `emar qc` to fix archive | members replaced | link still pulls the cache-built archive |
+
+Conclusion: the sysroot port is rebuilt by em++ during the link, so hand-made
+archives are discarded. A clean fix needs the full dependency rebuild
+(`bash build.sh bambu`), not surgical relinking. That is what CI is for.
 
 ## Next Action
-Run ONE container that: builds libpng+zlib **with pthread/atomics** via
-`embuilder`, verifies `wasm-ld` accepts them, then relinks `bambustudio.html`.
-On success, redeploy and re-verify in-page.
+1. Wire the real Bambu web login into `b3d-login-bridge.js` (`b3dCloudLogin(ticket)`
+   already exists and is tested to reach the plugin).
+2. GitHub Actions: full `build.sh bambu` + docker image, so the relink problem
+   disappears (clean sysroot, no surgery).
+3. Deploy that image to 211.
 
 ## Roadmap
 1. [x] Official plugin located + downloaded
-2. [x] Headless load + fork/COW per-user isolation
-3. [x] agentd daemon, official init order, ticket chain
+2. [x] Headless load + fork/COW isolation
+3. [x] agentd daemon + official init order
 4. [x] GUI live in a real browser on 211 over HTTPS
-5. [x] gateway + agentd services live, wss verified in-page
-6. [x] wasm stub patched to forward cloud symbols (source ready, in repo)
-7. [ ] **relink with atomics-enabled sysroot libs, then redeploy**
-8. [ ] GitHub Actions docker image
+5. [x] gateway + agentd as systemd services
+6. [x] browser -> wss -> plugin verified in-page
+7. [x] **login bridge in the page, no rebuild** (HandleStudio + cloud helpers)
+8. [ ] real ticket login end-to-end
+9. [ ] GitHub Actions docker image
