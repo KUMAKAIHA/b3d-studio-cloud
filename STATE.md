@@ -1,77 +1,52 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 01:25 CST
+Updated: 2026-12-08 01:45 CST
 
-## MILESTONE 81: audited every reply parser, and got a fix wrong before getting it right
+## MILESTONE 82: protocol change regression-tested in a real browser
 
-## Audit result: the reply direction is fine
+The gateway sanitisation touched the wire between page and agentd, so the whole
+cloud surface was re-run in real Chrome against production:
 
-Fourteen `cloud_call` sites, all using `atoi()` on replies. Checked each against
-`agentd`’s actual output — those commands answer with a bare integer via
-`send_ok(id, std::to_string(rc))`, so `atoi` is correct. No defect there.
-
-`proto::split(payload, '\t', 4)` for `send_message` keeps a tab-containing JSON in
-`p[1]` because splitting stops at `max_parts - 1`. Also correct.
-
-## Defect 29, and my first fix was wrong
-
-**First attempt**: escape every field gateway sends to agentd, mirroring what agentd
-does in the reply direction. That was wrong, and I caught it by reading the receive
-side:
-
-```cpp
-auto parts = proto::split(line, '\t', 3);   // id, cmd, payload
+```json
+{"version":"02.09.02.50", "host":"https://bambulab.cn", "is_login":"0",
+ "server_conn":"0", "connect_server":"-2",
+ "login_cmd":"LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)",
+ "logout_cmd":"{...studio_useroffline...}", "print_info":"-11\t0\t",
+ "bind_ticket":"-1\t", "discovery":"1"}
 ```
 
-The payload is the **last** field, so tabs inside it are already safe. Escaping them
-would have delivered literal `\t` text into every JSON payload — turning a
-non-problem into a real one.
+Identical to the pre-change baseline, including the tab-separated payloads
+(`print_info`, `bind_ticket`) that the sanitisation could have damaged. The two
+tabs in `"-11\t0\t"` survived because the payload is the last split field and was
+deliberately left alone.
 
-**Correct fix**: sanitise only the fields that can shift, and only characters that
-can break a record:
-
-```js
-const rid = String(msg.id ?? Date.now()).replace(/[\t\r\n]/g, '');
-const cmd = String(msg.cmd ?? '').replace(/[\t\r\n]/g, '');
-// payload keeps its tabs; raw newlines become spaces so one record stays one line
-toAgent(rid + '\t' + cmd + '\t' + payload.replace(/[\r\n]/g, ' '));
-```
-
-### The lesson worth keeping
-
-I nearly committed an escaping scheme by symmetry ("agentd escapes, so gateway
-should too") without checking the receiving split. Symmetry is not a specification.
-Reading the other side caught it in minutes — which is the same habit that found
-nine of the earlier defects.
-
-## Defect count: 29
-
-| class | count |
-|---|---|
-| build plumbing | 5 |
-| wasm/page integration | 13 |
-| server runtime | 6 |
-| static serving | 2 |
-| release gate | 1 |
-| resource accounting | 1 |
-| pre-js robustness | 1 |
+That is the check that matters for this change: not "does login work" (it cannot,
+nothing is signed in) but "did I break the protocol while fixing it".
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done |
+| web BambuStudio on 211 | done, protocol verified after the change |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, deployed |
 | low memory | done, 66 MiB idle |
-| CI -> Docker image | done |
+| CI -> Docker image | done, deployed |
 | mount-free delivery | done, rehearsed |
-| login | bind-ticket added, reply formats strict |
-| **GUI drives the cloud path** | wasm run on 97713d0 |
+| login | bind-ticket added; reply formats strict |
+| **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
+
+## What is left, stated once
+
+The deployed bundle is the stock stub — its `b3d_cloud` string count is 0 — so the
+app’s own NetworkAgent cannot resolve cloud functions and no in-app cloud call can
+work yet. Everything behind that is measured and deployed. The bundle under
+construction is the last piece.
 
 ## Next
-Bundle Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
+Bundle Release -> `TAR=<asset> bash /opt/switch-to-release.sh` -> `accept-b3dcloud.sh`
+must print READY.
 
 ## Blocked
-A real ticket or a signed-in desktop config directory.
+A real ticket or a signed-in desktop config directory, for the final login proof.
