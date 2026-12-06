@@ -131,8 +131,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="wasm-$(date +%Y%m%d-%H%M%S)"
+          # The sha suffix matters: a second-resolution timestamp collides if the
+          # workflow is re-run within the same second, and gh release create fails on an
+          # existing tag. It also makes the release traceable to the commit.
+          TAG="wasm-$(date +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
           gh release create "$TAG" site.tar.gz \
             --title "$TAG" \
-            --notes "BambuStudio wasm bundle built from boolean3d/slicers.wasm"
+            --notes "BambuStudio wasm bundle built from boolean3d/slicers.wasm at $GITHUB_SHA"
           echo "released $TAG"
