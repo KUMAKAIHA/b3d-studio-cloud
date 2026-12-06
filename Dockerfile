@@ -50,6 +50,9 @@ RUN mkdir -p /opt/b3d/www && \
       tar -xzf /tmp/site.tar.gz -C /opt/b3d/www && rm -f /tmp/site.tar.gz; \
     else echo "no B3D_SITE_URL: image has no GUI bundle, mount one at /opt/b3d/www"; fi
 COPY deploy/b3d-login-bridge.js /opt/b3d/www/b3d-login-bridge.js
+# Keep a pristine copy outside the VOLUME so a mounted site dir cannot serve a
+# stale bridge; the entrypoint copies this over whatever was mounted.
+COPY deploy/b3d-login-bridge.js /usr/local/share/b3d-login-bridge.js
 
 # ── config ──────────────────────────────────────────────────────────────────
 COPY deploy/nginx-docker.conf /etc/nginx/sites-available/b3d

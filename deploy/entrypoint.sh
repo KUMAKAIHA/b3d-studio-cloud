@@ -43,7 +43,15 @@ if [ ! -f /etc/nginx/b3d-tls/server.crt ]; then
   chmod 600 /etc/nginx/b3d-tls/server.key
 fi
 
-# ── login bridge injection ──────────────────────────────────────────────────
+# ── login bridge ────────────────────────────────────────────────────────────
+# Always refresh the bridge from the image copy. A mounted site directory can
+# carry an older one, and a stale bridge is invisible until a login attempt
+# fails (observed: b3dLogin undefined while get_localhost_url still worked).
+if [ -f /usr/local/share/b3d-login-bridge.js ]; then
+  cp -f /usr/local/share/b3d-login-bridge.js /opt/b3d/www/b3d-login-bridge.js
+  echo "[b3d] login bridge refreshed from image"
+fi
+
 HTML=/opt/b3d/www/index.html
 if [ -f "$HTML" ] && ! grep -q 'b3d-login-bridge.js' "$HTML"; then
   sed -i 's#<body\([^>]*\)>#<body\1><script src=b3d-login-bridge.js></script>#' "$HTML"
