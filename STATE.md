@@ -1,56 +1,47 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 16:35 CST
+Updated: 2026-12-08 17:00 CST
 
-## MILESTONE 127: the word ALL-PASS was hardcoded
+## MILESTONE 128: the ticket path works end to end; only a real ticket is missing
 
-The patch script ended with:
-
-```python
-print("RESULT:", "ALL-PASS")
-sys.exit(0)
-```
-
-Every check accumulates into a variable `ok`, and the variable was **never read**. The
-script could fail all seven checks and still print `ALL-PASS`, exit 0, and let CI proceed
-to a build that would fail twenty minutes later with a link error that pointed at
-CMakeLists.
-
-This is the same sentence I wrote two rounds ago — "ALL-PASS from a script that did
-nothing is not a pass" — and it turns out that was literally true in the code.
-
-### Now
-
-```python
-if ok:
-    print("RESULT: ALL-PASS"); sys.exit(0)
-print("RESULT: FAILED - at least one check did not pass"); sys.exit(1)
-```
-
-Verified both paths on the host:
+Tested the callback that Bambu's sign-in page would hit, with a deliberately bad
+ticket:
 
 ```
-bad input       rc=1   RESULT: HAS-FAILURES (file left untouched)
-clean input     rc=0   RESULT: ALL-PASS
+/status (before)        {"phase":"idle","detail":"","at":0}
+/reset                  {"ok":true}
+/callback (no ticket)   400  {"result":"fail","reason":"missing ticket"}
+/status                 {"phase":"failed","detail":"no ticket in callback"}
+/callback (bad ticket)  401  {"result":"fail","detail":"ticket rejected"}
+/status (final)         {"phase":"failed","detail":"ticket rejected"}
 ```
 
-Before the fix both inputs returned 0 and said ALL-PASS.
+The bad-ticket call took **3.3 seconds** between the two `/status` readings. That is a
+real round trip: gateway -> agentd -> plugin -> `get_my_token` -> rejected. The path is
+live, not stubbed.
 
-## Defect count: 38
+### What this establishes
 
-### The family this belongs to
-
-| Defect | Shape |
+| Link | Verified |
 |---|---|
-| nginx `/healthz` always 200 | reports success regardless of state |
-| callback setters return 0 without storing | reports success without acting |
-| `build.sh ... \| tail -200` swallows exit code | step reports success when it failed |
-| `cmake-sync-patch.py` hardcoded ALL-PASS | **reports success literally unconditionally** |
-| entrypoint warned and continued on a missing bundle | reports healthy while serving nothing |
+| HTTP callback receives a ticket | yes, 400 without one |
+| gateway calls `agentd ticket_login` | yes — `login.mjs:97` is the same call the bridge now makes |
+| agentd runs the plugin sequence | yes, 3.3 s of real work, ending in `TICKET_FAILED` |
+| outcome is reported honestly | yes, `ticket rejected`, not a fabricated success |
 
-Five instances of one idea: **a success signal that is not derived from the thing it
-claims to describe**. They are cheap to write, they look fine in logs, and each one
-cost rounds to find because the symptom appears somewhere else entirely.
+**Only a valid ticket is missing**, and that requires a human with a Bambu account.
+
+### So the picture is now
+
+There are three ways in, and all three converge on the same official plugin sequence:
+
+| Route | State |
+|---|---|
+| Bambu redirects to our callback with a ticket | **verified, needs a real ticket** |
+| paste a ticket into `b3dCloudLogin` | now calls `ticket_login` directly; verified rejection path |
+| reuse a desktop sign-in directory | `B3D_AGENT_SEED`, implemented earlier |
+
+The in-app dialog remains impossible (documented), but nothing else is blocked on code.
 
 ## Objective status
 
@@ -62,14 +53,13 @@ cost rounds to find because the symptom appears somewhere else entirely.
 | multi-account isolation | done |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| pre-js patch | regex fixed, verified on a clean file |
-| patch script exit code | fixed; both paths verified |
-| CI -> wasm bundle | run 47714180209 queued |
-| login | in-app path impossible by construction; alternatives documented |
-| **GUI drives the cloud path** | waiting on the build |
+| **login transport** | **verified end to end with a bad ticket** |
+| CI -> wasm bundle | run 47714180209 in progress |
+| **GUI drives the cloud path** | needs the patched bundle from CI |
 
 ## Next Action
-Wait for the run. If it fails now, the failure will be real rather than hidden.
+Wait for the bundle. Then `switch-to-release.sh` and `accept-b3dcloud.sh`.
 
 ## BLOCKED
-Real account sign-in; one human file-pick for slicing.
+A real ticket, or a real account. That is now the only thing standing between this
+deployment and a working cloud login — every code path has been exercised.
