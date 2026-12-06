@@ -1,72 +1,58 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 00:35 CST
+Updated: 2026-12-08 01:00 CST
 
-## MILESTONE 79: the ticket path works, and it found a missing symbol
+## MILESTONE 80: two parsing defects in the bind-ticket path
 
-Ran `b3dCloudLogin` on a bad ticket in a real browser. The important part is that
-it now reports honestly:
+Adding the missing symbol exposed how loosely its replies were being read.
 
-```
-{"hasLogin":true, "statusBefore":false, "returned":false, "statusAfter":false,
- "notice":"登录未完成：插件没有确认登录。"}
-```
+### Defect 27 — the ticket contained the rc prefix
 
-No fabricated `studio_userlogin` — the bridge asks the plugin and repeats its answer.
-
-### What the console also said
+`agentd.cpp:629` answers `bind_ticket` with `"<rc>\t<ticket>"`. My implementation
+assigned that whole string to `*ticket`, so the app would have built:
 
 ```
-[NetworkAgent.cpp:655 get_network_function] can not find function bambu_network_request_bind_ticket
-[b3d] cloud connected
-[b3d] 已把 ticket 交给应用，正在用官方插件完成登录…
-[b3d] 登录未完成：插件没有确认登录。
+https://bambulab.cn/api/sign-in/ticket?to=...&ticket=0%09realticket
 ```
 
-**The app calls `bambu_network_request_bind_ticket` during login and the stub did
-not have it.** With the symbol missing the flow stops right there — so even a valid
-ticket would not have completed. That call only became reachable once the ticket was
-routed through the app instead of around it, which is why it was invisible before.
+A malformed ticket, in a URL, with a valid ticket inside it. Now the fields are
+parsed and `rc` is honoured, so a failed request returns the failure instead of
+passing junk upward.
 
-### Fix
+### Defect 28 — a failed login could read as signed in
 
-Signature from `NetworkAgent.hpp:104`:
+`agentd.cpp:547` answers `ticket_login` with `"<rc>\t<0|1>\t<json>"`. The old check:
 
 ```cpp
-typedef int (*func_request_bind_ticket)(void *agent, std::string* ticket);
+g_cloud->logged_in = r.find("\t1\t") != std::string::npos;
 ```
 
-Implemented by forwarding to the real plugin through agentd, and registered in the
-dispatch table:
+matches the middle field, which looks right — **but it also matches when `rc` is
+non-zero**, because the pattern does not care which field the 1 is in. A failed
+`change_user` could therefore be reported as a successful login. Now the second
+field is parsed explicitly.
 
-```cpp
-extern "C" int b3d_cloud_request_bind_ticket(void *, std::string *ticket) {
-    std::string t = cloud_call("bind_ticket", "", 20000);
-    if (t.empty()) return -1;
-    if (ticket) *ticket = t;
-    return 0;
-}
-```
+### Why both were invisible
 
-New build: **47705898054 @ 2e65da1**.
+Neither could fire before, for the same reason:
 
-## Defect count: 26
+1. `request_bind_ticket` was missing, so defect 27 code never ran;
+2. `b3dCloudLogin` faked the success message, so nobody looked at what
+   `ticket_login` actually returned.
+
+Fixing the honesty keeps uncovering what the dishonesty hid.
+
+## Defect count: 28
 
 | class | count |
 |---|---|
 | build plumbing | 5 |
-| wasm/page integration | 11 |
+| wasm/page integration | 13 |
 | server runtime | 5 |
 | static serving | 2 |
 | release gate | 1 |
 | resource accounting | 1 |
 | pre-js robustness | 1 |
-
-## The pattern this round confirmed
-
-Defect 25 (bypassing the app) and defect 26 (missing symbol) are cause and effect.
-As long as the bridge faked the login, the app’s real login path was never executed,
-and the missing symbol could not surface. **Fixing the dishonesty exposed the bug.**
 
 ## Objective status
 
@@ -79,8 +65,8 @@ and the missing symbol could not surface. **Fixing the dishonesty exposed the bu
 | low memory | done, 66 MiB idle |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | ticket goes through the app; bind-ticket symbol added |
-| **GUI drives the cloud path** | run 47705898054 @ 2e65da1 |
+| login | bind-ticket added; both reply formats now parsed strictly |
+| **GUI drives the cloud path** | new wasm run on 97713d0 |
 
 ## Next
 Bundle Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
