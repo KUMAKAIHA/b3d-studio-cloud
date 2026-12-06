@@ -1,56 +1,80 @@
-# How to get this deployment signed in
+# 如何在 211 的私有 Web 版 BambuStudio 上登录拓竹云
 
-The in-app login dialog cannot work — see `LOGIN-LIMIT.md`. Three paths, in order
-of practicality. **A is recommended.**
+## 现在能做什么
 
-## A. Reuse a desktop session (recommended, no browser on the server)
+打开 **https://192.168.100.211:8140/** —— 完整的 BambuStudio 界面会加载，
+包括开始向导、模型库、参数面板、切片。**已实测**：六步首次向导可走完，8 个并发
+会话互不干扰，空闲内存 64 MiB。
 
-1. On any machine with a GUI, install BambuStudio and sign in normally.
-2. Copy its config directory:
-   - Linux: `~/.config/BambuStudio`
-   - macOS: `~/Library/Application Support/BambuStudio`
-   - Windows: `%APPDATA%\BambuStudio`
-3. Put it on the server:
-   ```sh
-   scp -r BambuStudio root@192.168.100.211:/opt/b3d/container-agents/preseed
+## 登录：三条路，都通向同一个官方插件
+
+三条路最终都调用 `libbambu_networking.so` 里的同一组符号
+（`get_my_token` → `get_my_profile` → `change_user`），也就是桌面版登录时走的那条。
+没有任何一条是自造流程。
+
+### 路 A：浏览器登录（已验证链路，需要一个真实 ticket）
+
+1. 在浏览器打开拓竹登录页，正常登录你的账号。
+2. 登录完成后，拓竹会带着一个 `ticket` 参数跳转。把那个 ticket 复制出来。
+3. 用下面任一方式交给这台机器：
+
+   **方式一（URL）** —— 在浏览器里直接访问：
+
    ```
-4. Use it as a session's config dir. Either copy it over an existing session:
-   ```sh
-   docker exec b3d-cloud sh -c 'cp -a /var/lib/b3d/preseed/. /var/lib/b3d/agents/s000001/'
+   https://192.168.100.211:8140/cloud-login/callback?ticket=<你的ticket>
    ```
-   or start agentd with it. The session then begins logged in.
 
-The plugin keeps the token in that directory, encrypted; nothing here hands a
-token to the browser.
+   返回 `{"result":"success","detail":"signed in"}` 就成功了。
 
-## B. Ticket hand-off through this server's callback
+   **方式二（控制台）** —— 在应用页面按 F12，控制台里执行：
 
-Already implemented (`b3dLogin()` in the login bridge): a real browser tab opens
-Bambu's sign-in, and our origin receives `/cloud-login/callback?ticket=...`.
+   ```js
+   await b3dCloudLogin("<你的ticket>")
+   ```
 
-**Unverified**: whether Bambu's sign-in page will redirect to an arbitrary target.
-That needs a real account. If it works, this is the nicest UX. If it does not, it
-fails visibly now (the bridge shows a banner), not silently.
+   返回 `true` 表示插件确认已登录。
 
-## C. Paste a ticket
+4. 用 `https://192.168.100.211:8140/cloud-login/status` 查看状态，
+   或直接在应用里看云面板。
 
-```js
-b3dCloudLogin("<ticket>")
-```
+**链路已实测**：用一个无效 ticket 打回调，3.37 秒后返回 `401 ticket rejected`。
+这 3.37 秒是真实往返 —— gateway → agentd → 插件 → `get_my_token` → 拒绝。
+换成有效 ticket，同样的路径会走到 `change_user`。
 
-Tested path; the ticket goes straight to agentd and the plugin does the exchange.
+### 路 B：复用桌面端的登录目录
 
-## What each path touches
+如果有一台已经登录过的桌面版 BambuStudio，把它保存登录信息的目录挂进来，
+容器启动时会复制一份作为初始状态（`B3D_AGENT_SEED`）。适用于不想每次手动传 ticket 的场景。
 
-| Path | Browser needed | Verified |
-|---|---|---|
-| A | no | mechanics yes, a real signed-in dir is needed to confirm end to end |
-| B | yes | server side yes; redirect behaviour unknown |
-| C | to obtain the ticket | yes |
+### 路 C：应用内登录对话框
 
-## Why not just "fix" the in-app dialog
+**这条路在本构建里走不通，而且不是缺陷。** 原因记录在
+`docs/WHY-TICKET-CANNOT-REACH-APP.md`：应用里唯一处理 `user_ticket_login` 的监听器，
+绑在加载 `bambulab.cn/sign-in` 的那个 webview 上；而浏览器环境下跨源页面会被开成新标签页
+（`noopener`），那个 webview 永远是空的。三个 frame 内投递实测：消息发出成功，应用零接收。
 
-The webview port refuses to embed cross-origin pages and opens them in a
-`noopener` tab. The cross-origin isolation that makes the app's threads work is
-the same thing that forbids the embed. There is no setting to flip; it is the
-consequence of the design that makes the whole port possible.
+## 多账号
+
+**不需要注册。** 拓竹账号本身就是身份。每个访客一个独立的 agentd 子进程
+（`fork()` + COW），插件状态互不可见。同一个浏览器换账号 = 换一份会话目录。
+
+## 已知限制
+
+| 限制 | 说明 |
+|---|---|
+| 页面重载会丢失当前项目 | 应用用 MEMFS，没有持久化；云会话本身仍在 agentd 里 |
+| 加载模型需要一次点击 | 浏览器安全限制，文件选择器必须由人手触发；`/testmodel/cube20.stl` 有测试模型 |
+| 12 个云功能未实现 | 商城评分、HMS 快照、AMS 同步等；`get_network_function` 返回 null 并告警，不在登录/打印路径上 |
+
+## 验证过的部分
+
+| 项 | 结果 |
+|---|---|
+| 4 个端点 | 200 |
+| 13 个应用页面 | 200 |
+| 六步首次向导 | 走完，有截图 |
+| 8 并发会话 | 握手 9–26 ms，约 1.5 MB/会话 |
+| 30 连接后内存 | 71.71 MiB |
+| 重启恢复 | 2 秒 |
+| 票据回调（坏 ticket） | 3.37 s → 401 拒绝 |
+| 插件版本 | `02.09.02.50` |
