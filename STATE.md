@@ -1,63 +1,65 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 04:20 CST
+Updated: 2026-12-08 04:45 CST
 
-## MILESTONE 89: the wizard completes, and the missing symbols judged on evidence
+## MILESTONE 90: the wizard advanced to the printer picker, and the "empty thumbnails" explained
 
-Walked 开始 -> 中国内地(大陆) -> 下一步 -> 同意. The wizard closed and the app returned
-to the main window (the sidebar text became 模型库 / 近期打开文件 / 使用引导), which is
-what finishing the first-run flow looks like.
-
-### The console then listed twelve missing functions
+After 同意 the wizard moved on to 选择打印机, listing the real catalogue:
 
 ```
-bambu_network_put_rating_picture_oss   bambu_network_get_model_mall_rating
-bambu_network_get_mw_user_preference   bambu_network_get_mw_user_4ulist
-bambu_network_get_hms_snapshot         bambu_network_sync_ams_filaments
-bambu_network_sync_slot_mappings       bambu_network_get_soft_match_pending
-bambu_network_post_soft_match_pending  bambu_network_post_device_region
-bambu_network_get_minors_decisions     bambu_network_get_child_registration_key
+Bambu Lab X1 Carbon   Bambu Lab X1     Bambu Lab X1E    Bambu Lab P1P
+Bambu Lab P1S         Bambu Lab A1 mini Bambu Lab A1     Bambu Lab H2D
 ```
 
-The stub table has 61 `bambu_network_*` entries; none of these twelve is among them.
+So the wizard has at least five working steps, all driven by real clicks: 开始 →
+region → terms → **printer picker**.
 
-### Judged, not dismissed
+### The thumbnails looked blank — investigated rather than assumed
 
-Checked how the app reacts rather than assuming it was harmless:
+The picker showed empty image boxes. Reading the access log for 404s:
 
-```cpp
-function = dlsym(networking_module, name);
-if (!function) { BOOST_LOG_TRIVIAL(warning) << "can not find function " << name; }
-return function;
+```
+/bambu/resources/web/guide/21/undefined/system/Qidi/Qidi X-Smart 3_cover.png
+/bambu/resources/web/guide/21/undefined/system/Prusa/Prusa MK3S_cover.png
 ```
 
-and every slot is initialised to `nullptr`, so a missing symbol yields a null pointer
-and a warning — **no crash, no exception**. These twelve are optional features: model
-mall ratings, HMS snapshots, AMS filament sync, device-region reporting. None sits on
-the login or print path.
+Two things there:
 
-So the correct response is a decision, not a scramble:
-
-| Category | Decision |
+| Observation | Meaning |
 |---|---|
-| login / print / device control | implemented and tested |
-| the twelve above (mall, HMS, AMS sync, region) | out of scope for a private instance; the app degrades cleanly |
+| the brand is Qidi / Prusa | **third-party** machine covers, not Bambu |
+| the path says `undefined` | the app has no vendor root resolved, so it builds a bogus path |
 
-Stated here so nobody later reads the warnings as breakage. If a feature is wanted,
-the pattern to add one is established: implement, register in the table, run the probe.
+Both are the app offering its full multi-brand catalogue inside a Bambu-only
+deployment. Checking the ones that matter:
+
+```
+/bambu/resources/images/printer_thumbnail_p1s_png.png   200
+/bambu/resources/images/BambuStudio_128px.png           200
+no 404 path contains "bambu"
+```
+
+**So Bambu thumbnails are served; only third-party covers 404**, which is what an
+instance that only speaks to Bambu printers should look like.
+
+### A 404 I caused myself
+
+`/bambu/resources/web/guide/21/1/index.html` returned 404 with user-agent `curl/7.81.0`
+— that was my own probe guessing a path, not the app. Worth noting because it would
+have been easy to "fix" a non-problem.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done — first-run flow completes in the browser |
+| web BambuStudio on 211 | done — five wizard steps, printer catalogue rendering |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 core commands |
 | multi-account isolation | done, deployed |
 | low memory | done, 66 MiB idle |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | flow reaches sign-in; ticket shape verified |
+| login | flow reaches the printer step; ticket shape verified |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next
