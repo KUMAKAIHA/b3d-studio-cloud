@@ -1,43 +1,47 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 13:05 CST
+Updated: 2026-12-08 13:20 CST
 
-## MILESTONE 114: the build log would have hidden the failure I most need to read
+## MILESTONE 115: found the real expected duration — and it is hours, not an hour
 
-```sh
-bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tail -200
+`build.sh` line 6 says it plainly:
+
+```
+# Needs Docker, git, curl, unzip and about 40 GB free in <work dir>.
+# Takes about an hour on 24 cores.
 ```
 
-That pipes the entire multi-hour build through `tail -200`. On failure, everything
-except the last 200 lines is **gone** — and a compiler error early in the run is exactly
-what a first-ever failure would be. The log would have shown the tail of whatever it
-managed to get through, with the cause deleted.
+The workflow runs on `ubuntu-latest`: **4 cores**. Twenty-four to four is a six-fold
+slowdown, so the honest expectation is **5–6 hours**, not 50 minutes.
 
-### Now
-
-```sh
-set -o pipefail
-bash build.sh ... 2>&1 | tee /tmp/build.log | tail -200
-rc=${PIPESTATUS[0]}
-if [ "$rc" != "0" ]; then
-    grep -nE "error:|Error [0-9]|FAILED|undefined reference" /tmp/build.log | head -40
-    tail -60 /tmp/build.log
-    exit "$rc"
-fi
+```
+run started        21:47
+Build step         21:48
+elapsed now        58 min
+expected           5–6 h on 4 cores
+job timeout        350 min        <- 5 h 50 m
 ```
 
-Full log kept, live tail still visible, and on failure the **first** errors are
-printed rather than the last ones. `pipefail` matters: without it the pipeline exit
-code is `tail`'s, which is always 0.
+### What that reframes
 
-### A check on my own change
+Every round where I described the build as "overdue at 56 minutes" was measuring it
+against a number I had invented. The number in the script is an hour **on 24 cores**;
+I had been holding a 4-core job to a 24-core budget.
 
-`check-build-sync.sh` correctly reports `SYNC` and lists this as a wasm.yml change, so
-I asked whether it alters the artefact: it does not change what a successful build
-produces, and it only changes behaviour on failure. The running build is unaffected.
+More worrying: the job timeout is **350 minutes = 5 h 50 m**, which is close to the
+lower end of the estimate. If this run is slow, it may be killed by timeout rather
+than fail — and a timeout produces no useful error.
 
-That is the distinction the tool was taught last round, and it is the first time it
-was useful in practice rather than in theory.
+### The risks that follow, named
+
+| Risk | Consequence |
+|---|---|
+| 4 cores, 1-hour-on-24-cores build | may exceed the 350-minute job timeout |
+| "about 40 GB" work dir | `Free disk space` frees some; `df -h /` is printed but not asserted |
+| several `git clone`s | a slow or failing fetch is silent for a long time |
+
+I am not going to change the timeout or the runner mid-run — that would cancel the
+build that has never once completed. Recorded so the next decision is informed.
 
 ## Objective status
 
@@ -49,12 +53,13 @@ was useful in practice rather than in theory.
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | green |
-| CI -> wasm bundle | never completed; its failure log will now be readable |
+| CI -> wasm bundle | in Build; honest ETA 5–6 h, timeout 5 h 50 m |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | Build 58 min, still running |
+| **GUI drives the cloud path** | Build 58 min of perhaps 300+ |
 
 ## Next Action
-Wait. If Build fails, the first errors are in the log instead of truncated away.
+Wait, and stop calling it overdue. If it hits the 350-minute limit, the fix is a
+larger runner or a cached toolchain, not a retry.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
