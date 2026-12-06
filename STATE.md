@@ -1,69 +1,71 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 08:50 CST
+Updated: 2026-12-08 09:15 CST
 
-## MILESTONE 100: my own fix made it worse, and the measurements said so
+## MILESTONE 101: I took production down with an nginx condition that does not exist
 
-Milestone 98 replaced an immediate `ready` with a poll that waited for
-`is_server_connected`. Milestone 99 got the code into the image. The result:
+I wrote this into the health endpoint:
 
-```
-version           -> "timeout"
-server_connected  -> "timeout"
-connect_server    -> "-2"        <- this one answered
-host              -> "timeout"
+```nginx
+if (!-S /run/b3d/agentd.sock) { return 503 "agentd not ready\n"; }
 ```
 
-The tell is that `connect_server` replied while the others timed out: the process was
-alive and handling one command, but the others never came back. The poll sleeps up to
-10 s **before** the read loop starts, so every command sent in the first seconds of a
-session sat unanswered.
+**nginx has no `-S` test.** It refused to start:
 
-**The "fix" for a cold-start timeout introduced a worse one.** Before it, the first
-call returned `""` once; after it, the first ten seconds were dead.
-
-### Reverted to non-blocking, with the reason recorded in the code
-
-```cpp
-if (api.connect_server && api.is_server_connected && !api.is_server_connected(agent))
-    api.connect_server(agent);          // start it, do not wait
-std::string ver = api.get_version ? api.get_version() : "?";
-LOG("session ready (server_connected=%d)", ...);
-send_event("ready", ver);
+```
+[emerg] invalid condition "!-S" in /etc/nginx/sites-enabled/b3d:72
+[b3d] a daemon exited; shutting down
 ```
 
-Now `ready` means "the session is up and the connection has been requested", and the
-log states the connection state so a cold start is visible rather than blocking.
+The container entered a restart loop. Production was down for several minutes.
 
-Compiled: **errors=0**. Needs an image rebuild to reach production.
+### Why the earlier check did not catch it
 
-### What I should have done differently
+`nginx -t` inside the **fresh image** failed — but on a *different* error (missing
+certificate, because the cert lives on a mount not present in that `docker run`), so I
+read it as "test cannot run here" and moved on. That was the moment to stop. A config
+test that fails for any reason is not a config test that passed.
 
-The original symptom was one empty answer on the first call after a restart. A 10 s
-blocking wait is a wildly disproportionate response to that — and I did not test it
-against the case it would obviously break (a command sent immediately after
-connecting). The probe for that already existed; I just did not run it before
-committing.
+### Recovery
 
-## Defect count: 31
+1. reverted the config and pushed;
+2. rebuilt from the previous good image with `docker run`;
+3. verified: `Up (healthy)`, `nginx -t` successful, six paths 200, cloud answers
+   `version -> 02.09.02.50`.
 
-| class | count |
-|---|---|
-| build plumbing | 5 |
-| wasm/page integration | 13 |
-| server runtime | 8 |
-| static serving | 2 |
-| release gate | 1 |
-| resource accounting | 1 |
-| pre-js robustness | 1 |
+### What the health endpoint is now, deliberately
+
+```nginx
+location = /healthz {
+    access_log off;
+    add_header Content-Type text/plain;
+    return 200 "ok\n";
+}
+```
+
+Plain 200, with the reason in the comments: probing the backend from nginx needs a
+`proxy_pass` to something that can fail, which is more machinery than this earns. The
+container healthcheck means "the web server is up"; application readiness is what
+`session ready (server_connected=...)` in the agentd log reports.
+
+## Defect count: 32 — and two of them are mine from the last three rounds
+
+| round | my error | effect |
+|---|---|---|
+| 98 | blocking 10 s poll before the read loop | every session dead for 10 s |
+| 101 | `if (!-S ...)` in nginx | nginx would not start; production down |
+
+Both came from reaching for a cleverer mechanism than the problem justified. The
+original symptom these were meant to fix: one empty answer on the first call after a
+restart.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done |
+| web BambuStudio on 211 | **restored and verified healthy** |
 | official source transpiled | done |
-| official closed plugin (server) | done; readiness now non-blocking |
+| official closed plugin (server) | done, `version -> 02.09.02.50` |
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | done |
@@ -73,7 +75,8 @@ committing.
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next Action
-Rebuild image -> deploy -> run the existing probe to confirm no timeouts.
+Leave production on the verified-good image. Deploy only after `nginx -t` passes in a
+mount-correct environment, or after the container reports healthy post-deploy.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
