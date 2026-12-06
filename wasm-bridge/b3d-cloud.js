@@ -36,15 +36,46 @@ var B3DCloud = (function () {
   // one step). Hand-rolling lengthBytesUTF8/_malloc/stringToUTF8 works in plain
   // Emscripten but is not what this build uses, and free ownership then lives in
   // the wrong place.
+  // Events must not be dropped silently. If the program is not ready we queue them
+  // and flush once it is: a cloud_event that arrives before main() would otherwise
+  // vanish, and the app would sit there with no idea a reply had come back.
+  var queue = [];
+  var MAXQ = 200;
+
+  function programReady() {
+    return typeof Module !== 'undefined'
+        && typeof stringToNewUTF8 === 'function'
+        && typeof Module.wxCall === 'function';
+  }
+
   function deliver(obj) {
-    if (typeof Module === 'undefined') return;
-    var s = JSON.stringify(obj);
+    if (!programReady()) {
+      if (queue.length < MAXQ) queue.push(obj);
+      return;
+    }
+    if (queue.length) {
+      var pendingQ = queue; queue = [];
+      for (var i = 0; i < pendingQ.length; i++) push(pendingQ[i]);
+    }
+    push(obj);
+  }
+
+  function push(obj) {
+    var s;
+    try { s = JSON.stringify(obj); } catch (e) { return; }
     var p;
     try { p = stringToNewUTF8(s); } catch (e) { return; }
     if (!p) return;
-    if (!Module.wxCall || !Module.wxCall('_b3d_lan_incoming', [p], { free: [0] })) {
-      try { Module._free(p); } catch (e) {}
+    try {
+      if (!Module.wxCall('_b3d_lan_incoming', [p], { free: [0] })) Module._free(p);
+    } catch (e) {
+      try { Module._free(p); } catch (e2) {}
     }
+  }
+
+  // Called from the wasm side once the program is running.
+  function flush() {
+    if (queue.length) deliver(null);
   }
 
   function start() {
@@ -121,5 +152,7 @@ var B3DCloud = (function () {
     });
   }
 
-  return { start: start, send: send, isOpen: function () { return open; } };
+  return { start: start, send: send, flush: flush,
+           isOpen: function () { return open; },
+           queued: function () { return queue.length; } };
 })();
