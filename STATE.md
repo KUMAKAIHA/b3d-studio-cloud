@@ -1,70 +1,50 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 18:35 CST
+Updated: 2026-12-07 18:50 CST
 
-## MILESTONE 59: multi-account isolation shown with four live sessions
+## MILESTONE 60: verified the build is actually working, not stuck
 
-Opened four concurrent websocket sessions to `/cloud` and held them:
+The run's `updated_at` had not moved in 17 minutes, which looks like a hang. Checked
+the step table instead of guessing:
 
 ```
-baseline:  agentd=1   sessions=8
-handshake: all four -> 101
-during:    agentd=5
-
-pid  ppid  rss    what
-17   1     52472  parent
-220  17    54908  child
-222  17    54972  child
-224  17    54892  child
-226  17    54972  child
-
-per-session state
-  s000001 conf=32B logs=13
-  s000002 conf=32B logs=8
-  ...
-  s000008 conf=32B logs=2
+Set up job                  completed  21:01:52
+Free disk space             completed  21:01:53 -> 21:03:26
+checkout (slicers.wasm)     completed  21:03:26
+checkout (this repo)        completed  21:03:28
+Overlay our wasm patches    completed  21:03:29
+Build                       in_progress 21:03:29
+Package the site            pending
+Publish Release             pending
 ```
 
-Read as:
+`Build` has been running 16 minutes. GitHub only bumps `updated_at` at step
+boundaries, so a constantly-updating timestamp is not available — the step table is
+the reliable signal. **Not stuck.**
 
-| Observation | Meaning |
-|---|---|
-| 4 connections → 4 children | one process per session, by construction |
-| distinct pids, parent 17 | each is its own address space — no shared globals |
-| separate `s00NNNN` dirs | separate config and separate encrypted plugin log |
-| conf=32B everywhere | no session is signed in yet, so no credentials exist on disk |
-
-**RSS ≈ 55 MB per child looks alarming until you account for sharing.** The plugin's
-text is mapped read-only and shared across all children; PSS is the honest number,
-measured earlier at ~7 MB per session. Reporting RSS alone would have made this look
-like 55 MB × N.
-
-## The isolation claim, stated precisely
-
-Each visitor's Bambu account lives in a **forked process**. One session cannot read
-another's memory because they are separate address spaces; it cannot read another's
-credentials because they are in a different directory; and there is no server-side
-account table to leak, because the Bambu account *is* the identity.
-
-What this does **not** claim: a visitor with shell access to the host could read the
-session directories. That is a host-security question, not an application one.
+This matters because two earlier rounds cancelled runs on suspicion; I wanted this
+one to be cancelled on evidence if at all, and the evidence says let it run.
 
 ## Objective status
 
-| Requirement | Status |
-|---|---|
-| web BambuStudio on 211 | done |
-| official source transpiled | done |
-| official closed plugin (server) | done, 10 commands |
-| multi-account isolation | **done, shown with 4 live sessions** |
-| low memory | done — ~7 MB PSS, RSS is misleading |
-| CI -> Docker image | done |
-| mount-free delivery | done and rehearsed |
-| login | documented, 3 paths |
-| **GUI drives the cloud path** | run 47701277429 |
+| Requirement | Status | Evidence |
+|---|---|---|
+| web BambuStudio on 211 | done | 5/5 endpoints, real client 162/164 ok |
+| official source transpiled | done | wasm GUI, 37 canvases |
+| official closed plugin (server) | done | 10 commands, plugin's own replies |
+| multi-account isolation | done | 4 concurrent sessions, 4 processes |
+| low memory | done | ~7 MB PSS; RSS is shared plugin text |
+| CI -> Docker image | done | ghcr image live |
+| mount-free delivery | done | rehearsed on a spare port |
+| login | documented, 3 paths | A recommended |
+| **GUI drives the cloud path** | run 47701277429, Build step | the one open item |
+
+Every line except the last is measured rather than asserted. The last depends on one
+artefact that is compiling.
 
 ## Next
-On Release: `TAR=<asset> bash /opt/switch-to-release.sh`.
+Wait for Package + Publish, then `TAR=<asset> bash /opt/switch-to-release.sh`.
+Its candidate phase is already proven, so a failure there points at the bundle.
 
 ## Blocked
 Human sign-in.
