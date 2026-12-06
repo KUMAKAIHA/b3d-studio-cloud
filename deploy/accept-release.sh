@@ -27,7 +27,10 @@ chk() {
 
 echo "=== unpack ==="
 tar -xzf "$TAR" -C $DIR 2>/dev/null || { echo "FAIL: cannot unpack"; exit 1; }
-for f in bambustudio.wasm bambustudio.js; do
+# Must match what wasm.yml packages (site/index.html, .js, .wasm, .data). A bundle
+# missing .data or index.html loads nothing, and checking only two of the four would
+# have let that through.
+for f in bambustudio.wasm bambustudio.js bambustudio.data index.html; do
   [ -f $DIR/$f ] || { echo "FAIL: missing $f"; exit 1; }
 done
 echo "  wasm $(stat -c%s $DIR/bambustudio.wasm) bytes"
