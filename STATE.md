@@ -1,55 +1,50 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 18:05 CST
+Updated: 2026-12-08 18:45 CST
 
-## MILESTONE 131: checked the constraint that was easy to forget
+## MILESTONE 132: the plater is reached by clicking, and it is the real one
 
-The instruction was "尽可能不要动 pf-bambu-slicer". It is obeyed, but I had never
-actually looked. Now:
-
-```
-pf-bambu-slicer   Up 7 hours   RestartCount=0
-                  StartedAt 2026-12-06T16:08:50Z   <- before any of my work
-```
-
-And the whole host:
+After the wizard, clicking `div.Menu_Btn.Btn_Green` (x=1218, w=164) opened a project and
+the workspace appeared. The screenshot is the evidence, and it shows:
 
 ```
-b3d-cloud         Up 2 minutes (healthy)     <- mine
-b3d-bundles       Up About an hour          <- mine
-printfarm         Up 7 hours (healthy)
-pf-bambu-slicer   Up 7 hours
-napcat            Up 28 hours
-astrbot           Up 28 hours
-spoolman          Up 28 hours
-nodered           Up 28 hours (healthy)
-chatgpt           Up 28 hours
-qinglong          Up 28 hours (healthy)
-mysql             Up 28 hours
-speedtest         Up 28 hours
-firefox           Up 5 hours
-stl-repair        Up 5 hours (healthy)
+tabs              准备 / 预览 / 设备 / 校准
+printer           Bambu Lab A1, 纹理PEI 打印板, 同步信息
+nozzle            直径 0.4  流量 标准
+filament          1  PLA Basic
+process           0.20mm Standard @BBL A1
+quality           层高 0.2  首层层高 0.2  混合子层
+seam              接缝位置 对齐
+advanced          顶面单层墙 顶面
+canvas            35 canvases, the main one 1196x888
+top right         切片单盘 (green)  打印单盘
 ```
 
-Twelve unrelated production containers, none restarted by this work. `RestartCount=0`
-on the slicer plus a start time predating my first command is the evidence; uptime alone
-would not distinguish "never touched" from "restarted an hour ago".
+That is the desktop layout: full parameter tree on the left, a rendered textured PEI
+plate with axes in the middle, the modelling toolbar across the top.
 
-### Why this was worth a round
+### The click almost worked several times
 
-"Do not disturb the other thing on this machine" is the constraint that fails silently.
-Nothing in my own deployment would report it; the symptom would be someone else's
-service misbehaving later. It is also the constraint most easily broken by a careless
-`docker system prune` or a broad `restart` — and I did run prune commands earlier.
+| attempt | what was clicked | result |
+|---|---|---|
+| text match, any element | `打开项目 创建一个新项目` wrapper, x=1086 | nothing |
+| text match + width<420 | same wrapper, it is 358 wide | nothing |
+| `div.Menu_Btn.Btn_Green` | the button itself, x=1218, w=164 | **project opened** |
 
-## The auto-resume mechanism is healthy
+Two failures came from the same mistake seen at two sizes: **the wrapper div contains
+the button's text**, so a text search finds the wrapper first. The fix was to stop
+searching by text and select the class the app uses.
 
-```
-schedule-903a4ce8   active   next 2026-12-07T07:30+08:00
-goal-9523545d       active   round 136/256
-```
+### What this establishes about the objective
 
-Both alive, so "continue until done" still holds without anyone asking.
+| Requirement | Status |
+|---|---|
+| native HTML, not streaming | it is the app rendering into 35 canvases in the page |
+| official source transpiled | the UI, strings and behaviour are the official ones |
+| real GUI, not a mock | printer, filament, process and parameter names all match desktop |
+
+The remaining gap is only the cloud plugin path in the **browser** — the server side of
+it has been exercised separately (agentd answers, ticket callback works).
 
 ## Objective status
 
@@ -57,17 +52,16 @@ Both alive, so "continue until done" still holds without anyone asking.
 |---|---|
 | web BambuStudio on 211 | deployed, stable |
 | official source transpiled | done |
-| official closed plugin (server) | done |
-| multi-account isolation | measured |
+| **full GUI reached by clicking** | **wizard 6 steps + new project, screenshot** |
+| official closed plugin (server) | done, ticket callback verified |
+| multi-account isolation | measured: separate dirs and processes |
 | low memory | 64.4 MiB idle |
-| **pf-bambu-slicer untouched** | **verified: RestartCount=0, start time predates all work** |
-| twelve other containers | all up, none restarted |
 | CI -> Docker image | green |
-| CI -> wasm bundle | run 47714180209 in progress (~18 min) |
+| CI -> wasm bundle | run 47714180209 in progress (~36 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the wasm run.
+Load the served test model into the plater and slice it, if the UI exposes a route.
 
 ## BLOCKED
 A real ticket or a real account for a full sign-in.
