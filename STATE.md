@@ -1,47 +1,39 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 20:15 CST
+Updated: 2026-12-07 20:30 CST
 
-## MILESTONE 66: caught a build that would have shipped known defects
+## MILESTONE 67: the new check cried wolf on its own commit
 
-The running build was on `bf1de89`. Four commits landed after it, all touching code
-that goes **into the wasm bundle**:
+`check-build-sync.sh` compared the run sha with HEAD and listed changes under
+`deploy/` as build-invalidating. The moment I committed the check itself — into
+`deploy/` — it reported the running build as stale.
 
-```
- wasm-bridge/b3d-cloud.js          | 59 +++++++++++++++++++++++++++----
- wasm-bridge/lan_printer_agent.cpp | 31 +++++++++++++++------
-```
-
-Those four are defects 17–20 — the pre-js throw, the dropped events, and the two
-callback-setter bugs. **A successful build of `bf1de89` would have produced a bundle
-carrying all four.**
-
-Cancelled it and re-triggered on `17de565`:
+That is a check that would be ignored within a day. Narrowed to the paths that
+actually enter the bundle:
 
 ```
-47701277429 @ bf1de89   cancelled (19 min in, superseded)
-47703574660 @ 17de565   in progress
+git log <run_sha>..HEAD -- wasm-bridge/ .github/workflows/wasm.yml
 ```
 
-Cancelling cost 19 minutes of a build that could not have been used. Finishing it
-would have cost the same 19 minutes **plus** a switch, a browser session, and a
-debugging round on defects I had already fixed in source.
-
-## The process failure behind it
-
-I kept editing wasm sources while a wasm build was running. That is fine for the
-Docker image (1 minute) and wrong for a 50-minute artefact. Added
-`deploy/check-build-sync.sh`:
+and when that range is empty it says so instead of raising an alarm:
 
 ```
-current HEAD: 17de565f3195
+current HEAD: dcc7adba147f
 latest wasm run: #47703574660  sha=17de565f3195  status=in_progress
-SYNC: the build is on the current commit
+HEAD is ahead of the build; checking whether it matters:
+SYNC: the build predates ... but nothing in that range
+      affects the bundle (no wasm-bridge/ or wasm.yml changes).
+rc=0
 ```
 
-It compares the newest run's sha with HEAD, and when they differ it prints the
-commits the artefact would miss plus the exact commands to fix it. Run it before
-waiting on any bundle.
+Also fixed the two verdict lines contradicting each other — it printed "OUT OF SYNC"
+and "SYNC" in the same run.
+
+### The general form
+
+A check whose false-positive rate is high enough gets ignored, and then it protects
+nothing. The first version would have fired on every commit that touched a deploy
+script — which is most of them. A gate has to be **narrow enough to be believed**.
 
 ## Objective status
 
@@ -55,10 +47,11 @@ waiting on any bundle.
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
 | login | path A tooling verifies state |
-| **GUI drives the cloud path** | run 47703574660 |
+| **GUI drives the cloud path** | run 47703574660 @ 17de565, in sync |
 
 ## Next
-Wait for 47703574660 -> Release -> `switch-to-release.sh`.
+Run finishes -> Release -> `TAR=<asset> bash /opt/switch-to-release.sh` ->
+`accept-b3dcloud.sh` must print READY.
 
 ## Blocked
 Human sign-in.
