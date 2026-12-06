@@ -1,89 +1,64 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 15:00 CST
+Updated: 2026-12-07 15:20 CST
 
-## MILESTONE 45: every shipped web page verified reachable
+## MILESTONE 46: the release now refuses to publish a bundle with no pages
 
-After shipping resources and fixing the fake 200, each page was mapped to its real
-entry file and requested through the app's own path prefix:
-
-```
-agreement          -> page.html             [200]
-device             -> missing_connection.html [200]
-device_page        -> index.html            [200]
-device_page_html   -> ams_hotend.html       [200]
-fila_manager       -> index.html            [200]
-filament_create    -> edit_filament.html    [200]
-flush              -> NozzleListTable.html  [200]
-guide              -> index.html            [200]
-helio              -> helio_service_cn.html [200]
-homepage3          -> disconnect.html       [200]
-login              -> error.html            [200]
-model              -> index.html            [200]
-model_new          -> black.html            [200]
-```
-
-13 of 13 pages serve. `data/`, `image/`, `include/` are asset directories with no
-HTML, which is correct.
-
-`device_page` is the one that matters most for the objective: it is the Device tab
-UI, and it loads. That is the interface a signed-in user lands on to see printers
-and start jobs.
-
-## The alias is now automatic
-
-The app asks for `bambu/resources/<page>`; the bundle ships `resources/<page>`. The
-entrypoint now creates the symlink at boot and logs the page count:
+The previous runs kept producing bundles without `resources/` because the packaging
+step printed a **warning** and carried on. A warning that scrolls past at minute 50
+is the same as no check at all.
 
 ```sh
-if [ -d /opt/b3d/www/resources ] && [ ! -e /opt/b3d/www/bambu/resources ]; then
-  mkdir -p /opt/b3d/www/bambu
-  ln -sfn ../resources /opt/b3d/www/bambu/resources
-fi
-echo "[b3d] resources: $(ls /opt/b3d/www/resources/web | wc -l) web pages"
+set -euo pipefail
+...
+[ -d site/resources/web ] || { echo "ERROR: resources/web missing" >&2; exit 1; }
+test "$(ls site/resources/web | wc -l)" -ge 10 || { echo "ERROR: too few web pages" >&2; exit 1; }
 ```
 
-Without it every fresh container 404s the app's own pages until someone remembers.
+Verified the source path the workflow reads is the one the build writes:
 
-## What was actually broken, in order
+```
+$ ls -d /opt/b3dwork/bgui/resources && du -sh ...
+/opt/b3dwork/bgui/resources
+274M
+```
 
-| # | Defect | Symptom |
+and the workflow copies `$RUNNER_TEMP/w/bgui/resources` — same tree.
+
+## Two stale builds cancelled this round
+
+| Run | sha | Why |
 |---|---|---|
-| 13 | resources never bundled (274 MB) | every wxWebView page 404 |
-| 14 | nginx answered 200 for missing files | 404s disguised as the app shell |
-| 14b | `try_files ... /index.html =404` is invalid | the fix appeared to work but did not |
+| 47699226827 | 14fc2a0 | before the resources fix — would ship an empty-pages bundle |
+| 47701196651 | 8456677 | before the packaging guard |
+| **47701277429** | **bf1de89** | has resources + alias + 404 fix + guard |
 
-14b is the one worth remembering: `=404` must stand alone as a fallback. Trailing
-after a URI it is discarded, so `index.html` kept winning and the fake 200 survived
-an entire rebuild. Only re-running the same probe exposed it.
+Each cancel cost seconds; each completion would have cost 50 minutes and produced
+an unusable artefact.
+
+## Defect count: 15
+
+build plumbing 5 · wasm/page integration 5 · server runtime 2 · static serving 2 ·
+release gate 1
 
 ## Objective status
 
-| Requirement | Status |
-|---|---|
-| web BambuStudio on 211 | done; 13/13 pages serve |
-| official source transpiled | done |
-| official closed plugin (server) | done, 10 commands |
-| multi-account isolation | done |
-| low memory | done |
-| CI -> Docker image | done; resources now bundled |
-| mount-free delivery | done |
-| login transport + state | done |
-| GUI drives the cloud path | waiting on the wasm bundle |
-
-## Build
-
-```
-47699226827 @ 14fc2a0   Build running (~17 min in)
-```
-
-Note: that run predates the resources fix (750df57), so its bundle will still lack
-`resources/`. Production has them via the manual transfer; the next run will carry
-them natively.
+| Requirement | Status | Evidence |
+|---|---|---|
+| web BambuStudio on 211 | done | 13/13 app pages 200, app shell 200 |
+| official source transpiled | done | wasm GUI, 37 canvases |
+| official closed plugin (server) | done | 10 commands, plugin's own values |
+| multi-account isolation | done | separate process/dir/log, ~7 MB PSS |
+| low memory | done | idle reaped, back to 65 MiB |
+| CI -> Docker image | done | ghcr image live on 8140 |
+| mount-free delivery | done | anonymous volume only |
+| login transport + state | done | unix socket, /reset, verified |
+| app's own pages served | done | all 13 verified |
+| GUI drives the cloud path | waiting | run 47701277429 |
 
 ## Next
-Re-run `wasm.yml` once this one finishes (or cancel it) so the Release includes
-`resources/`, then `switch-to-release.sh`.
+Run 47701277429 -> Release (must contain resources or it fails) ->
+`switch-to-release.sh` -> UI probe.
 
 ## Blocked
 Human sign-in; sign-in page behind Cloudflare.
