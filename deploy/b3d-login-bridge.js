@@ -156,15 +156,37 @@
     return popup;
   };
 
-  // Manual path: paste a ticket if the user already has one.
+  // Hand a ticket to the APP, not to our own code.
+  //
+  // GUI_App.cpp:6026 handles {command:"user_ticket_login", data:{ticket}} by running
+  // TicketLoginTask, which lives inside libbambu_networking.so and then calls
+  // m_agent->change_user(). That is the official exchange, and it is the whole point
+  // of keeping the closed plugin. Calling agentd's ticket_login directly and then
+  // faking a "studio_userlogin" message would bypass it and put a made-up login
+  // message in front of the UI - which is the kind of private scheme that breaks as
+  // soon as the plugin changes.
+  //
+  // So: deliver the app's own command shape and let it do the work.
   window.b3dCloudLogin = function (ticket) {
-    return call('ticket_login', ticket, 45000).then(function (r) {
-      var p = (r || '').split('\t');
-      var ok = p.length > 1 && p[1] === '1';
-      window.postMessage(ok
-        ? { command: 'studio_userlogin', sequence_id: '10001', data: { name: 'signed in' } }
-        : { command: 'studio_useroffline', sequence_id: '10001' }, '*');
-      return ok;
+    if (!ticket) return Promise.resolve(false);
+    try {
+      window.postMessage({
+        command: 'user_ticket_login',
+        sequence_id: '10001',
+        data: { ticket: String(ticket) }
+      }, '*');
+    } catch (e) { return Promise.resolve(false); }
+    notice('已把 ticket 交给应用，正在用官方插件完成登录…', 'info');
+    // The app updates its own state; report what the plugin says, not what we wish.
+    return new Promise(function (res) {
+      var tries = 0;
+      var t = setInterval(function () {
+        tries++;
+        window.b3dCloudStatus().then(function (ok) {
+          if (ok) { clearInterval(t); notice('已登录拓竹云。', 'ok'); res(true); }
+          else if (tries >= 10) { clearInterval(t); notice('登录未完成：插件没有确认登录。', 'error'); res(false); }
+        });
+      }, 1500);
     });
   };
 
