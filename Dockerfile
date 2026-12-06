@@ -53,6 +53,8 @@ COPY deploy/b3d-login-bridge.js /opt/b3d/www/b3d-login-bridge.js
 # Keep a pristine copy outside the VOLUME so a mounted site dir cannot serve a
 # stale bridge; the entrypoint copies this over whatever was mounted.
 COPY deploy/b3d-login-bridge.js /usr/local/share/b3d-login-bridge.js
+COPY deploy/fix-site-refs.sh   /usr/local/bin/b3d-fix-site-refs.sh
+RUN  chmod +x /usr/local/bin/b3d-fix-site-refs.sh
 
 # ── config ──────────────────────────────────────────────────────────────────
 COPY deploy/nginx-docker.conf /etc/nginx/sites-available/b3d

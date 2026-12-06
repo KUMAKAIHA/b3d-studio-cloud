@@ -60,6 +60,10 @@ if [ -d /opt/b3d/www/resources ] && [ ! -e /opt/b3d/www/bambu/resources ]; then
   ln -sfn ../resources /opt/b3d/www/bambu/resources
   echo "[b3d] bambu/resources alias created"
 fi
+# Upstream's device page asks for ../homepage/js/*.js which the tree does not ship.
+# Fill that path so the Device tab setup page has its libraries.
+[ -x /usr/local/bin/b3d-fix-site-refs.sh ] && /usr/local/bin/b3d-fix-site-refs.sh
+
 if [ -d /opt/b3d/www/resources ]; then
   echo "[b3d] resources: $(ls /opt/b3d/www/resources/web 2>/dev/null | wc -l) web pages"
 else
