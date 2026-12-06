@@ -12,6 +12,7 @@
 
 #include <dlfcn.h>
 #include <unistd.h>
+#include <dirent.h>
 #include <signal.h>
 #include <pthread.h>
 #include <sys/socket.h>
@@ -746,12 +747,29 @@ int main(int argc, char** argv) {
         // signed-in directory in BEFORE the agent initialises means that session
         // starts already logged in - no browser, no ticket, nothing stored by us.
         // Without this each session starts blank and must sign in again.
+        // The session dir may already exist from an earlier run: the agents volume is
+        // mounted and seq restarts at 1 every boot. Testing "does not exist" therefore
+        // skipped seeding for every session whose number had been used before - which
+        // is all of them after the first restart. Seed when the directory is EMPTY
+        // instead, which is the condition that actually means "a new session".
         const char *seed = getenv("B3D_AGENT_SEED");
-        if (seed && *seed && access(dir, F_OK) != 0) {
-            std::string cmd = std::string("cp -a '") + seed + "/.' '" + dir + "/' 2>/dev/null";
-            mkdir(dir, 0700);
-            int rc = system(cmd.c_str());
-            LOG("session %d seeded from %s (rc=%d)", seq, seed, rc);
+        if (seed && *seed) {
+            bool fresh = true;
+            DIR *d = opendir(dir);
+            if (d) {
+                while (struct dirent *e = readdir(d)) {
+                    if (e->d_name[0] != '.') { fresh = false; break; }
+                }
+                closedir(d);
+            }
+            if (fresh) {
+                mkdir(dir, 0700);
+                std::string cmd = std::string("cp -a '") + seed + "/.' '" + dir + "/' 2>/dev/null";
+                int rc = system(cmd.c_str());
+                LOG("session %d seeded from %s (rc=%d)", seq, seed, rc);
+            } else {
+                LOG("session %d not seeded: %s already has content", seq, dir);
+            }
         }
         pid_t p = fork();
         if (p == 0) {
