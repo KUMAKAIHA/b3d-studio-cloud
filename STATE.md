@@ -1,70 +1,55 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 17:50 CST
+Updated: 2026-12-07 18:05 CST
 
-## MILESTONE 56: the switch script would have broken production
+## MILESTONE 57: the bundle server can no longer vanish
 
-Checked it before using it, and found three real problems:
+The switch design has the app container fetch its GUI from a URL at boot. That
+makes the URL a production dependency, and it was being served by a
+`python -m http.server` started over ssh — **which dies with the session**. It had
+already disappeared between rounds; a container restart at that moment would have
+been an outage with no obvious cause.
 
-| # | Problem | Consequence |
-|---|---|---|
-| 1 | `TAR=/opt/b3d/site-cache/site.tar.gz` | I deleted that directory last round — the switch would abort or, worse, use a wrong path |
-| 2 | only `/healthz` + `.wasm` were checked | a bundle missing `resources/` passes, then every app page 404s in production |
-| 3 | `docker rm -f b3d-cloud` **before** starting the replacement | if the new container fails to start, the site is simply gone |
-
-### Rewritten with the ordering fixed
+Replaced with a container that comes back with docker:
 
 ```
-1. acceptance on the bundle            (refuse unless READY)
-2. serve it on :8903
-3. candidate on :$CAND with production still serving
-4. candidate must serve app + pages + favicon, and 404 unknown paths
-5. only now: park the old container, promote the candidate, then delete the parked one
-6. verify on the final port
+b3d-bundles  Up  0.0.0.0:8903->80/tcp   restart=unless-stopped
+  published: current.tar.gz  200  261833437
 ```
 
-Every step has `fail()` which prints "production untouched" and exits — so a bad
-bundle costs a message, not an outage.
+`deploy/bundle-server.sh start|stop|status` manages it; the switch script calls
+`start` and copies the accepted bundle to `current.tar.gz` before pointing the
+container at that URL.
 
-### Acceptance extended
+## What the switch script now guarantees
 
-Checks 5 and 6 added: `resources/web` present with ≥10 pages, `homepage3` and
-`device_page` present, `favicon.ico` present.
+| Step | Guarantee |
+|---|---|
+| 1 | refuses a bundle that fails acceptance (non-zero exit) |
+| 2 | bundle actually reachable on :8903 before anything else happens |
+| 3 | candidate runs on :8142 **while production still serves** |
+| 4 | candidate must serve app + 13 pages + favicon, and 404 unknown paths |
+| 5 | old container is parked, not deleted, until the candidate is proven |
+| 6 | final verification on the real port |
 
-Run against the current rollback bundle:
-
-```
-CHECK 1-3 (cloud symbols)   FAIL   <- correct, it is a stock bundle
-CHECK 4 (lan entry)         PASS
-CHECK 5 resources/web: 16 pages
-        homepage3/home.html          PASS
-        device_page/dist/index.html  PASS
-CHECK 6 favicon.ico                  PASS
-
-RESULT: NOT READY (3 failed, 1 passed)
-real_rc=2
-```
-
-That is exactly the discrimination needed: it separates "has the pages but not the
-cloud" from "has neither", and it returns non-zero so it can gate an automated
-switch.
+Every failure path prints "production untouched".
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done |
+| web BambuStudio on 211 | done — 5/5 endpoints |
 | official source transpiled | done |
-| official closed plugin (server) | done |
+| official closed plugin (server) | done — 10 commands |
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | done |
-| mount-free delivery | done, now with a safe switch |
+| mount-free delivery | done, and the bundle URL is now durable |
 | login | documented, 3 paths |
-| **GUI drives the cloud path** | run 47701277429, ~12 min in |
+| **GUI drives the cloud path** | run 47701277429, ~13 min in |
 
 ## Next
-On READY: `bash /opt/switch-to-release.sh` with `TAR` pointing at the new asset.
+On Release: `TAR=<asset> bash /opt/switch-to-release.sh`.
 
 ## Blocked
 Human sign-in.
