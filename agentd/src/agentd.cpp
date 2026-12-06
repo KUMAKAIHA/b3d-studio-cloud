@@ -723,6 +723,19 @@ int main(int argc, char** argv) {
         ++seq;
         char dir[512];
         snprintf(dir, sizeof dir, "%s/s%06d", cfg_root.c_str(), seq);
+
+        // Optional seed: a config directory produced by a real BambuStudio sign-in.
+        // The plugin keeps its session token inside set_config_dir(), so copying a
+        // signed-in directory in BEFORE the agent initialises means that session
+        // starts already logged in - no browser, no ticket, nothing stored by us.
+        // Without this each session starts blank and must sign in again.
+        const char *seed = getenv("B3D_AGENT_SEED");
+        if (seed && *seed && access(dir, F_OK) != 0) {
+            std::string cmd = std::string("cp -a '") + seed + "/.' '" + dir + "/' 2>/dev/null";
+            mkdir(dir, 0700);
+            int rc = system(cmd.c_str());
+            LOG("session %d seeded from %s (rc=%d)", seq, seed, rc);
+        }
         pid_t p = fork();
         if (p == 0) {
             close(ls);
