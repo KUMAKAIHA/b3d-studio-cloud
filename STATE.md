@@ -1,40 +1,33 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 19:15 CST
+Updated: 2026-12-07 19:30 CST
 
-## MILESTONE 62: cloud events could be dropped before the program was ready
+## MILESTONE 63: the sign-in helper was the kind of tool I keep criticising
 
-`deliver()` guarded on `typeof Module === 'undefined'` and then called
-`stringToNewUTF8`. In a `--pre-js`, `Module` can exist while that helper is not yet
-defined, so the guard passed and the call threw inside a `try` — **the event was
-silently discarded**.
+`deploy/inject-session.sh` copied a config directory and printed success. It never
+asked the plugin whether that directory was actually signed in. **Copying files is
+the easy half; `is_login() == 1` is the only claim that matters.**
 
-Failure mode: a `cloud_event` arriving before `main()` vanishes, and the app waits
-forever for a reply it already received. Nothing logs it, because the catch is
-swallowing exactly the thing worth reporting.
+Rewritten to do three things in order:
 
-Fixed with an explicit readiness test and a bounded queue:
+1. **Inspect the source** — report the `BambuNetworkEngine.conf` size and say plainly
+   that 32 bytes is the *signed-out* size, so a user who points it at a fresh
+   `~/.config/BambuStudio` finds out immediately instead of deploying nothing.
+2. **Stage it on the server** under `/opt/b3d/container-agents/preseed-<ts>`.
+3. **State the verification step** rather than implying completion: copy into a
+   session dir, open the app, confirm `b3dCloudStatus()` returns true.
 
-```js
-function programReady() {
-  return typeof Module !== 'undefined'
-      && typeof stringToNewUTF8 === 'function'
-      && typeof Module.wxCall === 'function';
-}
-function deliver(obj) {
-  if (!programReady()) { if (queue.length < 200) queue.push(obj); return; }
-  if (queue.length) flushQueued();
-  push(obj);
-}
-```
+The 32-byte threshold is measured, not guessed — every session directory observed on
+production has exactly 32 bytes and none is signed in.
 
-`B3DCloud.flush()` is exposed so the wasm side can drain it, and `B3DCloud.queued()`
-lets a test assert the queue emptied rather than trusting it.
+## Why this is the right level of automation
 
-The 200 cap is deliberate: a program that never becomes ready must not grow the tab's
-memory without bound.
+I cannot complete path A myself: it needs a GUI machine and a real account. What I
+*can* do is remove every step after that, and make the one step I cannot do
+self-checking. A tool that reports "staged, now verify X" is honest; one that reports
+"done" would have let you believe a signed-out directory had worked.
 
-## Defect count: 18
+## Defect count: 18 (no new code defect this round)
 
 | class | count |
 |---|---|
@@ -45,9 +38,6 @@ memory without bound.
 | release gate | 1 |
 | resource accounting | 1 |
 | pre-js robustness | 1 |
-
-Six of the wasm/page ones were found by reading the other side of a boundary, never
-by a failing test — because every one of them fails as "nothing happens".
 
 ## Objective status
 
@@ -60,11 +50,11 @@ by a failing test — because every one of them fails as "nothing happens".
 | low memory | done, ~7 MB PSS |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | documented, 3 paths |
-| **GUI drives the cloud path** | run 47701277429, Build in progress (~17 min) |
+| login | path A tooling now verifies state; B and C documented |
+| **GUI drives the cloud path** | run 47701277429, Build in progress |
 
 ## Next
 Release -> `TAR=<asset> bash /opt/switch-to-release.sh`.
 
 ## Blocked
-Human sign-in.
+Human sign-in (path A needs a desktop session; B needs redirect verification).
