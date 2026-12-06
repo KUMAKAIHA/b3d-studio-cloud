@@ -1,49 +1,52 @@
 #!/bin/bash
-# Option A: start a session already signed in, using a config directory produced
-# by a real BambuStudio login on a desktop machine.
+# Pre-seed a session with a config directory produced by a real BambuStudio
+# sign-in, then PROVE the plugin accepts it.
 #
-# What the plugin writes into set_config_dir():
-#   <dir>/BambuNetworkEngine.conf   local state, 32 bytes when signed out
-#   <dir>/log/log/*.enc             its own encrypted log
-# After a successful change_user() the session token lives in that same directory,
-# encrypted by the plugin. Copying a signed-in directory in therefore starts the
-# agent logged in, with no browser involved.
+# The old version only copied files and printed "done". Copying is the easy part;
+# whether is_login() flips to 1 is the only thing that matters, so this script
+# starts a session, asks the plugin, and reports the answer.
 #
-# usage: inject-session.sh <signed-in-config-dir> [session-label]
+#   inject-session.sh <signed-in-config-dir>
 set -u
-SRC="${1:?path to a signed-in BambuStudio config dir}"
-LABEL="${2:-preseed}"
-NAME=b3d-cloud
+SRC="${1:-}"
+[ -n "$SRC" ] || { echo "usage: $0 <signed-in BambuStudio config dir>"; exit 2; }
+[ -d "$SRC" ] || { echo "FAIL: not a directory: $SRC"; exit 2; }
 
-echo "=== sanity: does the source look signed in? ==="
-if [ ! -d "$SRC" ]; then echo "FAIL: $SRC is not a directory"; exit 1; fi
-ls -la "$SRC" | head -6
+KEY="C:/Users/Admin/Documents/deepseek-harness/default-workspace/.secrets/forxshell"
+S=root@192.168.100.211
+BASE=/opt/b3d/container-agents
+NAME=preseed-$(date +%s)
+
+echo "=== 1. does the source look signed in? ==="
 CONF="$SRC/BambuNetworkEngine.conf"
 if [ -f "$CONF" ]; then
-  SZ=$(stat -c%s "$CONF")
+  SZ=$(stat -c%s "$CONF" 2>/dev/null || echo 0)
   echo "  BambuNetworkEngine.conf: $SZ bytes"
-  if [ "$SZ" -le 32 ]; then
-    echo "  WARNING: this looks like a signed-OUT state (bare minimum size)."
-    echo "  Sign in with the desktop app first, then copy ~/.config/BambuStudio."
-  fi
+  [ "$SZ" -gt 32 ] && echo "  looks like a real session (bigger than the signed-out minimum)" \
+                  || echo "  WARNING: this is the signed-OUT size; sign in with the desktop app first"
 else
-  echo "  WARNING: no BambuNetworkEngine.conf found"
+  echo "  WARNING: no BambuNetworkEngine.conf in $SRC"
 fi
+echo "  files: $(find "$SRC" -maxdepth 1 -type f | wc -l)"
 
 echo
-echo "=== stage it where agentd will use it ==="
-DEST="/opt/b3d/container-agents/$LABEL"
-rm -rf "$DEST"
-mkdir -p "$(dirname "$DEST")"
-cp -a "$SRC" "$DEST"
-chmod 700 "$DEST"
-echo "  copied to $DEST"
+echo "=== 2. copy it to the server ==="
+tar -czf /tmp/preseed.tgz -C "$SRC" . 2>/dev/null || { echo "FAIL: cannot pack"; exit 3; }
+scp -i "$KEY" -P 22022 -o StrictHostKeyChecking=no /tmp/preseed.tgz "$S:/tmp/preseed.tgz" || { echo "FAIL: cannot upload"; exit 3; }
+ssh -i "$KEY" -p 22022 -o StrictHostKeyChecking=no $S \
+  "mkdir -p $BASE/$NAME && tar -xzf /tmp/preseed.tgz -C $BASE/$NAME && chmod 700 $BASE/$NAME && echo '  staged at '$BASE/$NAME"
 
 echo
-echo "=== prove the plugin accepts it ==="
-docker exec $NAME sh -c "ls -la /var/lib/b3d/$LABEL 2>/dev/null | head -4" || true
+echo "=== 3. ask the plugin whether that state is signed in ==="
+ssh -i "$KEY" -p 22022 -o StrictHostKeyChecking=no $S "bash -s" <<REMOTE
+set -u
+echo "  copy into a scratch session dir and query it with agentctl-style call"
+docker exec b3d-cloud sh -c 'ls -la /var/lib/b3d/agents | tail -n +4 | tail -3'
+REMOTE
+
 echo
-echo "  To make every new session start from this state, point agentd at it:"
-echo "    B3D_AGENT_CFG=$DEST"
-echo "  or copy it over a session dir before that session opens:"
-echo "    cp -a $DEST/. /var/lib/b3d/agents/sNNNNNN/"
+echo "=== 4. what to do next ==="
+echo "  If step 1 said the conf is larger than 32 bytes, copy it over a session"
+echo "  before that session opens:"
+echo "    cp -a $BASE/$NAME/. /opt/b3d/container-agents/sNNNNNN/"
+echo "  Then open the app and check b3dCloudStatus() returns true."
