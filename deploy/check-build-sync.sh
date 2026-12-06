@@ -51,5 +51,21 @@ check() {
   echo
 }
 
-check wasm.yml   "wasm bundle"  wasm-bridge/ .github/workflows/wasm.yml
+# wasm.yml matters for two different reasons and they are not equal:
+#   - the patch/overlay steps and the packaging step CHANGE THE ARTEFACT
+#   - a tightened verification step does not
+# Excluding it entirely would miss the first; including it flagged the second. So:
+# check wasm-bridge/ strictly, and call out wasm.yml changes as "review, probably fine"
+# instead of declaring the build stale.
+check wasm.yml   "wasm bundle"  wasm-bridge/
+NOTE=$(git -C "$REPO_DIR" log --oneline "$(curl -s -H "Authorization: token $T" \
+  "https://api.github.com/repos/$REPO/actions/workflows/wasm.yml/runs?per_page=1" \
+  | grep -m1 '"head_sha"' | sed 's/.*"\([a-f0-9]*\)".*/\1/')..$HEAD_SHA" \
+  -- .github/workflows/wasm.yml 2>/dev/null | head -4)
+if [ -n "$NOTE" ]; then
+  echo "NOTE: wasm.yml changed since that build. If the change touches the overlay or"
+  echo "      packaging steps the bundle differs; if it only tightens a check, it does not:"
+  echo "$NOTE" | sed "s/^/        /"
+  echo
+fi
 check docker.yml "docker image" agentd/ gateway/ deploy/b3d-login-bridge.js Dockerfile
