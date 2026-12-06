@@ -1,49 +1,53 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 12:35 CST
+Updated: 2026-12-08 12:50 CST
 
-## MILESTONE 112: checked the packaging step against a real build output before it runs
+## MILESTONE 113: three risks in the never-run steps, checked; one was real
 
-The pipeline has never reached Package. Rather than wait to find out where it breaks,
-checked its inputs against the build output that already exists on the build host:
+Package and Publish have never executed. Went through them looking for the failure I
+could rule out before it happens.
 
-```
-=== all packaging inputs present locally? ===
-  bambustudio.html       OK
-  bambustudio.js         OK
-  bambustudio.wasm       OK
-  bambustudio.data       OK
-  wxwebview-sw.js        OK
-  resources/             OK
-```
+### 1. Working directory — safe
 
-And the names match upstream's own output line:
+`Build` contains `cd slicers`, so I checked whether `Package` inherits that directory.
+In GitHub Actions each `run:` is a separate shell, and `working-directory` appears
+**0 times** in the workflow. So every step starts at the repo root, and the relative
+paths in Package (`ours/deploy/b3d-login-bridge.js`, `site/`, `site.tar.gz`) resolve
+correctly. No change needed.
+
+### 2. Publish permissions — already correct
 
 ```
-# build.sh:20   Output: <out>/<program>.{html,js,wasm,data}, wxwebview-sw.js
-# build.sh:193  echo "built: $W/bgui/$PROG.html"
+permissions:
+  contents: write
 ```
 
-So the six paths `wasm.yml` copies are the six paths a real build produces. Package
-should not fail on a missing file.
+`gh release create` has what it needs.
 
-### What this does NOT establish
+### 3. Release tag — a real collision risk, fixed
 
-It does not mean Package will succeed. What was checked is that its inputs exist with
-the expected names in a build made by the same script — not that the CI environment
-reaches the same state at the same moment, and not that the later steps (tarball,
-release creation) are right. Those have never run either.
+```sh
+TAG="wasm-$(date +%Y%m%d-%H%M%S)"     # second resolution
+```
 
-The distinction I want on record: **one specific failure mode is now ruled out; the
-step as a whole is still unproven.**
+`gh release create` fails on an existing tag. A re-run inside the same second — which
+happens when a workflow is retried immediately — would have failed on something
+entirely unrelated to the build. Now:
 
-### Risks that remain in Package, named
+```sh
+TAG="wasm-$(date +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
+```
 
-| Risk | Why it could still bite |
+Unique per commit regardless of timing, and each release names the commit it came from.
+
+### Honest summary of the state
+
+| Step | Ever run to completion |
 |---|---|
-| `set -euo pipefail` | any unexpected non-zero in the chain aborts the step |
-| `cp -r resources` on a 274 MB tree | disk in the runner (already tight enough to need a Free space step) |
-| the `>= 10 pages` assertion | correct for our build, but this is its first real run |
+| Overlay | yes |
+| Build | **no** (running now, 56+ min) |
+| Package | **no** — inputs verified, three residual risks named |
+| Publish | **no** — permissions correct, tag fixed |
 
 ## Objective status
 
@@ -55,13 +59,12 @@ step as a whole is still unproven.**
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | green |
-| CI -> wasm bundle | never completed; packaging inputs verified this round |
+| CI -> wasm bundle | never completed; Package/Publish risks checked |
 | login | flow reaches the printer step |
 | **GUI drives the cloud path** | Build ~56 min, still running |
 
 ## Next Action
-Wait. If Package fails, the log line will now be a surprise rather than a path that
-was never checked.
+Wait. If Publish fails, the reason will be something other than a duplicate tag.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
