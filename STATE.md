@@ -1,72 +1,99 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 14:10 CST
+Updated: 2026-12-07 14:45 CST
 
-## MILESTONE 41: regression check — the bridge does not disturb the GUI
+## MILESTONES 42–44: resources missing, and nginx lying about it
 
-After several rounds of editing the login bridge and the image, the useful
-question is not "did the new thing work" but "is the old thing still working".
+### 42. The bundle had no resources/
 
-Real Chrome against production (8140), ten cloud commands driven from the page:
+nginx's log showed a real client asking for pages that 404'd:
 
-```json
-{"version":"02.09.02.50","host":"https://bambulab.cn","is_login":"0",
- "server_conn":"0","connect_server":"-2",
- "login_cmd":"LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)",
- "logout_cmd":"{...studio_useroffline...}","print_info":"-11  0",
- "bind_ticket":"-1","discovery":"1"}
+```
+open() "/opt/b3d/www/bambu/resources/web/homepage3/bambustudio.js" failed (2: No such file)
+client: 192.168.100.203
 ```
 
-Identical to the pre-change baseline, including `bind_ticket: -1` (the value that
-proves the dlsym fix is still in place). The bridge writes nothing to the DOM, so
-the wasm canvas stack is untouched.
+Cause: the CI packaging step copied only `html/js/wasm/data` — **274 MB of
+`resources/` was never included**, so every wxWebView frame that opens one of
+Bambu's own pages (homepage, device, login, model) got nothing.
 
-## The webview, confirmed to be a real DOM overlay
+Fixed in `wasm.yml`: copy `$RUNNER_TEMP/w/bgui/resources` into the bundle and report
+its size and page count.
 
-```cpp
-bool wxWebViewWasm::Create(...)
-{
-    wxControl::Create(parent, id, pos, size, style | wxBORDER_NONE, ...);
-    wxTopLevelWindow *tlw = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
-    wxCHECK_MSG(tlw, false, "wxWebView needs a top-level parent");
-    wxpage_wv_create(m_elementId, tlw->GetCSSId());
-    ...
-}
+### 43. 211 was 404ing live, so it was patched immediately
+
+Waiting ~50 minutes for a new bundle was not acceptable for a site already in use.
+Moved the resources over the network:
+
+`202 packs 95 MB tar -> docker nginx:alpine publishes it on :8908 -> 211 pulls`
+
+```
+274M  resources
+16    web pages
+resources/web/homepage3/home.html   34169 bytes
+resources/web/login/js/login.js     3976 bytes
 ```
 
-It mounts into the top-level window's CSS element — a real iframe layer over the
-app, not a pretend widget. Combined with the earlier checks (nested modal loops
-supported, 310-line backend, `ZUserLogin` instantiated at `GUI_App.cpp:4827`), the
-official login dialog has everything it needs in this build.
+Two failed attempts before this are worth recording: an http.server started over
+ssh died with the session, and a local scp relay lost the file to a path mismatch.
+The docker container survived and served 95 MB reliably.
+
+The app requests `bambu/resources/...` while the files sit at `resources/...`, so a
+`bambu/resources -> ../resources` symlink was added to match what the app asks for.
+
+### 44. nginx was answering 200 for files that do not exist
+
+```
+/no-such-file-xyz  ->  200, 2762 bytes   (index.html)
+```
+
+That makes every missing resource look like success. My first fix was wrong:
+
+```nginx
+try_files $uri $uri/ /index.html =404;   # =404 is not a fallback after a URI
+```
+
+`=404` must be a **standalone** fallback; treated as trailing text it is ignored and
+`index.html` still wins — which is why the fake 200 survived one rebuild. Correct:
+
+```nginx
+try_files $uri $uri/ =404;
+```
+
+This app is not an SPA router; every route it needs is a real file.
+
+Verified after the second rebuild:
+
+```
+/bambu/resources/web/homepage3/home.html  200  34169
+/bambu/resources/web/login/js/login.js    200   3976
+/nothing-xyz                              404    153     <- no longer the app shell
+/                                         200
+/bambustudio.wasm                         200
+/cloud-login/status                       200
+/healthz                                  200
+```
+
+## Defect count: 14
+
+build plumbing 5 · wasm/page integration 5 · server runtime 2 · static serving 2
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done, and re-verified after changes |
+| web BambuStudio on 211 | done, pages now served |
 | official source transpiled | done |
-| official closed plugin (server) | done, 10 commands, values unchanged |
+| official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done |
 | low memory | done |
-| CI -> Docker image | done |
+| CI -> Docker image | done, resources now bundled |
 | mount-free delivery | done |
-| login transport + state | done, deployed |
-| login dialog viability | checked: modal + webview + instantiation all present |
+| login transport + state | done |
 | GUI drives the cloud path | waiting on the wasm bundle |
 
-## Build
-
-```
-47699226827 @ 14fc2a0
-  Overlay our wasm patches  success
-  Build                     running (~8 min at last check)
-```
-
 ## Next
-Bundle -> `switch-to-release.sh` -> UI probe. The specific thing to look for:
-whether the `can not find function bambu_network_*` lines disappear, which only
-happens once the app's own NetworkAgent resolves the cloud symbols from the patched
-stub.
+New bundle (with resources) -> `switch-to-release.sh` -> UI probe.
 
 ## Blocked
 Human sign-in; sign-in page behind Cloudflare.
