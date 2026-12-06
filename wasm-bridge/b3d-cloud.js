@@ -15,19 +15,22 @@ var B3DCloud = (function () {
   var pending = {};   // id -> callback(payload)
   var starting = false;
 
-  // Call into wasm the way lan-printer-link.js does: Module.wxCall, not a bare
-  // Module._fn. The emitted module exposes the symbol but the wx port routes
-  // calls through wxCall with explicit ownership, and a direct Module._x() call
-  // is not the contract the rest of this build uses.
+  // Mirror lan-printer-link.js byte for byte in how it reaches the program:
+  //   const p = stringToNewUTF8(text);
+  //   if (!Module.wxCall || !Module.wxCall('_b3d_lan_incoming', [p], { free: [0] }))
+  //       Module._free(p);
+  // stringToNewUTF8 is the port's own convenience allocator (malloc + encode in
+  // one step). Hand-rolling lengthBytesUTF8/_malloc/stringToUTF8 works in plain
+  // Emscripten but is not what this build uses, and free ownership then lives in
+  // the wrong place.
   function deliver(obj) {
     if (typeof Module === 'undefined') return;
     var s = JSON.stringify(obj);
-    var n = lengthBytesUTF8(s) + 1;
-    var p = _malloc(n);
+    var p;
+    try { p = stringToNewUTF8(s); } catch (e) { return; }
     if (!p) return;
-    stringToUTF8(s, p, n);
     if (!Module.wxCall || !Module.wxCall('_b3d_lan_incoming', [p], { free: [0] })) {
-      try { _free(p); } catch (e) {}
+      try { Module._free(p); } catch (e) {}
     }
   }
 
