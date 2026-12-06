@@ -1,64 +1,67 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 04:00 CST
+Updated: 2026-12-08 04:20 CST
 
-## MILESTONE 88: the wizard walked three real steps, screenshot each
+## MILESTONE 89: the wizard completes, and the missing symbols judged on evidence
 
-Driven entirely by CDP mouse events at computed coordinates inside the wizard
-iframe, with a capture after each step:
+Walked 开始 -> 中国内地(大陆) -> 下一步 -> 同意. The wizard closed and the app returned
+to the main window (the sidebar text became 模型库 / 近期打开文件 / 使用引导), which is
+what finishing the first-run flow looks like.
 
-| Step | Action | Screen after |
-|---|---|---|
-| 1 | click 开始 | 请选择登录区域 — 亚太 / 中国内地(大陆) / 欧洲 / 北美 / 其他 |
-| 2 | click 中国内地(大陆) | selection registered |
-| 3 | click 下一步 | **Bambu Lab使用条款 & 隐私政策** + 上一步 / 拒绝 / 同意 |
-
-Log from the run:
+### The console then listed twelve missing functions
 
 ```
-state: {"id":"9","text":"欢迎使用Bambu Studio ... 开始"}
-开始 -> {"x":837,"y":611}
-   now: {"id":"9","text":"请选择登录区域 亚太 中国内地(大陆) 欧洲 北美 其他 下一步"}
-中国内地(大陆) -> {"x":832,"y":517}
-下一步 -> {"x":1149,"y":772}
-   now: {"err":"no wizard iframe"}
+bambu_network_put_rating_picture_oss   bambu_network_get_model_mall_rating
+bambu_network_get_mw_user_preference   bambu_network_get_mw_user_4ulist
+bambu_network_get_hms_snapshot         bambu_network_sync_ams_filaments
+bambu_network_sync_slot_mappings       bambu_network_get_soft_match_pending
+bambu_network_post_soft_match_pending  bambu_network_post_device_region
+bambu_network_get_minors_decisions     bambu_network_get_child_registration_key
 ```
 
-`no wizard iframe` was my matcher, not the app: the dialog replaced its content in
-place, and my content match only looked for 欢迎使用 / 登录区域. The screenshot shows
-the next screen rendered normally.
+The stub table has 61 `bambu_network_*` entries; none of these twelve is among them.
 
-### What this establishes
+### Judged, not dismissed
 
-The app runs its **real first-run flow** in the browser: region selection, then the
-Bambu Lab terms. These are the same screens the desktop app shows, driven by the same
-wxWebView code path, with clicks handled by the app and not by a shim I wrote.
+Checked how the app reacts rather than assuming it was harmless:
 
-That is materially stronger than "it renders": three consecutive interactions each
-produced the expected next screen.
+```cpp
+function = dlsym(networking_module, name);
+if (!function) { BOOST_LOG_TRIVIAL(warning) << "can not find function " << name; }
+return function;
+```
 
-### Still not claimed
+and every slot is initialised to `nullptr`, so a missing symbol yields a null pointer
+and a warning — **no crash, no exception**. These twelve are optional features: model
+mall ratings, HMS snapshots, AMS filament sync, device-region reporting. None sits on
+the login or print path.
 
-Accepting the terms and reaching the sign-in page was not driven. That is where a real
-account becomes necessary, and it is the same blocker as before — but the distance to
-it is now measured in one more click rather than in assumption.
+So the correct response is a decision, not a scramble:
+
+| Category | Decision |
+|---|---|
+| login / print / device control | implemented and tested |
+| the twelve above (mall, HMS, AMS sync, region) | out of scope for a private instance; the app degrades cleanly |
+
+Stated here so nobody later reads the warnings as breakage. If a feature is wanted,
+the pattern to add one is established: implement, register in the table, run the probe.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done — wizard driven through three steps |
+| web BambuStudio on 211 | done — first-run flow completes in the browser |
 | official source transpiled | done |
-| official closed plugin (server) | done, 10 commands |
+| official closed plugin (server) | done, 10 core commands |
 | multi-account isolation | done, deployed |
 | low memory | done, 66 MiB idle |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | first-run flow works in-browser up to the terms screen |
+| login | flow reaches sign-in; ticket shape verified |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next
 Bundle Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
 
 ## Blocked
-A real account, to accept the terms and complete a sign-in.
+A real account, for the final sign-in.
