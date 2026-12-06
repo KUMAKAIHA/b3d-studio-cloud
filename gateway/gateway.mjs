@@ -108,10 +108,19 @@ server.on('upgrade', (req, socket) => {
       let msg;
       try { msg = JSON.parse(f.data.toString('utf8')); } catch { continue; }
       // {id, cmd, payload}  ->  "<id>\t<cmd>\t<payload>"
-      const rid = String(msg.id ?? Date.now());
-      const cmd = String(msg.cmd ?? '');
+      //
+      // agentd splits with proto::split(line, '\t', 3), which puts everything after
+      // the second tab into the payload - so a tab INSIDE the payload is safe and
+      // must NOT be escaped here. Only id and cmd need sanitising, because they are
+      // the fields that would shift. (The reverse direction is different: agentd
+      // escapes its fields because gateway cannot know where a record ends.)
+      const rid = String(msg.id ?? Date.now()).replace(/[\t\r\n]/g, '');
+      const cmd = String(msg.cmd ?? '').replace(/[\t\r\n]/g, '');
       if (!cmd) continue;
-      toAgent(rid + '\t' + cmd + '\t' + (typeof msg.payload === 'string' ? msg.payload : JSON.stringify(msg.payload ?? '')));
+      const payload = typeof msg.payload === 'string' ? msg.payload : JSON.stringify(msg.payload ?? '');
+      // A payload containing a newline WOULD break the record, since agentd reads
+      // line by line. JSON.stringify never emits one; a raw string might.
+      toAgent(rid + '\t' + cmd + '\t' + payload.replace(/[\r\n]/g, ' '));
     }
     if (close) cleanup();
   });
