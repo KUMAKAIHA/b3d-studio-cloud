@@ -1,45 +1,43 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 11:35 CST
+Updated: 2026-12-08 11:50 CST
 
-## MILESTONE 108: acceptance required two of the four files the bundle ships
+## MILESTONE 109: the switch was proven to refuse, not just written to refuse
 
-`wasm.yml` packages four files for the app to load:
-
-```
-site/index.html
-site/bambustudio.js
-site/bambustudio.wasm
-site/bambustudio.data
-```
-
-`accept-release.sh` hard-failed on only two of them: `bambustudio.wasm` and
-`bambustudio.js`. A bundle missing `.data` or `index.html` would have passed the file
-gate and failed later, in the browser, as a blank page.
-
-Now all four are required. Verified against the rollback bundle:
+Ran `switch-to-release.sh` against a bundle that is genuinely NOT READY:
 
 ```
-=== unpack ===
-  wasm 64009438 bytes
-  js   1204282 bytes
+=== 1. acceptance on the bundle ===
+  FAIL  b3d_cloud symbols (got 0, want >0)
+  FAIL  B3DCloud defined (got 0, want >0)
+  FAIL  socket path present (got 0, want >0)
+  PASS  b3d_lan_incoming export (1)
 
-=== 1..3 patched stub / bridge ===          FAIL  (stock bundle, expected)
-=== 4   b3d_lan_incoming export ===         PASS
-=== 5   resources/web: 16 pages
+RESULT: NOT READY (3 failed, 1 passed)
+ABORT: bundle failed acceptance
+production untouched.
 
-rc=2
+real_rc=2
+candidate started: 0        <- it never even tried
 ```
 
-The file gate passed; the cloud gate correctly refused. That is the intended split:
-a complete-but-stock bundle is NOT READY, not a broken file list.
+Four things established at once:
 
-### The general shape of this one
+| Property | Evidence |
+|---|---|
+| acceptance failures stop the switch | `ABORT`, `real_rc=2` |
+| it stops *before* doing anything | `candidate on` appears 0 times |
+| production is genuinely untouched | `Up 9 minutes (healthy)`, `healthz=200` both before and after |
+| the message says so | `production untouched.` |
 
-The packaging step and the acceptance step are two descriptions of the same artefact,
-and they had drifted: four files produced, two required. Nothing compared them, so the
-gap was invisible. Now the acceptance list matches the packaging list, and the comment
-in the script says where to look if one changes.
+The distinction matters: "the script has an `|| fail` on that line" is a reading of the
+code; "it refused, exited 2, and never created a candidate" is a measurement.
+
+### Why test the refusal of a tool you hope to use
+
+This is the gate between a built artefact and the live site. If it silently continued
+after a failed acceptance, the next bad bundle would go straight to production and I
+would learn about it from a blank page. A gate nobody has watched close is a hypothesis.
 
 ## Objective status
 
@@ -50,13 +48,14 @@ in the script says where to look if one changes.
 | official closed plugin (server) | done |
 | multi-account isolation | done |
 | low memory | done |
-| CI -> Docker image | green; smoke test asserts what the image owns |
-| acceptance of a bundle | now requires everything the bundle ships |
+| CI -> Docker image | green |
+| switch gate | **refusal measured**, not assumed |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | wasm Build ~52 min, still running |
+| **GUI drives the cloud path** | wasm Build ~53 min, still running |
 
 ## Next Action
-Wait for the wasm Release; then `switch-to-release.sh` and `accept-b3dcloud.sh`.
+Wait for the wasm Release. Then the switch will run for real and, if the bundle is
+READY, replace production on its own evidence.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
