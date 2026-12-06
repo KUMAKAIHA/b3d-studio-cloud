@@ -50,9 +50,30 @@ jobs:
           # patch must land in slicers/bambu-studio/browser-build/printer-link/,
           # which is what gets copied into the work dir.
           PL=slicers/bambu-studio/browser-build/printer-link
+          CM=slicers/bambu-studio/browser-build/CMakeLists.txt
           ls -la "$PL" | head -6
           cp -f ours/wasm-bridge/lan_printer_agent.cpp "$PL/"
           cp -f ours/wasm-bridge/b3d-cloud.js          "$PL/"
+
+          # Copying the JS is not enough: only files named with --pre-js reach the
+          # emitted bambustudio.js. Without this the page never defines B3DCloud
+          # and the C++ side silently posts into nothing.
+          if ! grep -q 'b3d-cloud.js' "$CM"; then
+            python3 - "$CM" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          marker = '--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/printer-link/lan-printer-link.js'
+          add = ' "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/printer-link/b3d-cloud.js"'
+          if marker in s and 'b3d-cloud.js' not in s:
+              s = s.replace(marker, marker + add, 1)
+              open(p, 'w').write(s)
+              print("patched CMakeLists")
+          else:
+              print("marker not found; check CMakeLists layout")
+          PY
+          fi
+          grep -c 'b3d-cloud.js' "$CM"
           grep -c 'b3d_cloud_' "$PL/lan_printer_agent.cpp"
           grep -c 'B3DCloud'   "$PL/b3d-cloud.js"
 
