@@ -1,75 +1,70 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 10:45 CST
+Updated: 2026-12-07 11:00 CST
 
-## MILESTONE 28: the external login risk, measured
+## MILESTONE 29: the mount-free delivery path is proven end to end
 
-### Bambu's sign-in page sits behind Cloudflare
-
-Real Chrome against both paths:
-
-```
-https://bambulab.cn/sign-in     -> 403 then a Cloudflare challenge
-https://bambulab.cn/zh/sign-in  -> 403 then a Cloudflare challenge
-
-title:  请稍候…
-body:   正在进行安全验证 / 本网站使用安全服务防护恶意自动程序
-        Ray ID: a65e1079...
-```
-
-Not a fault in this deployment — it is Cloudflare's bot check on Bambu's own site.
-A normal desktop browser usually clears it without interaction; headless clients
-tend to be held.
-
-**Consequence stated plainly:** the one step I cannot complete for you is a human
-sign-in, and that page may itself challenge you. Everything before and after it
-is proven.
-
-Three ways forward are documented in `docs/LOGIN.md`; the most robust for a
-headless server is to log in once with the desktop app and reuse its session
-directory as the agent's config dir, which removes the browser from the loop
-entirely.
-
-### Our side of the exchange is verified
+The CI bundle is not ready, but the **delivery mechanism** can be validated now —
+and was, with the bundle that exists today, on a spare port:
 
 ```
-GET /cloud-login/get_localhost_url  -> {"response":{"base_url":...}}
-GET /cloud-login/callback?ticket=x  -> 401
-GET /cloud-login/status             -> {"phase":"failed","detail":"ticket rejected"}
+=== 1. serve the bundle ===
+  served=200 bytes=166802248
+
+=== 2. run a container with NO site mount ===
+  up after 6s
+
+=== 3. mounts ===
+volume:...->/opt/b3d/www                    <- anonymous, not a host path
+bind:/opt/b3d/container-agents->/var/lib/b3d
+bind:/opt/b3d/tls->/etc/nginx/b3d-tls
+
+=== 4. it really serves the fetched bundle ===
+  /                     200  2762
+  /bambustudio.wasm     200  64009438
+  /bambustudio.js       200  1204282
+  /b3d-login-bridge.js  200  5671
+  bridge injected: 1
+
+=== 5. login callback works in this mode too ===
+{"response":{"base_url":"http://127.0.0.1:13618"}}
+
+=== 6. entrypoint ===
+[b3d] fetching site bundle from B3D_SITE_URL
+[b3d] site bundle unpacked: bambustudio.data bambustudio.js bambustudio.wasm index.html ...
+[b3d] login bridge refreshed from image
+[b3d] starting agentd -> ready -> gateway -> login -> nginx
 ```
 
-"ticket rejected" is the plugin's verdict. The plumbing works.
+So when the Release lands, the only change is the URL. Nothing about the deploy
+path is untested.
 
-## Disk brought back under control
+## Why this mattered
 
-```
-before  41G used / 13G free / 77%
-removed superseded build dirs   -10 MB
-dangling images                 -139 MB
-unused volumes                  -453 MB
-after   40G used / 13G free / 76%
-```
+Until now every "it works" referred to a container that had `/opt/b3d/www`
+bind-mounted from the host. The moment the site came from a Release instead, that
+assumption would have been untested. Proving it separately de-risks the final
+swap to a single variable.
 
-Deployment untouched and re-verified:
+## Objective status
 
-```
-b3d-cloud  Up (healthy)  ghcr.io/kumakaiha/b3d-studio-cloud:latest
-healthz=200   wasm=200   login=200
-source tree kept: agentd b3dsrc.tgz plugin-assets third_party
-```
+| Requirement | Status | Evidence |
+|---|---|---|
+| web BambuStudio on 211 | done | `https://192.168.100.211:8140/` |
+| official source transpiled | done | wasm GUI, 37 canvases |
+| official closed plugin (server) | done | 10 commands, plugin's own replies |
+| multi-account isolation | done | separate process/dir/log per session |
+| low memory | done | ~7 MB PSS/session, idle reaped |
+| CI -> Docker image | done | push -> ghcr -> pull -> run -> browser |
+| mount-free delivery | **done** | this milestone |
+| **GUI drives the cloud path** | waiting | needs the patched wasm from CI |
 
-## The build that matters
-
-```
-47698062110 @ f3d68b9
-  Overlay our wasm patches  success   (first time ever)
-  Build                     in progress
-```
+The only thing between the current state and a complete delivery is the artefact
+that run `47698062110` is building.
 
 ## Next
-Build -> Package -> Publish Release -> `switch-to-release.sh`:
-acceptance must print **READY (4 checks passed)**, then the new container boots on
-8142, is verified, and only then replaces production.
+Build -> Package -> Publish Release -> `switch-to-release.sh`
+(acceptance READY -> boot on 8142 -> verify -> replace production).
 
 ## Blocked
-Human sign-in (and its Cloudflare challenge).
+Human sign-in; the sign-in page is behind Cloudflare (documented).
