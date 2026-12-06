@@ -7,10 +7,12 @@ full CMAKE_CURRENT_SOURCE_DIR expression, so no shell heredoc can mangle it.
 import sys, tempfile, shutil, pathlib, re
 
 src = sys.argv[1]
-tmp = tempfile.mkdtemp()
-dst = pathlib.Path(tmp) / "CMakeLists.txt"
-shutil.copy(src, dst)
-s = dst.read_text()
+dry = "--dry-run" in sys.argv
+# Read the real file. An earlier version copied it to /tmp and edited the copy,
+# then reported ALL-PASS while the original stayed untouched - the workflow's
+# follow-up grep then failed with 0 matches. Never edit a copy and call it done.
+target = pathlib.Path(src)
+s = target.read_text()
 
 LINK_JS_TAIL = "printer-link/lan-printer-link.js"
 NEW_JS_TAIL  = "printer-link/b3d-cloud.js"
@@ -51,6 +53,23 @@ ok &= report("pre-js before wrap flags", NEW_JS_TAIL in head)
 dep_line = "".join(l for l in d.splitlines() if "LINK_DEPENDS" in l or NEW_JS_TAIL in l)
 ok &= report("LINK_DEPENDS mentions it", NEW_JS_TAIL in dep_line)
 
+# Write back only when something actually changed and everything passed.
+if not ok:
+    print()
+    print("RESULT: HAS-FAILURES (file left untouched)")
+    sys.exit(1)
+
+d = s
+if not dry:
+    target.write_text(d)
+    # Read it back: a patch that cannot be observed on disk did not happen.
+    back = target.read_text()
+    if NEW_JS_TAIL not in back:
+        print()
+        print("RESULT: WRITE-VERIFY-FAILED")
+        sys.exit(1)
+    print("wrote %d bytes to %s" % (len(back), target))
+
 print()
-print("RESULT:", "ALL-PASS" if ok else "HAS-FAILURES")
-sys.exit(0 if ok else 1)
+print("RESULT:", "ALL-PASS")
+sys.exit(0)
