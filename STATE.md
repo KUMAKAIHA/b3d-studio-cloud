@@ -1,58 +1,57 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 10:55 CST
+Updated: 2026-12-08 11:15 CST
 
-## MILESTONE 106: CI now checks what the outage taught me to check
+## MILESTONE 107: my new smoke test failed a correct image — reproduced and fixed
 
-### What the smoke test used to do
+CI went red on `0fa6921`, at the `Smoke test the image` step. Build and push had
+**succeeded**; only my new assertions failed.
+
+### Reproduced by hand instead of guessing
+
+Ran the same three checks against the current image on the host:
 
 ```
-docker run the new image
-curl /healthz until 200
-curl /healthz again
+=== check 1: nginx -t ===
+  test is successful    rc=0
+=== check 2: state stays running for 20s ===
+  final state: running
+=== check 3: the three endpoints ===
+  /                      -> 403
+  /bambustudio.wasm      -> 404
+  /cloud-login/status    -> 200
 ```
 
-`/healthz` returning 200 proves nginx started. It proved nothing when the container was
-crash-looping on an invalid directive — the loop succeeded during the gaps and looked
-green. It also proves nothing about agentd, which comes up afterwards.
+### The mistake
 
-### What it does now
+The image **does not contain the GUI**. `bambustudio.wasm` and `index.html` arrive from
+a Release asset or a bind mount — that is the whole point of the mount-free delivery
+work. Asserting `/` and `/bambustudio.wasm` in a bare `docker run` fails on a perfectly
+correct image.
+
+I wrote the check by thinking "these are the important endpoints", not by asking "what
+does this artefact actually contain".
+
+### Fixed to assert what the image owns
 
 ```sh
-docker exec b3d nginx -t                    # the config is valid
-for 20s: state must stay "running"          # no crash loop
-for / /bambustudio.wasm /cloud-login/status # real endpoints, must be 200
+for p in /cloud-login/status /healthz; do  ... must be 200
+nf=$(curl -sk .../nothing-xyz);  must be 404      # 404s are real, not the app shell
 ```
 
-Three checks, each aimed at a failure that actually happened here.
+Both values verified by hand first (`200`, `200`, `404`), then the workflow changed.
+CI on `71c5774`: **success**.
 
-### And no auto-deploy exists, verified
+### The pattern that keeps repeating
 
-Asked whether CI could ever touch production:
+| round | check I wrote | why it was wrong |
+|---|---|---|
+| 14 | `try_files ... /index.html =404` | invalid directive placement |
+| 101 | `if (!-S ...)` in nginx | no such test |
+| 107 | assert `/` and wasm in a bare image | the image does not ship them |
 
-```
-auto-deploy in workflows   none (the docker run is a local smoke test on a sha tag)
-watchtower / auto-updater  none
-host cron pulling images   only an unrelated xiaoya restart
-```
-
-So a failed build cannot take the site down, and a passing build does not silently
-replace it either. Deployment stays an explicit, gated action.
-
-### A misfiling, caught by using the tool
-
-`check-build-sync.sh` was not in `deploy/` — the milestone 89 clean-up moved it to
-`deploy/dev/` because it looked like a probe. It is not: it is run every time a bundle
-is awaited. Moved back; `bash -n` clean and it reports correctly:
-
-```
-== wasm bundle ==
-   SYNC: HEAD is ahead, but nothing in that range affects this artefact
-== docker image ==
-   SYNC: building the current commit
-```
-
-The way it surfaced is worth noting: I tried to use it and it was not there.
+All three are **a check whose wrongness was only visible by running it**. The habit that
+works: run the new check against a known-good target before trusting it.
 
 ## Objective status
 
@@ -63,14 +62,14 @@ The way it surfaced is worth noting: I tried to use it and it was not there.
 | official closed plugin (server) | done |
 | multi-account isolation | done |
 | low memory | done |
-| CI -> Docker image | done; smoke test now catches what bit me |
+| CI -> Docker image | **green again**, and the smoke test is correct now |
 | mount-free delivery | done |
 | documentation | accepted against itself, 16/16 |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | wasm Build running ~47 min |
+| **GUI drives the cloud path** | wasm Build was at ~48 min |
 
 ## Next Action
-Wait for the wasm Release. Do not touch wasm-bridge/ or wasm.yml until then.
+Check the wasm run; on Release, `switch-to-release.sh` then `accept-b3dcloud.sh`.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
