@@ -1,43 +1,65 @@
 #!/bin/bash
 # One-shot acceptance for a freshly published site.tar.gz.
-# Answers the only question that matters: does this bundle's GUI call the cloud?
+#
+# Asks the only question that matters: can this bundle's GUI reach the cloud?
+# That needs THREE things, and five CI defects taught me to check all three:
+#   1. the wasm carries the patched stub   (b3d_cloud symbols)
+#   2. the page-side bridge is in the JS   (B3DCloud defined)
+#   3. the bridge is wired to the socket   (/cloud in the JS)
 set -u
 TAR="${1:-/opt/b3d/site-cache/site.tar.gz}"
 DIR=/tmp/acc; rm -rf $DIR; mkdir -p $DIR
+ok=0
+bad=0
+# grep -c prints "0" AND exits 1, so "|| echo 0" appends a second line. Always
+# normalise the count to a single integer before comparing.
+count() { local n; n=$(grep -c "$1" "$2" 2>/dev/null); echo "${n:-0}" | head -1 | tr -d '[:space:]'; }
+chk() {
+  local got="${2//[!0-9]/}"; got="${got:-0}"; local want="$3"
+  if [ "$want" = "gt0" ]; then
+    if [ "$got" -gt 0 ]; then echo "  PASS  $1 ($got)"; ok=$((ok+1));
+    else echo "  FAIL  $1 (got $got, want >0)"; bad=$((bad+1)); fi
+  else
+    if [ "$got" -eq "$want" ] 2>/dev/null; then echo "  PASS  $1 ($got)"; ok=$((ok+1));
+    else echo "  FAIL  $1 (got $got, want $want)"; bad=$((bad+1)); fi
+  fi
+}
 
 echo "=== unpack ==="
 tar -xzf "$TAR" -C $DIR 2>/dev/null || { echo "FAIL: cannot unpack"; exit 1; }
-ls -la $DIR | head -8
-
-echo
-echo "=== 1. is the wasm the patched one? ==="
-if [ ! -f $DIR/bambustudio.wasm ]; then echo "  FAIL: no bambustudio.wasm"; exit 1; fi
-SZ=$(stat -c%s $DIR/bambustudio.wasm)
-echo "  size: $SZ bytes  (stock build was 64,009,438)"
-CLOUD=$(strings $DIR/bambustudio.wasm 2>/dev/null | grep -c b3d_cloud || echo 0)
-echo "  b3d_cloud symbols: $CLOUD   (stock = 0)"
-if [ "$CLOUD" -gt 0 ]; then echo "  PATCHED"; else echo "  STOCK-UNPATCHED"; fi
-
-echo
-echo "=== 2. are the cloud entry points exported to JS? ==="
-for sym in b3d_lan_incoming b3d_cloud; do
-  n=$(strings $DIR/bambustudio.js 2>/dev/null | grep -c "$sym" || echo 0)
-  echo "  js mentions $sym: $n"
+for f in bambustudio.wasm bambustudio.js; do
+  [ -f $DIR/$f ] || { echo "FAIL: missing $f"; exit 1; }
 done
+echo "  wasm $(stat -c%s $DIR/bambustudio.wasm) bytes"
+echo "  js   $(stat -c%s $DIR/bambustudio.js) bytes"
 
 echo
-echo "=== 3. sizes sane? ==="
-for f in bambustudio.js bambustudio.wasm bambustudio.data; do
-  [ -f $DIR/$f ] && echo "  $f $(stat -c%s $DIR/$f)"
-done
+echo "=== 1. patched stub in the wasm ==="
+CLOUD=$(strings $DIR/bambustudio.wasm 2>/dev/null | grep -c b3d_cloud)
+CLOUD=$((CLOUD + 0))
+chk "b3d_cloud symbols" "$CLOUD" gt0
+
+echo "=== 2. page-side bridge in the JS ==="
+B3DC=$(count 'B3DCloud' $DIR/bambustudio.js)
+chk "B3DCloud defined" "$B3DC" gt0
+
+echo "=== 3. bridge points at the cloud socket ==="
+SOCK=$(count '/cloud' $DIR/bambustudio.js)
+chk "socket path present" "$SOCK" gt0
+
+echo "=== 4. cloud call entry reachable from JS ==="
+ENTRY=$(count 'b3d_lan_incoming' $DIR/bambustudio.js)
+chk "b3d_lan_incoming export" "$ENTRY" gt0
 
 echo
-echo "=== 4. verdict ==="
-if [ "$CLOUD" -gt 0 ]; then
-  echo "  READY: this bundle can drive the cloud path. Deploy it."
+echo "=== detail: what the wasm strings actually say ==="
+strings $DIR/bambustudio.wasm 2>/dev/null | grep b3d_cloud | head -4 | sed 's/^/    /'
+
+echo
+if [ $bad -eq 0 ]; then
+  echo "RESULT: READY ($ok checks passed)"
   exit 0
 else
-  echo "  NOT READY: bundle is the stock stub; the GUI will still log"
-  echo "  'can not find function bambu_network_*' ~20 times per boot."
+  echo "RESULT: NOT READY ($bad failed, $ok passed)"
   exit 2
 fi
