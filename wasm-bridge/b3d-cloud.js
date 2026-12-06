@@ -64,8 +64,22 @@ var B3DCloud = (function () {
     };
   }
 
+  // Two shapes arrive here:
+  //   relay  - a whole request line from the C++ side ("<id>\t<cmd>\t<payload>"),
+  //            already carrying its own id. Forward verbatim so the reply id
+  //            matches what the wasm waiter is holding.
+  //   {cmd,payload} - a direct call from page code.
   function send(op) {
-    if (!open) { start(); return null; }
+    if (!open) { start(); }
+    if (op && op.cmd === 'relay') {
+      var line = String(op.payload || '');
+      var parts = line.split('\t');
+      if (!open) return null;
+      try { ws.send(JSON.stringify({ id: parts[0], cmd: parts[1], payload: parts.slice(2).join('\t') })); }
+      catch (e) { return null; }
+      return null;   // the wasm side is already waiting on that id
+    }
+    if (!open) return null;
     var id = String(nextId++);
     return new Promise(function (res) {
       pending[id] = res;

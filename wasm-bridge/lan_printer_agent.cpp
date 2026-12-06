@@ -50,6 +50,16 @@ void page_send(const std::string &msg)
     MAIN_THREAD_EM_ASM({ B3DLan.send(UTF8ToString($0)); }, msg.c_str());
 }
 
+// Cloud commands travel to B3DCloud (our gateway), NOT to B3DLan (the printer
+// helper on the home network). Routing them through page_send would post a
+// "cloud" op to the printer bridge, which ignores it: the request would simply
+// disappear and every cloud call would time out.
+void cloud_page_send(const std::string &msg)
+{
+    MAIN_THREAD_EM_ASM({ if (window.B3DCloud) B3DCloud.send({ cmd: "relay", payload: UTF8ToString($0) }); },
+                       msg.c_str());
+}
+
 // ── Answers the helper sends back for a request id (calls made on worker threads wait here) ─────────────────
 struct Waiter {
     std::mutex              m;
@@ -127,7 +137,7 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
 {
     const int id = g_next_id++;
     auto w = open_waiter(id);                 // the page echoes this id back
-    page_send(json{{"op", "cloud"}, {"id", id}, {"cmd", cmd}, {"payload", payload}}.dump());
+    cloud_page_send(json{{"op", "cloud"}, {"id", id}, {"cmd", cmd}, {"payload", payload}}.dump());
     json ans = next_answer(w, ms);
     close_waiter(id);
     if (ans.is_null() || ans.is_discarded()) return std::string();
@@ -137,7 +147,7 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
 // Fire-and-forget: events that need no answer.
 void cloud_send(const std::string &cmd, const std::string &payload = std::string())
 {
-    page_send(json{{"op", "cloud"}, {"cmd", cmd}, {"payload", payload}}.dump());
+    cloud_page_send(json{{"op", "cloud"}, {"cmd", cmd}, {"payload", payload}}.dump());
 }
 
 int fail(const char *what, int code)
