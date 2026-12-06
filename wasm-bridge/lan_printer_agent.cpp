@@ -510,6 +510,11 @@ extern "C" std::string b3d_cloud_logout_cmd(void *)
     return r;
 }
 
+// These are deliberately no-ops: the table maps a few bambu_network_* names whose
+// work this stub does not need to do (they configure behaviour the page already
+// handles). They are named ok0/ok1 rather than a generic name so that a reader can
+// see at a glance that nothing is implemented, instead of mistaking them for real
+// handlers that quietly succeed.
 extern "C" int b3d_cloud_ok0(void *) { return 0; }
 extern "C" int b3d_cloud_ok1(void *, bool) { return 0; }
 
@@ -520,7 +525,7 @@ extern "C" int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { ensure_c
 extern "C" int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { ensure_cloud()->on_subscribe_failure = fn; return 0; }
 extern "C" int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { ensure_cloud()->on_message = fn; return 0; }
 extern "C" int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { ensure_cloud()->on_user_message = fn; return 0; }
-extern "C" int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { if (g_cloud) g_cloud->on_server_err = fn; return 0; }
+extern "C" int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { ensure_cloud()->on_server_err = fn; return 0; }
 
 // The table NetworkAgent's dlsym look-ups read. Names not here are calls for the cloud: they stay unset, and
 // NetworkAgent.cpp's wrappers then return their "not supported" defaults. ft_* = the refusing tunnel above.
