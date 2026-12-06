@@ -1,61 +1,58 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 12:35 CST
+Updated: 2026-12-07 12:50 CST
 
-## MILESTONE 35: threading suspicion checked and dismissed with evidence
+## MILESTONE 36: a dead entry point removed, and a real risk recorded unhedged
 
-I suspected a deadlock: `cloud_call()` runs on a worker thread, and its
-`cloud_page_send()` uses `MAIN_THREAD_EM_ASM`; if the main thread were blocked
-waiting for that call, both would hang.
+### Dead code
 
-Checked instead of assuming:
+`b3d_cloud_start()` was defined but never registered in `agent_calls()` — nothing
+could ever call it. `bambu_network_start` maps to `b3d_start`, which already opens
+both sockets:
 
 ```cpp
-// lan_printer_agent.cpp, send_file() — the official print path
-// "Worker thread (PrintJob / SendJob)."
-const int id = g_next_id++;
-auto      w  = open_waiter(id);
-json      req{...};
-MAIN_THREAD_EM_ASM({ B3DLan.sendFile(...); }, req.dump().c_str(), ...);
-json r = next_answer(w, 15000);
+int b3d_start(void *)
+{
+    MAIN_THREAD_EM_ASM({ B3DLan.start(); });
+    MAIN_THREAD_EM_ASM({ if (window.B3DCloud) B3DCloud.start(); });
+    return 0;
+}
 ```
 
-The official code uses the identical shape on a worker thread. `MAIN_THREAD_EM_ASM`
-marshals onto the main thread rather than requiring it to be free, so this is the
-supported pattern. **No change needed** — and now it is written down instead of
-being re-litigated every few rounds.
+Removed. An unused entry point that reads like it does something is worse than
+absent code — the next reader will assume the cloud starts there.
 
-## The bridge contract is now a document, not folklore
+### A real risk, not a defect I can fix blind
 
-`docs/BRIDGE-CONTRACT.md` records eight points, each tied to either a defect or a
-measurement:
+`cloud_call()` blocks on a mutex/condvar until the reply arrives. If BambuStudio
+calls a cloud entry point **from its main thread**, the UI freezes for up to the
+timeout (20 s).
 
-1. `stringToNewUTF8` + `Module.wxCall` + `Module._free` (defects 6, 7)
-2. `MAIN_THREAD_EM_ASM` is safe from worker threads (verified against the official
-   print path)
-3. reply id must be a JSON number (defect 9)
-4. relayed replies need an explicit hand-back (defect 10)
-5. cloud ops go to `B3DCloud`, printer ops to `B3DLan` (defect 8)
-6. `b3d_cloud_*` is dlsym-reached, absent from exports — the acceptance check
-   must count binary strings, not exports
-7. the CI patch must touch the real `CMakeLists.txt` and verify on disk
-   (defects 4, 5)
-8. acceptance must check three layers, not one (defect 2)
+What I checked:
 
-Anything found later gets appended here rather than rediscovered.
+```
+lan_printer_agent.cpp:251  "Worker thread (PrintJob / SendJob)."   <- explicit
+lan_printer_agent.cpp:191  b3d_connect_printer                     <- thread not stated
+```
 
-## Ten defects, still zero silent ones in the pipeline
+The official stub documents the print path as worker-thread but says nothing about
+the connect path, and BambuStudio's `NetworkAgent` wrappers are called from
+various places. So this may or may not bite.
 
-| class | count | found by |
-|---|---|---|
-| build plumbing (1–5) | 5 | asserting on artefacts |
-| integration contract (6–10) | 5 | reading the other side of a boundary |
+**I am not "fixing" it blind.** Making `cloud_call` asynchronous would require
+restructuring the return values the C ABI demands (it returns `std::string`), and
+guessing wrong would trade a possible freeze for a definite breakage. The right
+move is to observe it: the first UI probe after the bundle lands will show whether
+clicks block. If they do, the fix is a known pattern (fire the request, return
+empty, deliver the answer through the callback the app already registers).
+
+Recorded here so it is not forgotten and not over-engineered in advance.
 
 ## Runs
 
-| Run | sha | State |
-|---|---|---|
-| 47699226827 | 14fc2a0 | building, ten fixes in |
+```
+47699226827 @ 14fc2a0   building
+```
 
 ## Objective status
 
@@ -63,7 +60,7 @@ Anything found later gets appended here rather than rediscovered.
 |---|---|
 | web BambuStudio on 211 | done |
 | official source transpiled | done |
-| official closed plugin (server) | done |
+| official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | done |
@@ -71,7 +68,8 @@ Anything found later gets appended here rather than rediscovered.
 | GUI drives the cloud path | waiting on the build |
 
 ## Next
-Release -> `switch-to-release.sh` -> UI probe.
+Release -> `switch-to-release.sh` -> UI probe. If clicks freeze, apply the
+async-delivery pattern; otherwise move on.
 
 ## Blocked
 Human sign-in; sign-in page behind Cloudflare.
