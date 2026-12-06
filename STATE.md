@@ -1,55 +1,43 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 20:50 CST
+Updated: 2026-12-07 21:05 CST
 
-## MILESTONE 68: seeded sign-in is implemented and on its way into the image
+## MILESTONE 69: the staleness check now covers both artefacts
 
-`B3D_AGENT_SEED` copies a desktop sign-in's config directory into each new session
-at fork time. Session dirs are counter-assigned (`s%06d`) so they cannot be
-pre-populated; the copy has to happen when the fork happens.
-
-```cpp
-const char *seed = getenv("B3D_AGENT_SEED");
-if (seed && *seed && access(dir, F_OK) != 0) {
-    mkdir(dir, 0700);
-    int rc = system(("cp -a '" + seed + "/.' '" + dir + "/'").c_str());
-    LOG("session %d seeded from %s (rc=%d)", seq, seed, rc);
-}
-```
-
-Compiled successfully: `g++ -fsyntax-only` with the project include paths and
-`-DB3D_CLIENT_VERSION="test"` -> **errors=0**.
-
-### Confirmed it will actually reach the image
+It only guarded the wasm build. The Docker image has the same failure mode with a
+different input set, so it now checks both:
 
 ```
-Dockerfile:23  COPY agentd/ /opt/b3d/build/agentd/
-Dockerfile:25  RUN cd /opt/b3d/build/agentd && bash build.sh && install ... b3d-agentd
+current HEAD: 37a0fc8a6c35
+
+== wasm bundle ==
+   latest run: #47703574660  sha=17de565f3195  status=in_progress
+   SYNC: HEAD is ahead, but nothing in that range affects this artefact
+
+== docker image ==
+   latest run: #47703856546  sha=6d4186c9f43e  status=in_progress
+   SYNC: HEAD is ahead, but nothing in that range affects this artefact
 ```
 
-The whole `agentd/` tree is copied and compiled, so the change is in the build.
-Image run **47703856546** in progress.
+| Artefact | Inputs checked |
+|---|---|
+| wasm bundle | `wasm-bridge/`, `.github/workflows/wasm.yml` |
+| docker image | `agentd/`, `gateway/`, `deploy/b3d-login-bridge.js`, `Dockerfile` |
 
-### The failure signal this gives you
+### Verified the image really has the seed code
 
-| Boot log | `b3dCloudStatus()` | Meaning |
-|---|---|---|
-| `session N seeded ... (rc=0)` | `true` | signed in |
-| `rc=0` | `false` | copy worked, the plugin rejected the token (likely a version mismatch) |
-| `rc!=0` | `false` | the config directory is wrong or unreadable |
+Both verdicts say "nothing in that range affects this artefact", which is only
+useful if true. Checked directly:
 
-Three distinct states, distinguishable without guessing. That is the point of logging
-the copy result separately from asking the plugin.
+```
+$ git show 6d4186c --stat
+ agentd/src/agentd.cpp | 13 ++++++++++
+ docs/SEED-SESSION.md  | 70 +++++++++++++++++++
+```
 
-## Two things running at once, and why that is now safe
-
-| Artefact | Run | Takes | Contains |
-|---|---|---|---|
-| wasm bundle | 47703574660 | ~50 min | defects 17–20 fixed, no seed (not wasm code) |
-| docker image | 47703856546 | ~1 min | seed support, session dir refresh |
-
-`check-build-sync.sh` confirms the wasm run is still valid: nothing committed since
-its sha touches `wasm-bridge/` or `wasm.yml`.
+`6d4186c` **is** the commit carrying the seed implementation, and it is the image
+run's sha. The only later commit is documentation. So the image being built contains
+`B3D_AGENT_SEED` — confirmed by inspecting the commit, not by trusting the check.
 
 ## Objective status
 
@@ -60,14 +48,20 @@ its sha touches `wasm-bridge/` or `wasm.yml`.
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, 4 concurrent sessions |
 | low memory | done, ~7 MB PSS |
-| CI -> Docker image | done; seed support building now |
+| CI -> Docker image | done; seed support in the running build |
 | mount-free delivery | done, rehearsed |
-| login | seed implemented; B and C documented |
+| login | seed implemented and compiling |
 | **GUI drives the cloud path** | run 47703574660 |
 
+## Builds in flight
+
+| Artefact | Run | sha | Contains |
+|---|---|---|---|
+| wasm bundle | 47703574660 | 17de565 | defects 17-20 fixed |
+| docker image | 47703856546 | 6d4186c | B3D_AGENT_SEED |
+
 ## Next
-Wasm Release -> `switch-to-release.sh`; image done -> deploy -> `B3D_AGENT_SEED`
-can be tested with a real desktop session directory.
+Wasm Release -> `switch-to-release.sh` -> `accept-b3dcloud.sh` must print READY.
 
 ## Blocked
-A signed-in desktop config directory (for path A) or a real ticket (for C).
+A signed-in desktop config directory (path A) or a real ticket (path C).
