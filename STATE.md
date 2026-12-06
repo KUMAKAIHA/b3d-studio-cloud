@@ -1,36 +1,36 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 14:15 CST
+Updated: 2026-12-08 14:30 CST
 
-## MILESTONE 118: production after a long idle, measured
+## MILESTONE 119: confirmed the runner is alive, not a stuck API record
 
-While the build runs, checked the thing that matters if nobody is watching:
+The run has shown `in_progress` with a frozen `updated_at` since 21:47. That shape is
+ambiguous — it looks the same as a job whose runner died and whose status never settled.
 
 ```
-container      Up 17 minutes (healthy)
-RestartCount   0
-endpoints      / 200   /favicon.ico 200   /healthz 200   /cloud-login/status 200
-memory         64.4 MiB / 11.67 GiB (0.54%)
-agentd         1 child (idle reaping working)
-disk           41G used / 13G free / 78%
+runner_name        GitHub Actions 1000000257     <- a runner is assigned and executing
+run started        21:47:23
+now                22:49:54
+elapsed            62 minutes
+job timeout        350 minutes        -> ~288 remaining
 ```
 
-Read as: it settles to **64 MB** and **one process** when idle, and stays there.
-Nothing has grown since the earlier measurements (66 MiB, 71 MiB under load, back down
-again) — the numbers are consistent across hours, not just across a single test.
+A runner name is the piece of evidence that distinguishes "working" from "stale record".
+Combined with the earlier finding that `updated_at` only moves at step boundaries, the
+job is running the Build step and has not finished it yet.
 
-### Why this is worth a round
+### The budget, restated
 
-Stability is not a feature you can point at; it is the absence of drift. The only way to
-know it is to measure the same quantities later and find them unchanged:
+| | |
+|---|---|
+| elapsed | 62 min |
+| low estimate (4 cores vs 24) | ~360 min |
+| job timeout | 350 min |
+| remaining | 288 min |
 
-| Quantity | Earlier | Now |
-|---|---|---|
-| idle memory | 66 MiB | 64.4 MiB |
-| idle children | 1 | 1 |
-| RestartCount | 0 | 0 |
-
-Consistent. That is what a stable deployment looks like from the outside.
+The low estimate still slightly exceeds the timeout. So the outcome is genuinely open:
+it may complete at ~300 minutes, or it may be killed at 350. Nothing to do but watch,
+and the fallback is understood if it dies.
 
 ## Objective status
 
@@ -42,13 +42,13 @@ Consistent. That is what a stable deployment looks like from the outside.
 | multi-account isolation | done |
 | low memory | 64.4 MiB idle, no drift |
 | CI -> Docker image | green |
-| CI -> wasm bundle | Build 61 min, ~289 min timeout headroom |
-| fallback on 202 | patched, understood, not faster |
+| CI -> wasm bundle | Build 62 min of ~360; runner confirmed alive |
+| fallback on 202 | patched, not faster |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | waiting on the CI build |
+| **GUI drives the cloud path** | waiting |
 
 ## Next Action
-Let the CI run. Nothing needs doing on production.
+Watch. At ~340 minutes, decide whether to let it be killed or start the 202 build.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
