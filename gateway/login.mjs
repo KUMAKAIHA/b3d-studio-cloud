@@ -13,6 +13,7 @@
 // Here the "app" is the server. The ticket goes straight into agentd, which
 // runs the real plugin, so the token never lives in the browser.
 import http from 'node:http';
+import net from 'node:net';
 
 const PORT = Number(process.env.LOGIN_PORT || 13618);
 const GATEWAY = process.env.GATEWAY_SOCK || 'http://127.0.0.1:8200';
@@ -36,20 +37,40 @@ function json(res, code, body) {
 }
 
 // Send one command to agentd and return its payload.
+//
+// The image runs Node 18, which has NO global WebSocket (added in 22). Using
+// `new WebSocket(...)` here threw, the promise resolved '', and every real
+// login silently failed with "ticket rejected" even for a good ticket.
+// Talk to agentd over its unix socket instead - one line out, one line back.
+// (net is already imported at the top of this file.)
+const AGENTD_SOCK = process.env.AGENTD_SOCK || '/run/b3d/agentd.sock';
+
 function agentd(cmd, payload) {
   return new Promise(resolve => {
     let done = false;
-    let ws;
-    const finish = v => { if (!done) { done = true; try { ws && ws.close(); } catch {} resolve(v); } };
-    try { ws = new WebSocket(GATEWAY.replace('http', 'ws') + '/'); }
+    const finish = v => { if (!done) { done = true; try { sock.destroy(); } catch {} resolve(v); } };
+    let sock;
+    try { sock = net.createConnection(AGENTD_SOCK); }
     catch (e) { return resolve(''); }
-    const id = String(Date.now());
-    ws.onopen = () => ws.send(JSON.stringify({ id, cmd, payload: payload || '' }));
-    ws.onmessage = ev => {
-      let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === 'reply' && m.id === id) finish(m.status === 'ok' ? (m.payload || '') : '');
-    };
-    ws.onerror = () => finish('');
+    let buf = '';
+    sock.on('connect', () => {
+      sock.write('1\t' + cmd + '\t' + (payload || '') + '\n');
+    });
+    sock.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+        const parts = line.split('\t');
+        if (parts[0] === '-') continue;            // event line, ignore
+        if (parts[0] === '1') {
+          finish(parts[1] === 'ok' ? parts.slice(2).join('\t') : '');
+          return;
+        }
+      }
+    });
+    sock.on('error', () => finish(''));
+    sock.on('close', () => finish(''));
     setTimeout(() => finish(''), 60000);
   });
 }
