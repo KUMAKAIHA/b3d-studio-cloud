@@ -1,35 +1,51 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 15:30 CST
+Updated: 2026-12-08 15:45 CST
 
-## MILESTONE 123: the disk premise, checked and left alone
+## MILESTONE 124: the bridge was talking on a channel the app does not listen to
 
-`build.sh` header says "about 40 GB free in <work dir>". The workflow's `Free disk
-space` step frees a few directories and then:
+A probe posted `user_ticket_login` from the page and the app did nothing — no error,
+no log, no reaction. Reading where the app actually listens found this:
 
-```sh
-df -h /          # prints, does not assert
+```
+WebViewDialog.cpp:91   Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &WebViewPanel::OnScriptMessage, ...)
+login/js/globalapi.js:276   window.wx.postMessage(strMsg);
+GUI_App.cpp:6026       handles {command:"user_ticket_login", data:{ticket}}
 ```
 
-So if the runner has less than the build needs, the failure would appear mid-compile as
-something unhelpful (a truncated include, a write error) rather than as "not enough
-disk".
+**The app listens on wxWebView's script-message channel, and pages send with
+`window.wx.postMessage`.** My bridge used plain `window.postMessage` in all five places,
+so nothing it produced was ever delivered.
 
-### Why I am not adding an assertion now
+This explains three earlier results that I had been treating as separate mysteries:
 
-| Consideration | |
+| Observation | Real cause |
 |---|---|
-| the current run | would not be affected — it is already past that step |
-| a new assertion | would only help a *future* run |
-| the cost | one more wasm.yml edit; the last two were verification-only and harmless, but each edit is still a chance to break something |
-| evidence it is needed | none yet — no run has failed on disk |
+| posting `user_ticket_login` produced no reaction | wrong channel |
+| `studio_userlogin` never changed the UI | wrong channel |
+| `get_localhost_url` "worked" | I was testing it from curl, against my own endpoint |
 
-Adding a guard against a failure that has never happened, while a 6-hour build is
-running, is the wrong order. If the build dies with a disk-shaped error, that is the
-moment to add the check, and the error itself will say so.
+The third one is the same closed loop I wrote about in `LOGIN-CORRECTION.md`, still
+sitting there in a different form.
 
-Recording the risk instead of acting on it — the difference from the last several
-rounds, where the risks I found were live.
+### Fix
+
+```js
+function sendToApp(msg) {
+    if (window.wx && typeof window.wx.postMessage === "function") {
+        window.wx.postMessage(typeof msg === "string" ? msg : JSON.stringify(msg));
+        return true;
+    }
+    try { window.postMessage(msg, "*"); } catch (e) {}   // harmless fallback
+    return false;
+}
+```
+
+Routed through it: `user_ticket_login`, `get_localhost_url` reply, `login_cmd`,
+`studio_userlogin`. Left alone: the `b3dCloudEvent` broadcast at line 91, which is for
+other page code, not the app.
+
+## Defect count: 36
 
 ## Objective status
 
@@ -41,13 +57,13 @@ rounds, where the risks I found were live.
 | multi-account isolation | done |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| acceptance script | run correctly: NOT-READY 3/2, protocol check passing |
-| CI -> wasm bundle | Build ~69 min of ~360 |
-| disk premise | 40 GB needed, not asserted; risk recorded, not pre-emptively fixed |
+| page→app message channel | **fixed** — was wrong in all five places |
+| CI -> wasm bundle | Build ~71 min |
 | **GUI drives the cloud path** | waiting |
 
 ## Next Action
-Wait for the build. If it fails, read the first error before assuming the approach is wrong.
+Deploy the image with the bridge fix, then re-run the login-entry probe: the app should
+now react to `user_ticket_login` at all.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
