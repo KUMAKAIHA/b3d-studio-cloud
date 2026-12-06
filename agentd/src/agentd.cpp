@@ -601,11 +601,12 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                             + dr.model_id + "\t" + dr.dev_name + "\t" + dr.bind_state);
             }
             else if (cmd == "bind_ticket") {
-                // request_bind_ticket is a pure-HTTP call: if it also returns
-                // http=0 the plugin's HTTP stack is down, not the ticket logic.
+                // Must dlsym on the plugin HANDLE. RTLD_DEFAULT searches the
+                // global scope, which does not include a RTLD_LOCAL library, so
+                // the old code always returned -99 even though the symbol exists.
                 std::string t;
                 typedef int (*FnReqBindTicket)(void*, std::string*);
-                auto fn = (FnReqBindTicket)dlsym(RTLD_DEFAULT, "bambu_network_request_bind_ticket");
+                auto fn = (FnReqBindTicket)dlsym(h, "bambu_network_request_bind_ticket");
                 int rc = fn ? fn(agent, &t) : -99;
                 send_ok(id, std::to_string(rc) + "\t" + t);
             }
