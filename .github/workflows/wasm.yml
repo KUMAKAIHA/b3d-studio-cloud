@@ -107,6 +107,16 @@ jobs:
           [ -d site/resources/web ] || { echo "ERROR: resources/web missing" >&2; exit 1; }
           test "$(ls site/resources/web | wc -l)" -ge 10 || { echo "ERROR: too few web pages" >&2; exit 1; }
           grep -q 'b3d-login-bridge' site/index.html || echo "note: bridge not pre-injected (added at boot)"
+
+          # Browsers request /favicon.ico unconditionally; the build output has no
+          # icon at the site root, and it was the only real 404 left in the log.
+          if [ -f "$RUNNER_TEMP/w/bgui/favicon.ico" ]; then
+            cp "$RUNNER_TEMP/w/bgui/favicon.ico" site/favicon.ico
+          elif [ -f "$RUNNER_TEMP/w/bambu/resources/images/BambuStudio.ico" ]; then
+            cp "$RUNNER_TEMP/w/bambu/resources/images/BambuStudio.ico" site/favicon.ico
+          fi
+          [ -f site/favicon.ico ] && echo "favicon: $(stat -c%s site/favicon.ico) bytes" || echo "note: no favicon"
+
           echo "site total: $(du -sh site | cut -f1)"
           tar -czf site.tar.gz -C site .
           ls -la site.tar.gz
