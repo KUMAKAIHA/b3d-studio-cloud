@@ -79,7 +79,21 @@ jobs:
           cd slicers
           # The build script fetches every upstream itself; no submodules.
           export JOBS=$(nproc)
-          bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tail -200
+          # Keep the whole log in a file and show the tail live. Piping straight into
+          # tail -200 discards everything except the last 200 lines, so a compile error
+          # early in the run is invisible exactly when it is needed - and this pipeline
+          # has never once reached Package, so the first failure is the one I most need
+          # to read.
+          set -o pipefail
+          bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" != "0" ]; then
+            echo "=== build failed (rc=$rc); first errors from the full log ==="
+            grep -nE 'error:|Error [0-9]|FAILED|undefined reference' /tmp/build.log | head -40
+            echo "=== last 60 lines ==="
+            tail -60 /tmp/build.log
+            exit "$rc"
+          fi
           ls -la "$RUNNER_TEMP/w/bgui/"
 
       - name: Package the site
