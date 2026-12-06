@@ -1,5 +1,6 @@
 #!/bin/bash
-# Start the three daemons in the right order and keep the container alive.
+# Bring up the four daemons. The GUI bundle is either mounted at /opt/b3d/www or
+# fetched from a Release at first start, so the image alone is deployable.
 set -u
 
 : "${B3D_COUNTRY:=CN}"
@@ -9,11 +10,28 @@ echo "[b3d] plugin: $(ls /opt/b3d/plugin/*.so 2>/dev/null | wc -l) shared object
 if [ ! -f /opt/b3d/plugin/libbambu_networking.so ]; then
   echo "[b3d] WARNING: no network plugin; the GUI will run LAN-only"
 fi
-if [ ! -f /opt/b3d/www/bambustudio.wasm ]; then
-  echo "[b3d] WARNING: no GUI bundle in /opt/b3d/www"
+
+# ── GUI bundle ──────────────────────────────────────────────────────────────
+# NOTE: the Dockerfile declares VOLUME /opt/b3d/www, so the directory always
+# exists (as an anonymous volume) even with no mount. Test for the payload file,
+# never for the directory, or a fresh container silently serves nothing.
+if [ ! -f /opt/b3d/www/bambustudio.wasm ] && [ ! -f /opt/b3d/www/index.html ]; then
+  if [ -n "${B3D_SITE_URL:-}" ]; then
+    echo "[b3d] fetching site bundle from B3D_SITE_URL"
+    mkdir -p /opt/b3d/www
+    if curl -fsSL "$B3D_SITE_URL" -o /tmp/site.tar.gz; then
+      tar -xzf /tmp/site.tar.gz -C /opt/b3d/www && rm -f /tmp/site.tar.gz
+      [ -f /opt/b3d/www/bambustudio.html ] && mv -f /opt/b3d/www/bambustudio.html /opt/b3d/www/index.html
+      echo "[b3d] site bundle unpacked: $(ls /opt/b3d/www | tr '\n' ' ')"
+    else
+      echo "[b3d] WARNING: could not fetch the site bundle"
+    fi
+  else
+    echo "[b3d] WARNING: no GUI bundle and no B3D_SITE_URL"
+  fi
 fi
 
-# TLS: self-signed unless the operator mounts their own.
+# ── TLS ─────────────────────────────────────────────────────────────────────
 if [ ! -f /etc/nginx/b3d-tls/server.crt ]; then
   echo "[b3d] generating self-signed certificate"
   mkdir -p /etc/nginx/b3d-tls
@@ -25,7 +43,7 @@ if [ ! -f /etc/nginx/b3d-tls/server.crt ]; then
   chmod 600 /etc/nginx/b3d-tls/server.key
 fi
 
-# Inject the login bridge into whatever bundle got mounted.
+# ── login bridge injection ──────────────────────────────────────────────────
 HTML=/opt/b3d/www/index.html
 if [ -f "$HTML" ] && ! grep -q 'b3d-login-bridge.js' "$HTML"; then
   sed -i 's#<body\([^>]*\)>#<body\1><script src=b3d-login-bridge.js></script>#' "$HTML"
@@ -35,6 +53,7 @@ fi
 mkdir -p /run/b3d /var/lib/b3d/agents /opt/b3d/log
 chmod 755 /run/b3d
 
+# ── daemons ─────────────────────────────────────────────────────────────────
 echo "[b3d] starting agentd"
 B3D_LOGFILE=/opt/b3d/log/agentd.log /usr/local/bin/b3d-agentd \
   /run/b3d/agentd.sock /opt/b3d/plugin/libbambu_networking.so /var/lib/b3d/agents &
@@ -55,7 +74,6 @@ echo "[b3d] starting nginx"
 nginx -g 'daemon off;' &
 NPID=$!
 
-# If any daemon dies, take the container down so the orchestrator restarts it.
 wait -n $APID $GPID $LPID $NPID
 echo "[b3d] a daemon exited; shutting down"
 kill $APID $GPID $LPID $NPID 2>/dev/null
