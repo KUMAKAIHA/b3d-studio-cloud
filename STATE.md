@@ -1,45 +1,56 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 21:55 CST
+Updated: 2026-12-07 22:20 CST
 
-## MILESTONE 72: the escaping fix is live and the protocol still works
+## MILESTONE 73: the seed never applied, and the test is why I know
 
-Deployed image 87dbf57 and verified the fix is inside it, not just in git:
+Wrote a test with a synthetic seed and a marker file, ran it, and got
+`marker=none` for every session with no `seeded` line in the log.
 
-```
-running image        sha256:87dbf57bd112    (built about a minute earlier)
-b3d-agentd strings   contains B3D_AGENT_SEED          -> 1
-gateway.mjs          contains "unesc"                 -> 3
-```
+### Root cause
 
-Then exercised the socket with a command whose reply carries tab-separated fields
-(print_info), and asked two plain commands afterwards:
-
-```
-version -> "02.09.02.50"
-host    -> "https://bambulab.cn"
+```cpp
+if (seed && *seed && access(dir, F_OK) != 0)   // "does not exist"
 ```
 
-Both answers intact means the record stream did not desynchronise - with the old
-code a payload containing a delimiter would have shifted every later reply.
+The `agents` volume is mounted and `seq` restarts at 1 on every container start,
+so `s000001` ... `s000008` **already existed**. `access` returned 0, the condition
+was false, and seeding was skipped for every session — including brand-new ones,
+because their numbers had been used before.
 
+The condition that actually means "a new session" is **an empty directory**:
+
+```cpp
+bool fresh = true;
+DIR *d = opendir(dir);
+if (d) { while (struct dirent *e = readdir(d))
+           if (e->d_name[0] != '.') { fresh = false; break; }
+         closedir(d); }
 ```
-/                       200
-/favicon.ico            200
-/cloud-login/status     200
-/healthz                200
-```
 
-## Three claims, kept separate
+Now it also logs the negative case (`not seeded: <dir> already has content`), so a
+future failure is visible instead of silent.
 
-| Claim | Evidence |
+Compiled: `g++ -fsyntax-only` -> **errors=0** (needed `#include <dirent.h>`).
+
+### What this says about the earlier claim
+
+Last round I wrote that `B3D_AGENT_SEED` was "deployed and verified in the binary".
+That was true and it was not enough: the string was in the binary, the variable was
+in the process environment, and **the feature still did nothing**. Finding that
+required running it with a marker file rather than inspecting it.
+
+## Defect count: 23
+
+| class | count |
 |---|---|
-| the escaping code is in the running image | strings/grep on the deployed container |
-| the protocol still works after the change | two commands answered correctly |
-| a newline-bearing payload is now safe | **not proven** - I would need to inject such a reply, which no current command produces |
-
-The third is the honest limit: correct by construction, normal path verified, and
-the exact condition it guards against was not forced.
+| build plumbing | 5 |
+| wasm/page integration | 9 |
+| server runtime | 4 |
+| static serving | 2 |
+| release gate | 1 |
+| resource accounting | 1 |
+| pre-js robustness | 1 |
 
 ## Objective status
 
@@ -50,14 +61,14 @@ the exact condition it guards against was not forced.
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, 4 concurrent sessions |
 | low memory | done, ~7 MB PSS |
-| CI -> Docker image | done, auto-built on push |
+| CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | B3D_AGENT_SEED live and in the binary |
+| login | seed fixed, needs image rebuild |
 | **GUI drives the cloud path** | run 47704074837 @ df2811b |
 
 ## Next
-Wasm Release -> TAR=<asset> bash /opt/switch-to-release.sh -> accept-b3dcloud.sh
-must print READY.
+1. Image rebuilds on push; retest the seed with a marker.
+2. Wasm Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
 
 ## Blocked
 A signed-in desktop config directory (path A) or a real ticket (path C).
