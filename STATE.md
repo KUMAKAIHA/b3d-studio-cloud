@@ -1,52 +1,45 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 21:45 CST
+Updated: 2026-12-07 21:55 CST
 
-## MILESTONE 71: the line protocol could be corrupted by plugin payloads
+## MILESTONE 72: the escaping fix is live and the protocol still works
 
-`agentd` talks to the gateway one record per line, tab separated:
+Deployed image 87dbf57 and verified the fix is inside it, not just in git:
 
-```cpp
-void send_event(const std::string& name, const std::string& payload)
-{ send_raw("-\t" + name + "\t" + payload + "\n"); }
+```
+running image        sha256:87dbf57bd112    (built about a minute earlier)
+b3d-agentd strings   contains B3D_AGENT_SEED          -> 1
+gateway.mjs          contains "unesc"                 -> 3
 ```
 
-Nothing escaped the payload. But printer messages are **JSON from MQTT**, and JSON can
-contain newlines (pretty-printed, or inside a string value). One newline splits one
-record into two, and every record after it is parsed **misaligned** — replies matched
-to the wrong ids, events attached to the wrong names.
+Then exercised the socket with a command whose reply carries tab-separated fields
+(print_info), and asked two plain commands afterwards:
 
-Fixed on both sides:
+```
+version -> "02.09.02.50"
+host    -> "https://bambulab.cn"
+```
 
-| Side | Change |
+Both answers intact means the record stream did not desynchronise - with the old
+code a payload containing a delimiter would have shifted every later reply.
+
+```
+/                       200
+/favicon.ico            200
+/cloud-login/status     200
+/healthz                200
+```
+
+## Three claims, kept separate
+
+| Claim | Evidence |
 |---|---|
-| `agentd` | `wire()` escapes `\n`, `\r`, `\t` in every field of `send_ok`/`send_err`/`send_event` |
-| `gateway.mjs` | `unesc()` decodes them before forwarding to the browser |
-| `login.mjs` | same decode, since it reads the same line protocol |
+| the escaping code is in the running image | strings/grep on the deployed container |
+| the protocol still works after the change | two commands answered correctly |
+| a newline-bearing payload is now safe | **not proven** - I would need to inject such a reply, which no current command produces |
 
-Escaping without a matching decode would have replaced the bug with literal `\n`
-text in the UI, so the three changes are one unit.
-
-Compiled: `g++ -fsyntax-only` -> **errors=0**. JS syntax checked.
-
-### Why this one is worth the effort
-
-It is a **latent** bug: it only fires when a payload contains a delimiter, which is
-rare for the short control messages exercised so far and common for real printer
-traffic. It would appear as "sometimes the printer status is wrong" — the hardest
-kind of report to act on.
-
-## Defect count: 22
-
-| class | count |
-|---|---|
-| build plumbing | 5 |
-| wasm/page integration | 9 |
-| server runtime | 3 |
-| static serving | 2 |
-| release gate | 1 |
-| resource accounting | 1 |
-| pre-js robustness | 1 |
+The third is the honest limit: correct by construction, normal path verified, and
+the exact condition it guards against was not forced.
 
 ## Objective status
 
@@ -57,14 +50,14 @@ kind of report to act on.
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, 4 concurrent sessions |
 | low memory | done, ~7 MB PSS |
-| CI -> Docker image | done; escaping fix needs a rebuild |
+| CI -> Docker image | done, auto-built on push |
 | mount-free delivery | done, rehearsed |
-| login | `B3D_AGENT_SEED` live in the image |
+| login | B3D_AGENT_SEED live and in the binary |
 | **GUI drives the cloud path** | run 47704074837 @ df2811b |
 
 ## Next
-1. Rebuild the image (gateway + agentd changed).
-2. Wasm Release -> `TAR=<asset> bash /opt/switch-to-release.sh`.
+Wasm Release -> TAR=<asset> bash /opt/switch-to-release.sh -> accept-b3dcloud.sh
+must print READY.
 
 ## Blocked
 A signed-in desktop config directory (path A) or a real ticket (path C).
