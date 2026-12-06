@@ -1,47 +1,67 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 17:00 CST
+Updated: 2026-12-08 17:40 CST
 
-## MILESTONE 128: the ticket path works end to end; only a real ticket is missing
+## MILESTONE 129: the first call after a page load returned an empty string
 
-Tested the callback that Bambu's sign-in page would hit, with a deliberately bad
-ticket:
+Two tabs, both loaded, both queried immediately:
 
 ```
-/status (before)        {"phase":"idle","detail":"","at":0}
-/reset                  {"ok":true}
-/callback (no ticket)   400  {"result":"fail","reason":"missing ticket"}
-/status                 {"phase":"failed","detail":"no ticket in callback"}
-/callback (bad ticket)  401  {"result":"fail","detail":"ticket rejected"}
-/status (final)         {"phase":"failed","detail":"ticket rejected"}
+before the fix
+  tab A -> {"ver":"",  "login":false,"host":"https://bambulab.cn"}
+  tab B -> {"ver":"",  "login":false,"host":"https://bambulab.cn"}
 ```
 
-The bad-ticket call took **3.3 seconds** between the two `/status` readings. That is a
-real round trip: gateway -> agentd -> plugin -> `get_my_token` -> rejected. The path is
-live, not stubbed.
+`host` came back but `ver` did not — because `host` was asked a moment later. The
+cause was one line in `call()`:
 
-### What this establishes
+```js
+if (!s || !open) return new Promise(r => setTimeout(() => r(""), 50));
+```
 
-| Link | Verified |
-|---|---|
-| HTTP callback receives a ticket | yes, 400 without one |
-| gateway calls `agentd ticket_login` | yes — `login.mjs:97` is the same call the bridge now makes |
-| agentd runs the plugin sequence | yes, 3.3 s of real work, ending in `TICKET_FAILED` |
-| outcome is reported honestly | yes, `ticket rejected`, not a fabricated success |
+**When the socket was not open yet, the call resolved with `""` after 50 ms.** So the
+first thing a page asked for after loading always looked like an empty answer, and an
+empty answer is indistinguishable from a plugin that cannot answer.
 
-**Only a valid ticket is missing**, and that requires a human with a Bambu account.
+### Fix
 
-### So the picture is now
+Wait for the connection, up to the caller's timeout, then give up:
 
-There are three ways in, and all three converge on the same official plugin sequence:
+```js
+if (!s || !open) {
+    return new Promise(function (res) {
+        var waited = 0;
+        var iv = setInterval(function () {
+            waited += 100;
+            if (open && ws && ws.readyState === 1) { clearInterval(iv); res(call(cmd, payload, timeout)); return; }
+            if (waited >= (timeout || 30000)) { clearInterval(iv); res(""); }
+        }, 100);
+    });
+}
+```
 
-| Route | State |
-|---|---|
-| Bambu redirects to our callback with a ticket | **verified, needs a real ticket** |
-| paste a ticket into `b3dCloudLogin` | now calls `ticket_login` directly; verified rejection path |
-| reuse a desktop sign-in directory | `B3D_AGENT_SEED`, implemented earlier |
+### After deploying it
 
-The in-app dialog remains impossible (documented), but nothing else is blocked on code.
+```
+  tab A -> {"ver":"02.09.02.50","login":false,"host":"https://bambulab.cn"}
+  tab B -> {"ver":"02.09.02.50","login":false,"host":"https://bambulab.cn"}
+```
+
+Both tabs, same two URLs, the empty strings are gone. A before/after pair on the same
+probe is the only kind of evidence that actually closes a defect.
+
+## Also measured this round: two tabs really are two sessions
+
+```
+agentd children with two tabs open   3
+session dirs                         s000074 / s000075 / s000076
+gateway log                          no errors
+```
+
+Each tab took its own directory, and each has its own child process. That is the
+multi-account isolation claim, observed rather than asserted.
+
+## Defect count: 39
 
 ## Objective status
 
@@ -50,16 +70,16 @@ The in-app dialog remains impossible (documented), but nothing else is blocked o
 | web BambuStudio on 211 | deployed, stable |
 | official source transpiled | done |
 | official closed plugin (server) | done |
-| multi-account isolation | done |
+| multi-account isolation | measured: separate dirs and processes |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| **login transport** | **verified end to end with a bad ticket** |
+| first-call empty answer | fixed and verified before/after |
 | CI -> wasm bundle | run 47714180209 in progress |
-| **GUI drives the cloud path** | needs the patched bundle from CI |
+| login | ticket path verified end to end with a bad ticket |
+| **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the bundle. Then `switch-to-release.sh` and `accept-b3dcloud.sh`.
+Wait for the wasm run. Then switch-to-release and accept-b3dcloud.
 
 ## BLOCKED
-A real ticket, or a real account. That is now the only thing standing between this
-deployment and a working cloud login — every code path has been exercised.
+A real ticket or a real account for a full sign-in.
