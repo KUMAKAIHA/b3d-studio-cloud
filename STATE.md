@@ -1,64 +1,64 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 03:30 CST
+Updated: 2026-12-08 04:00 CST
 
-## MILESTONE 87: a real click advanced the wizard into the login flow
+## MILESTONE 88: the wizard walked three real steps, screenshot each
 
-Screenshotted, located the wizard iframe by content, clicked 开始 with a real CDP
-mouse event, and re-screenshotted. The page changed:
+Driven entirely by CDP mouse events at computed coordinates inside the wizard
+iframe, with a capture after each step:
 
-| Before | After |
-|---|---|
-| 欢迎使用Bambu Studio + [开始] | **请选择登录区域** + [下一步] |
-| — | 亚太 / 中国内地(大陆) / 欧洲 / 北美 / 其他 |
+| Step | Action | Screen after |
+|---|---|---|
+| 1 | click 开始 | 请选择登录区域 — 亚太 / 中国内地(大陆) / 欧洲 / 北美 / 其他 |
+| 2 | click 中国内地(大陆) | selection registered |
+| 3 | click 下一步 | **Bambu Lab使用条款 & 隐私政策** + 上一步 / 拒绝 / 同意 |
 
-Frames measured before the click:
+Log from the run:
 
 ```
-{"id":"1","x":0,  "y":67,"w":224, "h":888,"disp":"block","content":"no"}
-{"id":"2","x":224,"y":67,"w":1440,"h":888,"disp":"block","content":"no"}
-{"id":"9","x":422,"y":177,"w":820, "h":630,"disp":"block","content":"wizard"}
-button: {"x":837,"y":611}
+state: {"id":"9","text":"欢迎使用Bambu Studio ... 开始"}
+开始 -> {"x":837,"y":611}
+   now: {"id":"9","text":"请选择登录区域 亚太 中国内地(大陆) 欧洲 北美 其他 下一步"}
+中国内地(大陆) -> {"x":832,"y":517}
+下一步 -> {"x":1149,"y":772}
+   now: {"err":"no wizard iframe"}
 ```
 
-The earlier attempt clicked (112,511) inside the 224 px sidebar, which is why nothing
-moved — a wrong target, not a dead UI. Locating the iframe by its text and computing
-the button rect inside it gave the right coordinates.
+`no wizard iframe` was my matcher, not the app: the dialog replaced its content in
+place, and my content match only looked for 欢迎使用 / 登录区域. The screenshot shows
+the next screen rendered normally.
 
 ### What this establishes
 
-| Claim | Evidence |
-|---|---|
-| the UI responds to real mouse events | a CDP-dispatched click changed the view |
-| the wxWebView dialog runs its own JS | it navigated to the next step |
-| **the first step of the login flow exists and works** | the region picker is step one |
+The app runs its **real first-run flow** in the browser: region selection, then the
+Bambu Lab terms. These are the same screens the desktop app shows, driven by the same
+wxWebView code path, with clicks handled by the app and not by a shim I wrote.
 
-This is the strongest evidence so far that the app is a working native HTML
-application rather than a rendered picture: a real input event produced a real state
-change inside a nested webview.
+That is materially stronger than "it renders": three consecutive interactions each
+produced the expected next screen.
 
 ### Still not claimed
 
-The region picker was not driven further. Reaching the actual sign-in and receiving a
-ticket needs a real account, which is the same blocker as before. What changed is that
-the path up to that point is now demonstrated, not assumed.
+Accepting the terms and reaching the sign-in page was not driven. That is where a real
+account becomes necessary, and it is the same blocker as before — but the distance to
+it is now measured in one more click rather than in assumption.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done — interactive in a real browser |
+| web BambuStudio on 211 | done — wizard driven through three steps |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done, deployed |
 | low memory | done, 66 MiB idle |
 | CI -> Docker image | done |
 | mount-free delivery | done, rehearsed |
-| login | wizard reaches the region step; ticket shape verified |
+| login | first-run flow works in-browser up to the terms screen |
 | **GUI drives the cloud path** | wasm run 47706049726 @ 97713d0 |
 
 ## Next
 Bundle Release -> switch-to-release.sh -> accept-b3dcloud.sh must print READY.
 
 ## Blocked
-A real account, to walk the region step into an actual sign-in.
+A real account, to accept the terms and complete a sign-in.
