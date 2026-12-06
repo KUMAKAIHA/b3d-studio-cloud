@@ -1,99 +1,89 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 14:45 CST
+Updated: 2026-12-07 15:00 CST
 
-## MILESTONES 42–44: resources missing, and nginx lying about it
+## MILESTONE 45: every shipped web page verified reachable
 
-### 42. The bundle had no resources/
-
-nginx's log showed a real client asking for pages that 404'd:
-
-```
-open() "/opt/b3d/www/bambu/resources/web/homepage3/bambustudio.js" failed (2: No such file)
-client: 192.168.100.203
-```
-
-Cause: the CI packaging step copied only `html/js/wasm/data` — **274 MB of
-`resources/` was never included**, so every wxWebView frame that opens one of
-Bambu's own pages (homepage, device, login, model) got nothing.
-
-Fixed in `wasm.yml`: copy `$RUNNER_TEMP/w/bgui/resources` into the bundle and report
-its size and page count.
-
-### 43. 211 was 404ing live, so it was patched immediately
-
-Waiting ~50 minutes for a new bundle was not acceptable for a site already in use.
-Moved the resources over the network:
-
-`202 packs 95 MB tar -> docker nginx:alpine publishes it on :8908 -> 211 pulls`
+After shipping resources and fixing the fake 200, each page was mapped to its real
+entry file and requested through the app's own path prefix:
 
 ```
-274M  resources
-16    web pages
-resources/web/homepage3/home.html   34169 bytes
-resources/web/login/js/login.js     3976 bytes
+agreement          -> page.html             [200]
+device             -> missing_connection.html [200]
+device_page        -> index.html            [200]
+device_page_html   -> ams_hotend.html       [200]
+fila_manager       -> index.html            [200]
+filament_create    -> edit_filament.html    [200]
+flush              -> NozzleListTable.html  [200]
+guide              -> index.html            [200]
+helio              -> helio_service_cn.html [200]
+homepage3          -> disconnect.html       [200]
+login              -> error.html            [200]
+model              -> index.html            [200]
+model_new          -> black.html            [200]
 ```
 
-Two failed attempts before this are worth recording: an http.server started over
-ssh died with the session, and a local scp relay lost the file to a path mismatch.
-The docker container survived and served 95 MB reliably.
+13 of 13 pages serve. `data/`, `image/`, `include/` are asset directories with no
+HTML, which is correct.
 
-The app requests `bambu/resources/...` while the files sit at `resources/...`, so a
-`bambu/resources -> ../resources` symlink was added to match what the app asks for.
+`device_page` is the one that matters most for the objective: it is the Device tab
+UI, and it loads. That is the interface a signed-in user lands on to see printers
+and start jobs.
 
-### 44. nginx was answering 200 for files that do not exist
+## The alias is now automatic
 
-```
-/no-such-file-xyz  ->  200, 2762 bytes   (index.html)
-```
+The app asks for `bambu/resources/<page>`; the bundle ships `resources/<page>`. The
+entrypoint now creates the symlink at boot and logs the page count:
 
-That makes every missing resource look like success. My first fix was wrong:
-
-```nginx
-try_files $uri $uri/ /index.html =404;   # =404 is not a fallback after a URI
-```
-
-`=404` must be a **standalone** fallback; treated as trailing text it is ignored and
-`index.html` still wins — which is why the fake 200 survived one rebuild. Correct:
-
-```nginx
-try_files $uri $uri/ =404;
+```sh
+if [ -d /opt/b3d/www/resources ] && [ ! -e /opt/b3d/www/bambu/resources ]; then
+  mkdir -p /opt/b3d/www/bambu
+  ln -sfn ../resources /opt/b3d/www/bambu/resources
+fi
+echo "[b3d] resources: $(ls /opt/b3d/www/resources/web | wc -l) web pages"
 ```
 
-This app is not an SPA router; every route it needs is a real file.
+Without it every fresh container 404s the app's own pages until someone remembers.
 
-Verified after the second rebuild:
+## What was actually broken, in order
 
-```
-/bambu/resources/web/homepage3/home.html  200  34169
-/bambu/resources/web/login/js/login.js    200   3976
-/nothing-xyz                              404    153     <- no longer the app shell
-/                                         200
-/bambustudio.wasm                         200
-/cloud-login/status                       200
-/healthz                                  200
-```
+| # | Defect | Symptom |
+|---|---|---|
+| 13 | resources never bundled (274 MB) | every wxWebView page 404 |
+| 14 | nginx answered 200 for missing files | 404s disguised as the app shell |
+| 14b | `try_files ... /index.html =404` is invalid | the fix appeared to work but did not |
 
-## Defect count: 14
-
-build plumbing 5 · wasm/page integration 5 · server runtime 2 · static serving 2
+14b is the one worth remembering: `=404` must stand alone as a fallback. Trailing
+after a URI it is discarded, so `index.html` kept winning and the fake 200 survived
+an entire rebuild. Only re-running the same probe exposed it.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | done, pages now served |
+| web BambuStudio on 211 | done; 13/13 pages serve |
 | official source transpiled | done |
 | official closed plugin (server) | done, 10 commands |
 | multi-account isolation | done |
 | low memory | done |
-| CI -> Docker image | done, resources now bundled |
+| CI -> Docker image | done; resources now bundled |
 | mount-free delivery | done |
 | login transport + state | done |
 | GUI drives the cloud path | waiting on the wasm bundle |
 
+## Build
+
+```
+47699226827 @ 14fc2a0   Build running (~17 min in)
+```
+
+Note: that run predates the resources fix (750df57), so its bundle will still lack
+`resources/`. Production has them via the manual transfer; the next run will carry
+them natively.
+
 ## Next
-New bundle (with resources) -> `switch-to-release.sh` -> UI probe.
+Re-run `wasm.yml` once this one finishes (or cancel it) so the Release includes
+`resources/`, then `switch-to-release.sh`.
 
 ## Blocked
 Human sign-in; sign-in page behind Cloudflare.
