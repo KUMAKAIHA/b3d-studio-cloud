@@ -13,8 +13,52 @@ T=$(cat /tmp/ghtoken 2>/dev/null)
 [ -n "$T" ] && echo "$T" | docker login ghcr.io -u KUMAKAIHA --password-stdin >/dev/null 2>&1
 docker pull "$GHCR" 2>&1 | tail -2
 
-docker rm -f $NAME >/dev/null 2>&1
 mkdir -p /opt/b3d/container-agents /opt/b3d/tls
+
+# ── pre-flight ───────────────────────────────────────────────────────────────
+# An invalid nginx directive once made the container crash-loop and took the site down,
+# because this script deleted the old container before finding out the new image could
+# not start. Validate the new image FIRST, with the same mounts it will really have
+# (a bare "docker run" without the tls mount reports a missing certificate and tells
+# you nothing about whether the config itself is valid).
+PRE=$(docker ps --filter "name=$NAME" --filter "status=running" --format '{{.Image}}')
+echo "=== pre-flight: nginx config with the real mounts ==="
+if docker run --rm \
+     -v /opt/b3d/container-agents:/var/lib/b3d \
+     -v /opt/b3d/tls:/etc/nginx/b3d-tls \
+     --entrypoint nginx "$GHCR" -t 2>&1 | grep -q 'test is successful'; then
+  echo "  nginx config OK"
+else
+  echo "  nginx config FAILED - refusing to replace a working deployment"
+  docker run --rm -v /opt/b3d/container-agents:/var/lib/b3d \
+    -v /opt/b3d/tls:/etc/nginx/b3d-tls --entrypoint nginx "$GHCR" -t 2>&1 | tail -4
+  [ -n "$PRE" ] && echo "  production left on: ${PRE:0:19}" || echo "  (nothing was running)"
+  exit 5
+fi
+
+echo "=== pre-flight: can it boot and answer? ==="
+docker rm -f b3d-preflight >/dev/null 2>&1
+docker run -d --name b3d-preflight -p 8199:8100 \
+  -v /opt/b3d/container-agents:/var/lib/b3d \
+  -v /opt/b3d/tls:/etc/nginx/b3d-tls \
+  -v /opt/b3d/www:/opt/b3d/www \
+  -e B3D_HOST=192.168.100.211 "$GHCR" >/dev/null
+PF=0
+for i in $(seq 1 60); do
+  c=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8199/healthz 2>/dev/null || echo 000)
+  [ "$c" = "200" ] && { PF=1; echo "  boots and answers after ${i}s"; break; }
+  sleep 1
+done
+PFLOG=$(docker logs b3d-preflight 2>&1 | grep -cE 'emerg|invalid|cannot load')
+docker rm -f b3d-preflight >/dev/null 2>&1
+if [ "$PF" != "1" ] || [ "$PFLOG" != "0" ]; then
+  echo "  pre-flight boot FAILED (nginx errors: $PFLOG)"
+  [ -n "$PRE" ] && echo "  production left on: ${PRE:0:19}" || echo "  (nothing was running)"
+  exit 6
+fi
+echo "  pre-flight passed"
+
+docker rm -f $NAME >/dev/null 2>&1
 
 ARGS="-p $PORT:8100 -p $((PORT+1)):8101
   -v /opt/b3d/container-agents:/var/lib/b3d
