@@ -1,78 +1,65 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 04:45 CST
+Updated: 2026-12-07 05:00 CST
 
-## MILESTONE 11: the CI pipeline is real
+## MILESTONE 12: the real Bambu login flow is wired
 
-`docker.yml` went green and its output is running on 211.
-
-```
-run 47691439920+ -> conclusion: success
-  Set up job                 success
-  checkout                   success
-  Resolve the site bundle    success
-  Compute lowercase image    success
-  setup-buildx               success
-  Log in to GHCR             success
-  Build and push             success      <- published
-  Smoke test the image       success
-```
-
-Pulled and run on 211:
+The desktop app logs in like this (`WebUserLoginDialog.cpp` + `HttpServer.cpp`):
 
 ```
-docker pull ghcr.io/kumakaiha/b3d-studio-cloud:latest
-  Digest: sha256:d5b5d52a6c8c870ec1c5c8f825f707f2e8bc7aa9961386a4820a69e0585f0153
-  Status: Downloaded newer image            495 MB
-
-docker ps
-  b3d-cloud | ghcr.io/kumakaiha/b3d-studio-cloud:latest | Up
+open <host>/sign-in in a webview
+Bambu's page asks:  {command:"get_localhost_url"}
+app answers:        {response:{base_url:"http://127.0.0.1:13618"}}
+user signs in -> Bambu redirects  http://127.0.0.1:13618/callback?ticket=..&redirect_url=..
+app exchanges the ticket and calls change_user()
 ```
 
-Probes against the CI image:
+That is now implemented server-side instead of in a desktop webview:
 
 ```
-  healthz   200
-  index     200 2762
-  wasm      200 64009438
-  bridge    200
-  redir     301
-  isolation: COOP same-origin / COEP require-corp / CORP cross-origin
-  plugins: 5   agentd ok   gateway 200
+gateway/login.mjs      callback server on 127.0.0.1:13618
+                       /get_localhost_url  -> {"response":{"base_url":...}}
+                       /callback?ticket=   -> agentd ticket_login -> plugin
+                       /status             -> {phase, detail}
+nginx /cloud-login/    same-origin proxy to it
+b3d-login-bridge.js    window.b3dLogin() opens the real sign-in popup and
+                       polls /status until the server finishes the exchange
 ```
 
-Real browser against it:
-
-```json
-{"crossOriginIsolated":true,"hasSAB":true,"canvases":37,"title":"未命名",
- "handleStudio":true,"bridge":["function","function"],
- "version":"02.09.02.50","isLogin":false}
-```
-
-## Two CI bugs found and fixed (both real, both from logs)
-
-| Bug | Message | Fix |
-|---|---|---|
-| duplicate YAML key | `failed to parse workflow: 'env' is already defined` | merged the two `env:` blocks |
-| uppercase image tag | `invalid tag ...: repository name must be lowercase` | `${GITHUB_REPOSITORY,,}` into a step output |
-
-The second one is worth noting: `github.repository` is `KUMAKAIHA/b3d-studio-cloud`,
-and ghcr.io rejects uppercase. Silently worked locally, failed only in CI.
-
-## What is now proven end to end
+## Verified with a deliberately invalid ticket
 
 ```
-git push  ->  GitHub Actions  ->  ghcr.io image  ->  docker pull on 211
-         ->  container up  ->  real browser: GUI + isolation + bridge + plugin
+GET /cloud-login/get_localhost_url
+  -> {"response":{"base_url":"http://127.0.0.1:13618"}}
+
+GET /cloud-login/callback?ticket=not-a-real-ticket
+  -> HTTP 401
+
+GET /cloud-login/status
+  -> {"phase":"failed","detail":"ticket rejected","at":1796585595385}
 ```
+
+That is the whole chain exercised: nginx -> login.mjs -> gateway -> agentd ->
+the real `libbambu_networking.so` rejecting a bad ticket. Only a genuine ticket
+from a human sign-in is missing, and that needs a person at a browser.
+
+## Live state
+
+| Item | Value |
+|---|---|
+| container | `b3d-cloud` from `ghcr.io/kumakaiha/b3d-studio-cloud:latest`, healthy |
+| GUI | `https://192.168.100.211:8140/` |
+| login callback | `https://192.168.100.211:8140/cloud-login/` |
+| docker.yml | **conclusion: success** |
+| wasm.yml | in progress (full build, ~53 min) |
 
 ## Next
-`wasm.yml` is running (full BambuStudio build, ~53 min). When it publishes
-`site.tar.gz`, point the container at that Release instead of the mounted
-`/opt/b3d/www`, which closes the last manual step.
+1. wasm.yml publishes `site.tar.gz` -> point the container at that Release and
+   drop the `/opt/b3d/www` mount.
+2. A human runs `b3dLogin()` once with a real account to confirm the exchange.
 
 ## Blocked
-none.
+Real-account sign-in needs a person; everything up to the ticket is proven.
 
 ## Roadmap
 1. [x] Official plugin + headless load
@@ -83,6 +70,7 @@ none.
 6. [x] browser -> wss -> plugin
 7. [x] login bridge injected
 8. [x] Docker image built and verified
-9. [x] **CI pipeline proven: push -> ghcr -> pull -> run -> browser**
-10. [ ] wasm.yml completes and publishes the bundle
-11. [ ] real Bambu ticket login
+9. [x] CI proven: push -> ghcr -> pull -> run -> browser
+10. [x] **real login flow wired end to end (ticket path proven with a bad ticket)**
+11. [ ] wasm.yml publishes the bundle
+12. [ ] human sign-in confirms the exchange

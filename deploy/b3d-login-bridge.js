@@ -1,48 +1,51 @@
-// b3d-login-bridge.js — no wasm rebuild needed.
+// b3d-login-bridge.js — Bambu Cloud login, no wasm rebuild needed.
 //
-// Two facts make this possible:
+// The wasm build has no handler for the commands the app posts, which is why the
+// console says "HandleStudio is not defined". This file registers it and adds a
+// real login path that mirrors the desktop flow:
 //
-// 1. BambuStudio's left pane is a wxWebView page that talks to the app with
-//    window.postMessage. The wasm build has no handler registered, which is
-//    exactly why the console shows "HandleStudio is not defined".
-// 2. The cloud plugin cannot run in the tab (x86-64 ELF), but agentd already
-//    runs it and is reachable at wss://<host>/cloud with a ticket_login command.
+//   open <host>/sign-in in a popup
+//   Bambu asks the login bridge for a callback (get_localhost_url)
+//   Bambu redirects back with ?ticket=..., we hand it to agentd
+//   agentd's plugin exchanges it for tokens; the tab never stores a token
 //
-// So this file registers the missing handler and turns a Bambu login into a
-// ticket_login call on the server. The tab never holds a token; the plugin's
-// session lives in its own forked process.
+// The cloud socket is wss://<host>/cloud -> gateway:8200 -> agentd -> the real
+// closed-source plugin in its own forked process.
 (function () {
   'use strict';
 
   var CLOUD_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/cloud';
   var ws = null, open = false, seq = 1, waiting = {};
 
+  function log() {
+    try { console.log.apply(console, ['[b3d]'].concat([].slice.call(arguments))); } catch (e) {}
+  }
+
   function socket() {
-    if (open) return ws;
-    if (!ws) {
-      try { ws = new WebSocket(CLOUD_URL); } catch (e) { return null; }
-      ws.onopen = function () { open = true; log('cloud: connected'); };
-      ws.onclose = function () {
-        open = false;
-        Object.keys(waiting).forEach(function (k) { try { waiting[k](''); } catch (e) {} });
-        waiting = {};
-      };
-      ws.onmessage = function (ev) {
-        var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-        if (m.type === 'reply' && waiting[m.id]) {
-          var cb = waiting[m.id]; delete waiting[m.id];
-          cb(m.status === 'ok' ? (m.payload || '') : '');
-        } else if (m.type === 'event') {
-          window.postMessage({ b3dCloudEvent: { name: m.name, payload: m.payload } }, '*');
-        }
-      };
-    }
+    if (ws && (open || ws.readyState === 0)) return ws;
+    try { ws = new WebSocket(CLOUD_URL); } catch (e) { return null; }
+    ws.onopen = function () { open = true; log('cloud connected'); };
+    ws.onclose = function () {
+      open = false;
+      Object.keys(waiting).forEach(function (k) { try { waiting[k](''); } catch (e) {} });
+      waiting = {};
+      setTimeout(socket, 2000);
+    };
+    ws.onmessage = function (ev) {
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.type === 'reply' && waiting[m.id]) {
+        var cb = waiting[m.id]; delete waiting[m.id];
+        cb(m.status === 'ok' ? (m.payload || '') : '');
+      } else if (m.type === 'event') {
+        window.postMessage({ b3dCloudEvent: { name: m.name, payload: m.payload } }, '*');
+      }
+    };
     return ws;
   }
 
   function call(cmd, payload, timeout) {
     var s = socket();
-    if (!open || !s) return Promise.resolve('');
+    if (!s || !open) return new Promise(function (r) { setTimeout(function () { r(''); }, 50); });
     var id = String(seq++);
     return new Promise(function (res) {
       waiting[id] = res;
@@ -52,51 +55,78 @@
     });
   }
 
-  function log() {
-    try { console.log.apply(console, ['[b3d]'].concat([].slice.call(arguments))); } catch (e) {}
-  }
-
-  // ── the handler BambuStudio expects ───────────────────────────────────────
-  // The login page posts {command:"studio_userlogin"|"studio_useroffline"|...}.
-  // Asking the server who is signed in answers with the official command JSON.
+  // ── the handler the app calls ────────────────────────────────────────────
   window.HandleStudio = function (payload) {
     log('HandleStudio', payload && payload.command);
     if (!payload || !payload.command) return;
+    if (payload.command === 'get_localhost_url') {
+      // Answer with our own callback origin; the login page uses it verbatim.
+      window.postMessage({
+        command: 'get_localhost_url',
+        sequence_id: payload.sequence_id || '0',
+        response: { base_url: location.origin + '/cloud-login' }
+      }, '*');
+      return;
+    }
     if (payload.command === 'get_login_info' || payload.command === 'user_login') {
-      window.postMessage({ command: 'studio_useroffline', sequence_id: '10001' }, '*');
       call('login_cmd', '', 8000).then(function (cmd) {
         if (!cmd) return;
-        try {
-          var obj = JSON.parse(cmd);
-          window.postMessage(obj, '*');
-        } catch (e) { log('login_cmd not json', cmd.slice(0, 80)); }
+        try { window.postMessage(JSON.parse(cmd), '*'); }
+        catch (e) { log('login_cmd not json'); }
       });
     }
   };
 
-  // The app's own entry point for "here is a ticket from Bambu's web login".
+  // ── real login ───────────────────────────────────────────────────────────
+  // Opens Bambu's own sign-in page. After the user signs in, Bambu redirects
+  // with a ticket; /cloud-login/callback on the server hands it to the plugin.
+  window.b3dLogin = function (country) {
+    var host = country === 'US' ? 'https://bambulab.com' : 'https://bambulab.cn';
+    var w = 640, h = 820;
+    var left = (screen.width - w) / 2, top = (screen.height - h) / 2;
+    var url = host + '/sign-in';
+    var popup = window.open(url, 'b3d-signin',
+      'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top);
+    if (!popup) { log('popup blocked'); return null; }
+    log('opened', url);
+
+    // Poll our own callback server for the outcome.
+    var t = setInterval(function () {
+      fetch(location.origin + '/cloud-login/status', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (s) {
+          if (s.phase === 'signed_in') {
+            clearInterval(t);
+            window.postMessage({ command: 'studio_userlogin', sequence_id: '10001',
+                                 data: { name: 'signed in' } }, '*');
+            log('signed in');
+          } else if (s.phase === 'failed') {
+            clearInterval(t);
+            log('login failed:', s.detail);
+          }
+        })
+        .catch(function () {});
+    }, 2000);
+    setTimeout(function () { clearInterval(t); }, 300000);
+    return popup;
+  };
+
+  // Manual path: paste a ticket if the user already has one.
   window.b3dCloudLogin = function (ticket) {
-    log('ticket login requested');
     return call('ticket_login', ticket, 45000).then(function (r) {
-      log('ticket_login ->', r.slice(0, 120));
-      var parts = (r || '').split('\t');
-      var signedIn = parts.length > 1 && parts[1] === '1';
-      window.postMessage(signedIn
+      var p = (r || '').split('\t');
+      var ok = p.length > 1 && p[1] === '1';
+      window.postMessage(ok
         ? { command: 'studio_userlogin', sequence_id: '10001', data: { name: 'signed in' } }
         : { command: 'studio_useroffline', sequence_id: '10001' }, '*');
-      return signedIn;
+      return ok;
     });
   };
 
-  window.b3dCloudStatus = function () {
-    return call('is_login', '', 8000).then(function (r) { return r === '1'; });
-  };
+  window.b3dCloudStatus = function () { return call('is_login', '', 8000).then(function (r) { return r === '1'; }); };
+  window.b3dCloudVersion = function () { return call('version', '', 8000); };
+  window.b3dCloudHost = function () { return call('host', '', 8000); };
 
-  window.b3dCloudVersion = function () {
-    return call('version', '', 8000);
-  };
-
-  // Start the socket early so the first click is instant.
   socket();
   log('login bridge ready ->', CLOUD_URL);
 })();
