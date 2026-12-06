@@ -21,6 +21,34 @@
     try { console.log.apply(console, ['[b3d]'].concat([].slice.call(arguments))); } catch (e) {}
   }
 
+  // A banner the user can actually see. Console output is invisible to anyone who
+  // is not debugging, and a login that silently does nothing looks like a broken
+  // app. Called on every failure path, and on success.
+  function notice(msg, kind) {
+    log(msg);
+    try {
+      var el = document.getElementById('b3d-notice');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'b3d-notice';
+        el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);' +
+          'z-index:2147483647;max-width:min(680px,90vw);padding:10px 16px;border-radius:8px;' +
+          'font:13px/1.5 system-ui,sans-serif;color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.3);' +
+          'transition:opacity .3s;cursor:pointer';
+        el.title = 'click to dismiss';
+        el.onclick = function () { el.style.opacity = '0'; setTimeout(function () { el.remove(); }, 300); };
+        document.body.appendChild(el);
+      }
+      el.style.background = kind === 'error' ? '#c62828' : (kind === 'ok' ? '#2e7d32' : '#37474f');
+      el.textContent = msg;
+      el.style.opacity = '1';
+      clearTimeout(notice._t);
+      if (kind !== 'error') notice._t = setTimeout(function () {
+        el.style.opacity = '0'; setTimeout(function () { el.remove(); }, 300);
+      }, 6000);
+    } catch (e) {}
+  }
+
   function socket() {
     if (ws && (open || ws.readyState === 0)) return ws;
     try { ws = new WebSocket(CLOUD_URL); } catch (e) { return null; }
@@ -93,7 +121,11 @@
 
     var popup = window.open(url, 'b3d-signin',
       'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top);
-    if (!popup) { log('popup blocked'); return null; }
+    if (!popup) {
+      notice('登录窗口被浏览器拦截了，请允许本页面弹出窗口后重试。', 'error');
+      return null;
+    }
+    notice('已打开拓竹登录页。若出现"正在进行安全验证"，请稍候或刷新该窗口。', 'info');
     log('opened', url);
 
     // Poll our own callback server for the outcome.
@@ -103,12 +135,14 @@
         .then(function (s) {
           if (s.phase === 'signed_in') {
             clearInterval(t);
+            notice('已登录拓竹云。', 'ok');
             window.postMessage({ command: 'studio_userlogin', sequence_id: '10001',
                                  data: { name: 'signed in' } }, '*');
             log('signed in');
           } else if (s.phase === 'failed') {
             clearInterval(t);
-            log('login failed:', s.detail);
+            notice('登录未完成：' + (s.detail || '插件拒绝了该 ticket') +
+                   '。请重试，或在拓竹官网确认账号状态。', 'error');
           }
         })
         .catch(function () {});
