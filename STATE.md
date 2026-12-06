@@ -1,51 +1,66 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 15:45 CST
+Updated: 2026-12-08 16:05 CST
 
-## MILESTONE 124: the bridge was talking on a channel the app does not listen to
+## MILESTONE 125: the build failed because my patch left two adjacent quotes
 
-A probe posted `user_ticket_login` from the page and the app did nothing — no error,
-no log, no reaction. Reading where the app actually listens found this:
+`Build` reported success but its log contains:
 
 ```
-WebViewDialog.cpp:91   Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &WebViewPanel::OnScriptMessage, ...)
-login/js/globalapi.js:276   window.wx.postMessage(strMsg);
-GUI_App.cpp:6026       handles {command:"user_ticket_login", data:{ticket}}
+FAILED: bambustudio.html
 ```
 
-**The app listens on wxWebView's script-message channel, and pages send with
-`window.wx.postMessage`.** My bridge used plain `window.postMessage` in all five places,
-so nothing it produced was ever delivered.
+and `Package` then failed on the missing file:
 
-This explains three earlier results that I had been treating as separate mysteries:
+```
+cp: cannot stat '.../bgui/bambustudio.html': No such file or directory
+```
 
-| Observation | Real cause |
-|---|---|
-| posting `user_ticket_login` produced no reaction | wrong channel |
-| `studio_userlogin` never changed the UI | wrong channel |
-| `get_localhost_url` "worked" | I was testing it from curl, against my own endpoint |
+The link command shows why:
 
-The third one is the same closed loop I wrote about in `LOGIN-CORRECTION.md`, still
-sitting there in a different form.
+```
+--pre-js /w/.../lan-printer-link.js"" --pre-js /w/.../b3d-cloud.js"" --pre-js /w/.../script-door.js
+                                 ^^                                  ^^
+```
+
+**Two adjacent quotes.** `cmake-sync-patch.py` matched `--pre-js ...lan-printer-link.js`
+but stopped before the closing quote, so the inserted text landed *inside* the existing
+quoted argument. em++ saw a malformed argument list and failed to link.
 
 ### Fix
 
-```js
-function sendToApp(msg) {
-    if (window.wx && typeof window.wx.postMessage === "function") {
-        window.wx.postMessage(typeof msg === "string" ? msg : JSON.stringify(msg));
-        return true;
-    }
-    try { window.postMessage(msg, "*"); } catch (e) {}   // harmless fallback
-    return false;
-}
+```python
+pat = re.compile(r"(--pre-js [^\s\"]*" + re.escape(LINK_JS_TAIL) + r"\")")   # + closing quote
 ```
 
-Routed through it: `user_ticket_login`, `get_localhost_url` reply, `login_cmd`,
-`studio_userlogin`. Left alone: the `b3dCloudEvent` broadcast at line 91, which is for
-other page code, not the app.
+Verified on the real CMakeLists:
 
-## Defect count: 36
+```
+lan-printer-link.js" "SHELL:--pre-js .../b3d-cloud.js" "SHELL:--pre-js .../script-door.js
+```
+
+Three separate arguments, each with its own quotes.
+
+### Two failures that compounded
+
+| Failure | Effect |
+|---|---|
+| the stray quotes | link failed; no html produced |
+| `bash build.sh ... \| tail -200` swallowed the exit code | the step still said **success** |
+
+The second is why a broken build looked green and `Package` took the blame. I had already
+fixed that in milestone 114 — but that commit landed **after** this run started, so this
+run used the old code. The two fixes now cover each other: bad argument fails loudly, and
+the log keeps the first error.
+
+### A note on my earlier verification
+
+Milestone 112 checked the packaging paths against a build output on the 202 host and found
+all six present. That was a **stale** tree, built before this regex change. It gave me
+false confidence about `bambustudio.html` — the file existed there because that build had
+not been run with the broken patch.
+
+## Defect count: 37
 
 ## Objective status
 
@@ -57,13 +72,12 @@ other page code, not the app.
 | multi-account isolation | done |
 | low memory | 64.4 MiB idle |
 | CI -> Docker image | green |
-| page→app message channel | **fixed** — was wrong in all five places |
-| CI -> wasm bundle | Build ~71 min |
-| **GUI drives the cloud path** | waiting |
+| CI -> wasm bundle | Build ran 78 min, failed at link on my patch; fixed |
+| login | mechanism analysed; in-app path impossible by construction |
+| **GUI drives the cloud path** | needs a new run with the corrected patch |
 
 ## Next Action
-Deploy the image with the bridge fix, then re-run the login-entry probe: the app should
-now react to `user_ticket_login` at all.
+Re-trigger wasm.yml on this commit. Build should now link, and Package should find its six files.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
