@@ -1,64 +1,62 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-07 15:20 CST
+Updated: 2026-12-07 15:35 CST
 
-## MILESTONE 46: the release now refuses to publish a bundle with no pages
+## MILESTONE 47: the webview infrastructure is live in the page
 
-The previous runs kept producing bundles without `resources/` because the packaging
-step printed a **warning** and carried on. A warning that scrolls past at minute 50
-is the same as no check at all.
+The last thing that could have made the login dialog silently invisible was a
+missing webview host — `wxpage_wv_create` returns early with only a console.error
+if `wxPageWeb.host(tlwId)` is null.
 
-```sh
-set -euo pipefail
-...
-[ -d site/resources/web ] || { echo "ERROR: resources/web missing" >&2; exit 1; }
-test "$(ls site/resources/web | wc -l)" -ge 10 || { echo "ERROR: too few web pages" >&2; exit 1; }
+Measured in the real page (Chrome 158, production 8140):
+
+```json
+{"canvases":37, "iframes":9, "wvViews":9,
+ "hasWxCall":true, "hasWxwvPostRun":true, "wxwvBridge":"function",
+ "hasHandleStudio":"function", "hasB3DCloud":"undefined",
+ "pageDivs":["main-window","progress-container","window-2","window-3",...],
+ "divCount":41}
 ```
 
-Verified the source path the workflow reads is the one the build writes:
+Read as:
 
-```
-$ ls -d /opt/b3dwork/bgui/resources && du -sh ...
-/opt/b3dwork/bgui/resources
-274M
-```
+| Observation | Meaning |
+|---|---|
+| `iframes: 9`, `wvViews: 9` | nine webviews already created and mounted |
+| `wxCall`, `wxwvPostRun`, `wxwvBridge` present | the bridge machinery works |
+| `pageDivs` include `window-2`, `window-3` | per-window hosts exist, so `wxpage_wv_create` will find one |
+| `hasHandleStudio: function` | my injected bridge is registered on the main page |
+| `hasB3DCloud: undefined` | **expected** — the deployed bundle is the stock stub, which has no `--pre-js` for the cloud bridge |
 
-and the workflow copies `$RUNNER_TEMP/w/bgui/resources` — same tree.
-
-## Two stale builds cancelled this round
-
-| Run | sha | Why |
-|---|---|---|
-| 47699226827 | 14fc2a0 | before the resources fix — would ship an empty-pages bundle |
-| 47701196651 | 8456677 | before the packaging guard |
-| **47701277429** | **bf1de89** | has resources + alias + 404 fix + guard |
-
-Each cancel cost seconds; each completion would have cost 50 minutes and produced
-an unusable artefact.
-
-## Defect count: 15
-
-build plumbing 5 · wasm/page integration 5 · server runtime 2 · static serving 2 ·
-release gate 1
+That last line is the remaining gap, and it is exactly what the build in flight
+closes.
 
 ## Objective status
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| web BambuStudio on 211 | done | 13/13 app pages 200, app shell 200 |
-| official source transpiled | done | wasm GUI, 37 canvases |
-| official closed plugin (server) | done | 10 commands, plugin's own values |
-| multi-account isolation | done | separate process/dir/log, ~7 MB PSS |
-| low memory | done | idle reaped, back to 65 MiB |
-| CI -> Docker image | done | ghcr image live on 8140 |
+| web BambuStudio on 211 | done | 13/13 app pages 200; 37 canvases |
+| official source transpiled | done | wasm GUI |
+| official closed plugin (server) | done | 10 commands, plugin's own replies |
+| multi-account isolation | done | separate process/dir/log; ~7 MB PSS |
+| low memory | done | idle reaped to 65 MiB |
+| CI -> Docker image | done | ghcr image running |
 | mount-free delivery | done | anonymous volume only |
-| login transport + state | done | unix socket, /reset, verified |
-| app's own pages served | done | all 13 verified |
-| GUI drives the cloud path | waiting | run 47701277429 |
+| login transport + state | done | unix socket + /reset, verified |
+| app pages served | done | all 13 verified |
+| webview infrastructure | **done** | 9 views, hosts present |
+| GUI drives the cloud path | waiting | needs B3DCloud in the bundle |
+
+## Build
+
+```
+47701277429 @ bf1de89   Build running (~3 min in)
+  packaging guard armed: a bundle without resources fails instead of publishing
+```
 
 ## Next
-Run 47701277429 -> Release (must contain resources or it fails) ->
-`switch-to-release.sh` -> UI probe.
+Release -> `switch-to-release.sh` -> re-run this same probe; `hasB3DCloud` must flip
+to `"function"`, and the `can not find function bambu_network_*` lines must be gone.
 
 ## Blocked
 Human sign-in; sign-in page behind Cloudflare.
