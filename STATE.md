@@ -1,55 +1,48 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 13:40 CST
+Updated: 2026-12-08 14:00 CST
 
-## MILESTONE 116: a second path to the bundle, on 8 cores instead of 4
+## MILESTONE 117: the 202 fallback is not the shortcut I hoped for
 
-The CI build is honest-ETA 5–6 hours against a 350-minute job timeout, so it may be
-killed rather than fail. Rather than bet on one run, checked whether the build host
-(202) can produce the same artefact — it has the incremental tree and 8 cores.
+Tried to resume the build on the 8-core host. Findings, in order:
 
-### Where that tree stands
+### The existing objects are real but incomplete
 
 ```
-stub already patched         60 x b3d_cloud in printer-link/lan_printer_agent.cpp
-bridge file present          printer-link/b3d-cloud.js, 2668 bytes
-CMakeLists patched           was 0, now 2 x b3d-cloud.js
-produced js has the bridge   was 0, needs a relink to become non-zero
+libslic3r_gui objects      210 / 226      <- 93% done, genuinely useful
+libslic3r core objects       0            <- needs a full compile
+total .o on the host      9142, but only 13 MB
+no build in progress      load average 0.18
 ```
 
-So the only thing missing was the CMake pre-js entry. Applied it there:
+So the tree holds a real partial build, and the previous run stopped partway through.
 
-```
-PASS  pre-js injected
-PASS  LINK_DEPENDS injected
-PASS  b3d-cloud.js appears :: 2x
-PASS  pre-js before wrap flags
-PASS  LINK_DEPENDS mentions it
-wrote 39211 bytes to .../browser-build/CMakeLists.txt
-RESULT: ALL-PASS
-```
+### Two things block a simple resume
 
-That is the same patch script the CI uses, reporting against the real file — not a
-copy, and it re-read what it wrote.
+| Blocker | Detail |
+|---|---|
+| `build.sh` orchestrates docker | line 61: `docker image inspect $IMAGE`; it must run on the host, not inside a container |
+| it deletes the patch tree | line 69: `CMD="rm -rf /w/browser-port"; run` — a fresh copy each time, by design |
 
-### What this buys
+The second one matters: the patched `browser-port` I set up (CMakeLists 2x, stub 60x) would be
+removed. The patches come from `ours/`, so they would be re-applied — but that means running
+the whole source-prepare and compile chain, not just a relink.
 
-| Path | Cores | Expected | Constraint |
-|---|---|---|---|
-| CI workflow | 4 | 5–6 h | 350-minute job timeout |
-| build host 202 | 8 | ~2–3 h | none; it is my own machine |
+### Conclusion
 
-The second path has no timeout and twice the parallelism. It also uses an incremental
-tree that has already compiled most of the code once, which is where most of the
-saving comes from.
+**This path is roughly as long as the CI build, not shorter.** The 210 GUI objects save
+something, but `libslic3r` core at 0 means the bulk of the compile remains. Running it on 8
+cores instead of 4 helps by maybe 2x, against the CI job having no timeout pressure yet.
 
-### Not committed to it yet
+I am not starting it. Two parallel full builds on the same host, one of which may be
+competing for the same /opt/b3dcache, is a worse bet than letting the CI run finish — it is
+at 61 minutes of an estimated 300+, with 289 minutes of timeout headroom left.
 
-A relink on 202 has failed before for environment reasons (emscripten regenerating its
-sysroot ports, then an `emscripten_longjmp` mismatch). Those were resolved by doing the
-build in a clean tree. So this is a *second* path, not a replacement: if the CI run
-survives its timeout, that is still the better artefact because it comes from a clean
-container. The 202 path is the fallback if the timeout hits.
+### What was still worth doing
+
+The CMake patch on 202 is applied and verified (`ALL-PASS`, wrote the real file). If the CI
+run does die at the timeout, that host is one `build.sh` invocation away from being useful,
+and the invocation is now known: run it on the host, not in a container.
 
 ## Objective status
 
@@ -61,14 +54,13 @@ container. The 202 path is the fallback if the timeout hits.
 | multi-account isolation | done |
 | low memory | done |
 | CI -> Docker image | green |
-| CI -> wasm bundle | Build running; timeout risk identified |
-| fallback bundle path | **CMakeLists patched on 202**, relink not yet run |
+| CI -> wasm bundle | Build 61 min, ~289 min timeout headroom |
+| fallback on 202 | patched and understood; not faster, not started |
 | login | flow reaches the printer step |
-| **GUI drives the cloud path** | CI Build ~59 min; fallback ready to try |
+| **GUI drives the cloud path** | waiting on the CI build |
 
 ## Next Action
-Watch the CI run. If it approaches 350 minutes, start the 202 relink rather than
-waiting for the kill.
+Let the CI run. Re-evaluate the fallback only if it approaches the timeout.
 
 ## BLOCKED
 Real account sign-in; one human file-pick for slicing.
