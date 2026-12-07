@@ -1,18 +1,19 @@
-fix(ci): strip the third-party helper BEFORE the build, not after
+fix(third-party): follow the upstream deployment - do not load the printer link at all
 
-net-worker.js is a --pre-js, so its contents are baked into bambustudio.js during
-compilation. Editing it afterwards cannot change the emitted bundle - which is why the
-"Connect your printer" prompt survived a post-build strip that reported success.
+Checked https://slicers.boolean3d.com/bambu/2.09.02.62-24/ instead of reasoning about it.
+Its bambustudio.js contains helper-downloads and slicers.boolean3d exactly once each -
+the same code we have. What it does NOT have is /printer-link/lan-printer-link.js (404),
+and since B3DHelper.line() is what creates the "Connect your printer" box, that box can
+never appear there.
 
-Two further mistakes in the previous attempt, both now fixed:
+So the fix is not to strip the code, it is to not load it. cmake-sync-patch.py now
+REPLACES the printer-link --pre-js entry with the cloud bridge instead of appending
+after it, and does the same in LINK_DEPENDS. Verified on the pristine upstream
+CMakeLists: printer-link disappears entirely, b3d-cloud.js takes its place, ALL-PASS.
 
-1. The path was /w/browser-port/... but build.sh compiles from $RUNNER_TEMP/w, and at
-   overlay time neither exists yet - the step failed with "file not found", which read
-   as a wrong path rather than a wrong stage.
-2. It guessed one slicer path. The upstream checkout holds several (snapmaker-orca,
-   prusaslicer, ...), each with its own shared/net/net-worker.js, so the step now walks
-   them all and refuses to build if it finds none.
+This also removes the need to patch net-worker.js - upstream files stay untouched.
 
-Moved to just before Build; a reorder script misplaced the comment on its first run,
-which left two copies of the step - removed the duplicate and verified the order is
-Overlay -> Strip -> Build -> Package -> Publish.
+Also worth recording, because it changes what can be borrowed from that reference:
+their build has no cloud path whatsoever (user_ticket_login, get_my_token, change_user,
+build_login_info, bambulab.cn, ticket - all zero occurrences). It is an offline slicer.
+Our deployment needs the official plugin, so only this one technique transfers.

@@ -17,6 +17,17 @@ s = target.read_text()
 LINK_JS_TAIL = "printer-link/lan-printer-link.js"
 NEW_JS_TAIL  = "printer-link/b3d-cloud.js"
 
+# The upstream reference deployment (slicers.boolean3d.com/bambu/2.09.02.62-24/) does
+# not ship a printer link at all: its /printer-link/lan-printer-link.js is 404, and
+# because B3DHelper.line() is never called, its "Connect your printer" box with the
+# third-party helper download never appears. Its bambustudio.js still CONTAINS that
+# code - it simply is never driven.
+#
+# That is the cleanest fix for the same symptom here, and it does not require patching
+# upstream files: drop the printer link from the pre-js list entirely. The cloud bridge
+# is injected separately and does not depend on it.
+DROP_LINK = True
+
 def report(name, ok, detail=""):
     print(("PASS  " if ok else "FAIL  ") + name + ((" :: " + detail) if detail else ""))
     return ok
@@ -35,20 +46,35 @@ else:
     pat = re.compile(r"(--pre-js [^\s\"]*" + re.escape(LINK_JS_TAIL) + r"\")")
     m = pat.search(s)
     if m:
-        s = s[:m.end()] + " \"SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + "\"" + s[m.end():]
-        ok &= report("pre-js injected", True)
+        if DROP_LINK:
+            # Replace the printer link with the cloud bridge, keeping the surrounding
+            # quoting intact. The link is what drives B3DHelper.line(), so removing it
+            # is what stops the third-party download box - the same thing the upstream
+            # reference deployment does by simply not shipping the file.
+            s = s[:m.start()] + "--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + s[m.end():]
+            ok &= report("printer link replaced by cloud bridge", True)
+        else:
+            s = s[:m.end()] + " \"SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + "\"" + s[m.end():]
+            ok &= report("pre-js injected", True)
     else:
         ok &= report("pre-js injection", False, "lan-printer-link.js not found")
 
-    # 2. LINK_DEPENDS : same tail appears in the DEPENDS list
+    # 2. LINK_DEPENDS : same tail appears in the DEPENDS list. With DROP_LINK the link
+    #    is replaced there too, so the link file is neither compiled in nor a dependency.
     if "LINK_DEPENDS" in s:
-        s2 = s.replace("\"${CMAKE_CURRENT_SOURCE_DIR}/" + LINK_JS_TAIL + "\"",
-                       "\"${CMAKE_CURRENT_SOURCE_DIR}/" + LINK_JS_TAIL + "\" \"${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + "\"", 1)
+        if DROP_LINK:
+            s2 = s.replace("\"${CMAKE_CURRENT_SOURCE_DIR}/" + LINK_JS_TAIL + "\"",
+                           "\"${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + "\"", 1)
+            what = "LINK_DEPENDS replaced"
+        else:
+            s2 = s.replace("\"${CMAKE_CURRENT_SOURCE_DIR}/" + LINK_JS_TAIL + "\"",
+                           "\"${CMAKE_CURRENT_SOURCE_DIR}/" + LINK_JS_TAIL + "\" \"${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + "\"", 1)
+            what = "LINK_DEPENDS injected"
         if s2 != s:
             s = s2
-            ok &= report("LINK_DEPENDS injected", True)
+            ok &= report(what, True)
         else:
-            ok &= report("LINK_DEPENDS injection", False, "dep entry not matched")
+            ok &= report(what, False, "dep entry not matched")
     else:
         ok &= report("LINK_DEPENDS present", False)
 
@@ -58,6 +84,12 @@ head = d.split("--wrap=dlopen")[0]
 ok &= report("pre-js before wrap flags", NEW_JS_TAIL in head)
 dep_line = "".join(l for l in d.splitlines() if "LINK_DEPENDS" in l or NEW_JS_TAIL in l)
 ok &= report("LINK_DEPENDS mentions it", NEW_JS_TAIL in dep_line)
+if DROP_LINK:
+    # The whole point: the printer link must be gone from the pre-js list, because that
+    # list is what pulls in B3DHelper.line() and with it the third-party download box.
+    prejs_line = "".join(l for l in d.splitlines() if "--pre-js" in l and "printer-link" in l)
+    ok &= report("printer link removed from pre-js", LINK_JS_TAIL not in d,
+                 "still present" if LINK_JS_TAIL in d else "gone")
 
 # Write back only when something actually changed and everything passed.
 if not ok:
