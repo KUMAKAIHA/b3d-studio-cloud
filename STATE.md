@@ -2,41 +2,34 @@
 
 Updated: 2026-12-09 08:45 CST
 
-## MILESTONE 148: the deployment tooling on 211 matches the repo, verified by hash
+## MILESTONE 149: production still works after every config change
 
-Before a release lands is the wrong time to discover that the scripts on the server are old.
-Compared all three:
-
-```
-                       repo                                                              deployed
-accept-release.sh      d78ad2f4...8609ceb0                                              d78ad2f4...8609ceb0
-switch-to-release.sh   fd599137...35beea526e                                              fd599137...35beea526e
-accept-b3dcloud.sh     ca6913c4...8504bf029b                                              ca6913c4...8504bf029b
-```
-
-All identical, so the acceptance criteria that will judge the incoming bundle are the ones
-in the repository — including the four-file check added in milestone 108 and the tightened
-file list.
-
-### Resources
+Several rounds edited nginx, the entrypoint and the bridge, then reloaded production each
+time. Re-verified all the paths that matter:
 
 ```
-candidate port 8142   free
-disk                  40G used / 14G free / 74%
-bundle server          /opt/bundle-server.sh present (1341 bytes)
+/cloud-login/status   200
+/cloud-login/reset    200
+/healthz              200
+/                     200
 ```
 
-### So the sequence is ready, not improvised
+and the websocket, end to end:
 
 ```
-download the release asset
-switch-to-release.sh     acceptance -> publish -> candidate on 8142 -> 8 paths -> swap
-assert-stub-coverage     expect 16 -> 0 owned symbols missing
-e2e-ui                   expect a sliced plate
+upgraded: True
+event frame bytes: 89
+half type: reply, payload 02.09.02.50
 ```
 
-Each of those four already exists and has been exercised individually; what has not happened
-is all four against a bundle that contains the stub.
+So the ticket callback is reachable and the plugin answers through it. Nothing regressed.
+
+### A note on the measurement
+
+A plain `curl` against `/cloud` hangs — a websocket upgrade holds the connection open by
+design, so that is not a fault. The probe has to speak the protocol (send the upgrade, read
+one frame, close). The earlier timeout in this round was my own tool choice, not a
+service problem.
 
 ## Objective status
 
@@ -46,16 +39,18 @@ is all four against a bundle that contains the stub.
 | full GUI, native HTML | wizard, plater, preview, slice |
 | slicing works | 152 layers, 1.22 m, 10m37s |
 | end-to-end UI script | reproducible |
-| official closed plugin (server) | done, ticket callback verified |
+| official closed plugin (server) | done; **re-verified after all edits** |
 | multi-account isolation | measured |
 | low memory | 52 MB idle |
-| CI -> Docker image | green, hash asserted, gzip proven present |
-| **deployment tooling** | **in sync with the repo, port free, disk fine** |
-| CI -> wasm bundle | run started 00:34Z, ~3 min of ~90 |
+| CI -> Docker image | green, hash asserted, gzip proven |
+| deployment tooling | in sync, port free, disk fine |
+| acceptance discriminates | proven with a negative and a positive bundle |
+| CI -> wasm bundle | run started 00:34Z, ~8 min of ~90 |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the wasm run.
+Wait for the wasm run (~02:04Z expected).
 
 ## BLOCKED
-A real ticket or a real account for sign-in.
+A real ticket or a real account for sign-in. Route B is now documented as unverified for a
+stated reason rather than recommended.
