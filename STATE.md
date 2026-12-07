@@ -1,74 +1,83 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 20:05 CST
+Updated: 2026-12-08 20:25 CST
 
-## MILESTONE 136: the whole UI path is now one repeatable script
+## MILESTONE 137: 84 missing plugin symbols, counted by the app itself
 
-`deploy/e2e-ui.mjs` takes a clean browser to a sliced plate:
-
-```
-navigate https://192.168.100.211:8140/
-welcome -> ok
-region  -> ok
-next    -> ok
-agree   -> ok
-printer -> ok
-finish  -> ok
-memfs bytes 1309
-new project  {"sent":true,"frame":1}
-open model   {"sent":true,"frame":1}
-state {"canvases":36}
-shot e2e.png
-```
-
-and the screenshot is the same sliced result: **152 layers, 1.22 m, 3.69 g, 10m37s**.
-
-The difference from previous rounds is that this is one command, not a sequence of
-rounds. Every step in it was discovered by measurement, and each carries a comment naming
-the C++ line it corresponds to, so an upstream change can be traced rather than
-re-discovered.
-
-### What it is for
-
-When the patched bundle lands, the question becomes "does the app still do all of this?"
-That is now a single run with a screenshot, not a fresh investigation.
-
-### The console errors are known noise
+The verdict script collected 130 console lines from a loaded app and found:
 
 ```
-151 errors, first: ../owx/src/wasm/bitmap.cpp(784):
-  assert "Assert failure" failed in GetPalette(): GetPalette is not implemented
+missing plugin symbols: 84
+  bambu_network_connect_server
+  bambu_network_refresh_connection
+  bambu_network_start_subscribe
+  bambu_network_stop_subscribe
+  bambu_network_add_subscribe
+  bambu_network_del_subscribe
+  bambu_network_enable_multi_machine
+  bambu_network_send_message
+  bambu_network_change_user
+  bambu_network_user_logout
+  ... 74 more
 ```
 
-wx calls an unimplemented palette API on wasm; the app draws correctly regardless. Noted
-so a future run does not treat 151 errors as a regression.
+**That is the size of the gap**, measured by the application rather than estimated by me.
+Eighty-four calls it tries to make and cannot find. It also explains why the cloud UI in a
+stock bundle does nothing: `connect_server`, `change_user` and `send_message` are all in
+that list.
 
-### The sequence, and where each piece came from
+### The compatibility line did not appear
 
-| Step | Mechanism | Source |
-|---|---|---|
-| wizard clicks | `d.querySelector(<class>).click()` inside a wxWebView frame | the frames are DOM |
-| model into the app | `FS.writeFile` to `/home/web_user/Uploads` | `wxWASM_UPLOAD_DIR`, `page-bridge-web.js:514` |
-| new project | `{command:"homepage_newproject"}` | `GUI_App.cpp:5689` |
-| load model | `{command:"homepage_open_recentfile", data:{path}}` | `GUI_App.cpp:5717` |
-| slice | mouse event at the button | canvas-drawn, no DOM node |
+`m_networking_compatible=` was expected from `GUI_App::is_compatibility_version()`, but no
+line matched in 130 collected console lines. So the script correctly reported:
+
+```
+VERDICT: INCONCLUSIVE - the app did not state compatibility in this run
+```
+
+Two possible reasons, and I have not distinguished them yet:
+
+| Possibility | How to tell |
+|---|---|
+| the function is only called when the guide dialog opens | open the guide and watch |
+| Boost log lines do not reach `console` at this level | check which severities surface |
+
+Either way the **84 missing symbols are a better assertion than the flag**: they are many,
+specific, and each name is a concrete capability the bundle lacks.
+
+### So the acceptance criterion becomes
+
+```
+stock      -> 84 distinct missing bambu_network_* symbols
+patched    -> far fewer, ideally only the 12 never implemented
+```
+
+That is measurable, and it degrades gracefully: even a partial patch shows a smaller
+number, which tells us which stubs landed and which did not.
+
+### The script is now `deploy/assert-plugin-verdict.mjs`
+
+It runs the app, collects console output, lists the distinct missing symbols, and exits
+non-zero unless the app reports the plugin compatible. On the current bundle it exits 1
+with `INCONCLUSIVE` and the 84-symbol list.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | deployed, stable |
-| full GUI, native HTML | wizard, plater, preview |
+| web BambooStudio on 211 | deployed, stable |
+| full GUI, native HTML | wizard, plater, preview, slice |
 | slicing works | 152 layers, 1.22 m, 10m37s |
-| **end-to-end UI script** | **runs clean, reproducible** |
+| end-to-end UI script | reproducible |
+| **plugin gap, quantified** | **84 distinct missing symbols** |
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
-| CI -> wasm bundle | run 47714180209 in progress (~53 min) |
+| CI -> wasm bundle | run 47714180209 in progress (~62 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the bundle; then switch, accept, and re-run e2e-ui.mjs against it.
+Wait for the bundle; re-run this script and compare the missing-symbol count.
 
 ## BLOCKED
 A real ticket or a real account for sign-in.
