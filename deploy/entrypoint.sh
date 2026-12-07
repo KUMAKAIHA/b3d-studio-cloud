@@ -118,11 +118,32 @@ echo "[b3d] starting login callback server"
 LOGIN_PORT=13618 GATEWAY_SOCK=http://127.0.0.1:8200 node /opt/b3d/login.mjs &
 LPID=$!
 
+# Access control. Without this the site is open to anyone who can reach the port,
+# and the agent session directories (which can hold a signed-in token) never expire.
+echo "[b3d] starting admin"
+mkdir -p /var/lib/b3d-admin
+B3D_ADMIN_DATA=/var/lib/b3d-admin \
+B3D_AGENTS_DIR=/var/lib/b3d/agents \
+B3D_ADMIN_PORT=8300 \
+B3D_ADMIN_USER="${B3D_ADMIN_USER:-admin}" \
+B3D_ADMIN_PASS="${B3D_ADMIN_PASS:-}" \
+node /opt/b3d/admin.mjs &
+MPID=$!
+for i in $(seq 1 20); do
+  curl -s -o /dev/null -m 2 http://127.0.0.1:8300/admin/api/public && break
+  sleep 0.5
+done
+if curl -s -o /dev/null -m 2 http://127.0.0.1:8300/admin/api/public; then
+  echo "[b3d] admin ready"
+else
+  echo "[b3d] admin FAILED - nginx will refuse every request until it is up"
+fi
+
 echo "[b3d] starting nginx"
 nginx -g 'daemon off;' &
 NPID=$!
 
-wait -n $APID $GPID $LPID $NPID
+wait -n $APID $GPID $LPID $MPID $NPID
 echo "[b3d] a daemon exited; shutting down"
 kill $APID $GPID $LPID $NPID 2>/dev/null
 wait 2>/dev/null

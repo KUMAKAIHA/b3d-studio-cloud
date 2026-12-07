@@ -29,7 +29,12 @@ RUN cd /opt/b3d/build/agentd && bash build.sh \
 # ── gateway (no npm deps on purpose) ────────────────────────────────────────
 COPY gateway/gateway.mjs /opt/b3d/gateway.mjs
 COPY gateway/login.mjs   /opt/b3d/login.mjs
-RUN node --check /opt/b3d/gateway.mjs && node --check /opt/b3d/login.mjs
+COPY gateway/admin.mjs   /opt/b3d/admin.mjs
+COPY deploy/admin-login.html /opt/b3d/admin-login.html
+COPY deploy/admin-panel.html /opt/b3d/admin-panel.html
+COPY deploy/admin-panel.js   /opt/b3d/admin-panel.js
+RUN node --check /opt/b3d/gateway.mjs && node --check /opt/b3d/login.mjs \
+    && node --check /opt/b3d/admin.mjs && node --check /opt/b3d/admin-panel.js
 
 # ── the official plugin + its cert, fetched at build time ───────────────────
 # Public CDN, no auth: the same URL the slicer itself hits on a fresh install.

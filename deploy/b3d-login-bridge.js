@@ -14,6 +14,76 @@
 (function () {
   'use strict';
 
+  // ── loading overlay ────────────────────────────────────────────────────────
+  // The wasm shell shows a bare "Downloading data..." while 163 MB arrives, which
+  // reads as a broken page rather than as progress. This draws a real loader over
+  // the app: a mark, a progress bar fed by the shell's own status text, and finally
+  // a fade-out when the canvas comes alive. It is purely cosmetic - if anything here
+  // throws, the app still loads underneath.
+  (function loader() {
+    try {
+      var css = document.createElement('style');
+      css.textContent = [
+        '#b3d-load{position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;',
+        'align-items:center;justify-content:center;background:#0f1115;color:#e6e9ef;',
+        'font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .45s ease}',
+        '#b3d-load.gone{opacity:0;pointer-events:none}',
+        '#b3d-load .mark{width:56px;height:56px;border-radius:14px;background:linear-gradient(135deg,#31c48d,#4f8cff);',
+        'display:flex;align-items:center;justify-content:center;font-weight:700;font-size:22px;',
+        'color:#0f1115;margin-bottom:22px;animation:b3dpulse 1.6s ease-in-out infinite}',
+        '@keyframes b3dpulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.94);opacity:.82}}',
+        '#b3d-load h1{font-size:16px;margin:0 0 6px;font-weight:600}',
+        '#b3d-load p{margin:0 0 22px;color:#8b93a7;font-size:12.5px;min-height:18px}',
+        '#b3d-load .bar{width:260px;height:3px;border-radius:3px;background:#232936;overflow:hidden}',
+        '#b3d-load .bar i{display:block;height:100%;width:0;border-radius:3px;',
+        'background:linear-gradient(90deg,#31c48d,#4f8cff);transition:width .5s ease}',
+        '#b3d-load .hint{margin-top:18px;color:#5d6577;font-size:11.5px}'
+      ].join('');
+      document.head.appendChild(css);
+
+      var el = document.createElement('div');
+      el.id = 'b3d-load';
+      el.innerHTML = '<div class="mark">B</div><h1>BambuStudio</h1>' +
+        '<p id="b3d-load-msg">正在加载界面…</p>' +
+        '<div class="bar"><i id="b3d-load-bar"></i></div>' +
+        '<div class="hint">首次打开需要下载约 163 MB，之后会缓存 30 天</div>';
+      (document.body || document.documentElement).appendChild(el);
+
+      var msgEl = el.querySelector('#b3d-load-msg');
+      var barEl = el.querySelector('#b3d-load-bar');
+      var t0 = Date.now(), done = false, pct = 0;
+
+      // The shell writes its status into the page; mirror it instead of inventing one.
+      function readStatus() {
+        try {
+          var t = (document.body && document.body.innerText) || '';
+          var m = t.match(/(下载|Downloading|Running|Preparing|Compiling|\.\.\.)/i);
+          if (m) msgEl.textContent = m[1] === 'Downloading' ? '正在下载资源…' : '正在启动引擎…';
+        } catch (e) {}
+      }
+
+      // Progress is a soft estimate: the bar creeps toward 90% and only completes when
+      // a canvas actually exists. Faking a fast finish would be worse than a slow bar.
+      var iv = setInterval(function () {
+        readStatus();
+        var secs = (Date.now() - t0) / 1000;
+        var target = secs < 4 ? secs * 6 : secs < 20 ? 24 + (secs - 4) * 4.4 : Math.min(90, 95 - 600 / secs);
+        pct = Math.max(pct, Math.min(90, target));
+        barEl.style.width = pct + '%';
+        var n = document.querySelectorAll('canvas').length;
+        if (n >= 2 || secs > 120) {
+          done = true; clearInterval(iv);
+          barEl.style.width = '100%';
+          msgEl.textContent = '就绪';
+          setTimeout(function () { el.classList.add('gone'); }, 380);
+          setTimeout(function () { try { el.remove(); } catch (e) {} }, 1100);
+        }
+      }, 250);
+    } catch (e) {
+      // A cosmetic failure must never block the app.
+    }
+  })();
+
   var CLOUD_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/cloud';
   var ws = null, open = false, seq = 1, waiting = {};
 
