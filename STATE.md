@@ -96,6 +96,25 @@ bundle that does not render.**
 | CI -> wasm bundle | **needs a rebuild with the fixed stub** |
 | sign-in | blocked on a real account |
 
+## OPERATING RULE (set by the user, 2026-12-09)
+
+**211 is the deployment target only. Tests run on GitHub (CI) or on 202.**
+
+What this changes about my recent practice, stated plainly:
+
+| I did | Why it was wrong |
+|---|---|
+| started a comparison container on 211 (:8194) to A/B the two bundles | that is a test on the production host |
+| ran repeated `docker exec` probes inside the production container | turns production into a lab |
+| copied the old wasm over the live site to isolate the crash | temporarily served an unintended build to users |
+
+The last one did find the root cause in one step, and I would do the same experiment again -
+but on 202. From here:
+
+- **CI**: anything a workflow can assert (bundle contents, symbols, worker pair, gzip, image)
+- **202**: renders, canvas counts, slicing, container A/B - it already builds the wasm
+- **211**: only the final `docker run` of an accepted image, plus read-only health checks
+
 ## Next Action
 Trigger the wasm rebuild so the published bundle carries the fixed stub and the worker pair;
 then re-run slicing on production.
