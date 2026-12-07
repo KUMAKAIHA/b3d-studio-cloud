@@ -1,102 +1,84 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 02:35 CST (sign-in solved — measured end to end)
+Updated: 2026-12-08 03:55 CST — backend proven end to end, front end blocked on one file
 
-## The one thing that was blocking sign-in is now solved
+## Where this actually stands
 
-The account on the desktop BambuStudio at `~/AppData/Roaming/BambuStudio` turned out
-to be a **complete, reusable sign-in**, and the closed-source plugin accepts it:
+Backend: done and measured. Front end: one known cause, a build is running for it.
 
-| Probe | Seeded session | Control (no seed) |
+    wasm run 47904739322  d23be6a  in progress  <- ships home-folder-sync.js
+    202 + real Chromium:  backend PASS, GUI 37 canvases reachable on the OLD bundle
+    211: not touched, waiting for approval as instructed
+
+## Measured on 202, real browser, this session
+
+| Check | Result | How |
 |---|---|---|
-| `user_login` event at init | **`0 1`** (plugin: login ok) | none |
-| `is_login` | **`1`** | `0` |
-| `get_user_id` | **`682368263`** | empty |
-| `connect_server` -> `server_connected` | **`1`** | `0` |
-| `get_user_print_info` | **rc=0, HTTP 200**, 2 real printers | `-11 0` |
-| `get_user_tasks` | **`{"total":137,...}`** | `-1 SSL ...` |
+| sign-in reaches agentd | is_login=1, user_id=682368263 | seeded session, one socket |
+| identity reaches the page | {name:KUMAKAIHA, avatar:...} | agentd login_info |
+| cloud REST | print_info -> rc=0 HTTP 200 | 2 real printers + access codes |
+| cloud tasks | user_tasks -> total 137 | live API |
+| GUI renders | **37 canvases** | Playwright, old bundle |
+| no third-party in DOM | 0 helper-downloads | new bundle |
+| slicing | 152 layers / 1.22 m / 3.69 g | earlier, unchanged |
 
-Real devices returned by the official plugin, over the official cloud:
+## The three things that were not what they looked like
 
-```
-03919D542107920  Alan的玩具制造器        A1     online  access_code 61320565
-20P9BJ5C1601172  Alan的智造中心          X2D    online  access_code 0f7db4a0
-```
+1. **0 or 2 canvases was a rate limit, not a crash.**
+   The container ran an nginx config older than this repo, with rate=30r/s. The
+   browser bursts dozens of requests at bambu/resources/web on load, got 429 for
+   jQuery, and died with `$ is not defined`. Same bundle, only the limit changed:
+   **2 -> 37 canvases**. The repo file already says rate=300r/s and 300 also reaches
+   37, so nothing in the repo needed changing — the container was stale.
 
-The credential is the **768-byte `BambuNetworkEngine.conf`** in that directory (opaque
-AES blob; first 16 bytes identical to the 32-byte template every blank session gets).
-`docs/SEED-EVIDENCE.md` used to end with "no signed-in directory has ever been seen
-here" — that question is now answered: **yes, it is file-backed and it transfers.**
+2. **can not find function bambu_network_* is benign.**
+   The healthy 37-canvas bundle prints the identical wall of lines. The stub table is
+   deliberately smaller than the plugin. Two investigations blamed these for failures
+   they had nothing to do with.
 
-## The second bug this exposed: the plugin's TLS had no trust root
+3. **Playwright's headless shell has no JSPI.**
+   WebAssembly.Suspending is not a constructor killed the app before the GUI could
+   start. Chrome enables it; the headless shell does not. Fixed with
+   --enable-features=WebAssemblyJSPI --js-flags=--experimental-wasm-jspi.
+   Measured: Suspending undefined -> function.
 
-`libbambu_networking.so` statically links curl/OpenSSL and does not consult the system
-store. Every HTTPS call failed with
+## Why a CI bundle stopped at 2 canvases and a hand-built one did not
 
-```
-SSL peer certificate or SSH remote key was not OK   (rc=-1, http=0)
-```
+home-folder-sync.js (70 KB) was never in this repository. deploy/dev/inject-hfs.sh
+pasted it into a running container, so only hand-built bundles had it. It keeps
+/home/web_user in IndexedDB and must load before the slicer, non-async.
 
-while `curl` **in the same container** reached `bambulab.cn` with `ssl_verify=0`.
-Client certs were ruled out first (both pairs, including the desktop's, behave the same;
-the `slicer_base64.cer` on disk expired 2022-07-13 and the desktop uses it happily, so it
-is not a TLS client cert at all). The fix is two env vars:
+Commit d23be6a puts it in the bundle and injects it, and fails the package step if it
+is absent, unrecognised, or if the bootstrap tag cannot be found. Audit before it
+entered the tree: 0 http(s) URLs, 0 helper-downloads, and the account-sync branch only
+runs when the page carries #b3d-door — otherwise it is pure IndexedDB.
 
-```
-SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
-CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
-```
+## Rules learned the hard way, each of which cost real time
 
-MQTT was never affected (`server_connected=1` both ways), which is exactly why this
-looked like "Bambu rejects the ticket" for so long. **`http=0` in a plugin error means the
-request never left the box — it is not an upstream rejection.** The old note "坏 ticket
-4.29 秒被拓竹拒绝" was a misread; the measured call now takes 28 s and is a timeout.
+- http=0 in a plugin error means the request never left the box. It is not an
+  upstream rejection. (The old note about a bad ticket being rejected in 4.29 s was a
+  misread.)
+- One socket = one forked session. A fresh connection per command creates a new
+  session each time, which is why server_connected kept reading 0.
+- docker cp into a running container does NOT survive a restart — the file is reset
+  from the image layer. Use a bind mount.
+- Text file busy: rename over the path, do not overwrite it.
+- A canvas plateau at 1-2 is the loader working, not a crash. Wait for the healthy
+  threshold instead of stopping at the first plateau.
+- SSH by relative key path only: cd to the workspace first, then use
+  ./.secrets/forxshell. Absolute paths fail authentication.
 
-## Done and verified
+## Open
 
-| Capability | Evidence |
-|---|---|
-| GUI renders | 37 canvases, browser-measured |
-| Slicing | 152 layers / 1.22 m / 3.69 g / 10m37s |
-| Cloud plugin runs | agentd dlopen, 61 hooked symbols |
-| **Signed in, no browser** | seed -> is_login=1, user_id=682368263 |
-| **Cloud REST works** | user_tasks 137 items, print_info HTTP 200 |
-| **Bound printers visible** | 2 devices with access codes |
-| Multi-account isolation | fork+COW, per-session dir/process |
-| Low memory | 52 MB idle, 479 MB at 8 concurrent |
+1. wasm run 47904739322 (d23be6a) — expect the bundle to carry hfs and reach 37.
+2. Then: docker image, deploy to 202, Playwright acceptance with all checks green.
+3. Then: report evidence and **wait for the user's approval before touching 211**.
+4. get_user_nickname must stay absent from the export table (exporting it crashes the
+   wasm at start-up). Acceptance: grep -c = 0.
 
-## Changed in this session
+## Verification
 
-- `deploy/entrypoint.sh` — sets `SSL_CERT_FILE`/`CURL_CA_BUNDLE` (the actual fix), and
-  honours `/var/lib/b3d/preseed` as `B3D_AGENT_SEED` (the seed was documented in
-  docker-compose.yml but **never plumbed through the entrypoint**).
-- `STATE.md` — this file.
+    cd /opt/b3d/pw && B3D_TARGET=https://192.168.100.202:8098/ node accept-web.mjs
 
-Not yet built/rolled into an image, and not yet on 211.
-
-## Still open
-
-1. **Build + deploy.** `9c16f13` (printer-link overlay) has **never had a wasm.yml run**
-   — only docker.yml, which failed. The wasm run in flight is `1930b89`, which predates
-   that fix, so it will still fail the third-party-URL acceptance. Dispatch wasm.yml on
-   the current HEAD before verifying anything.
-2. **Verify on 202, not 211**: no `helper-downloads`, `build_login_info` present, login
-   chip visible, 37 canvases.
-3. **The GUI still will not show the signed-in state on its own** until
-   `bambu_network_build_login_info` is wired into the page path
-   (`g_login_info` is filled from the ticket flow only — see `cmd == "login_info"`).
-   With the seed there is no ticket, so agentd must answer `login_info` from
-   `get_my_profile` on a seeded session too. That is the remaining code change.
-4. `get_user_nickname` must stay **absent** from the exported table (exporting it
-   crashes the wasm at startup). Acceptance: `grep -c` = 0.
-
-## Verification commands
-
-```bash
-# seeded session, one persistent socket (NOT one socket per command — each new
-# connection forks a fresh session, which is why server_connected always read 0)
-ssh -i ./.secrets/forxshell -p 22022 root@192.168.100.202 'sh -s' < tmp-e2e.sh
-```
-
-Correct acceptance for a session: `is_login=1`, `user_id` non-empty,
-`server_connected=1`, `print_info` starts with `0\t200`, `user_tasks` has `total`.
+Green means: authenticated, canvas >= 30 (37 healthy), account visible, 0
+helper-downloads, 0 failed requests, 0 http >= 400, 0 page errors.
