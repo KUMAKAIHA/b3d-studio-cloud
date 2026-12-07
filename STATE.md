@@ -108,3 +108,15 @@ Two things that are NOT the gate, both proven by experiment rather than reading:
 So "keep the wizard from re-opening" is not a bug to fix. The real remaining gap is
 that no printer profile exists in the web build yet, which is what the wizard is
 asking for.
+
+## Bundle pairings, measured (2026-12-08 06:10)
+
+| js | wasm | canvases |
+| --- | --- | --- |
+| old | old | 37 (healthy) |
+| new | old | 0 - LinkError Import #179 env glBufferSubData requires a callable |
+| new | new (same build) | 1 |
+
+The matched pair is broken too, so the last unpinned build produced an unusable
+artifact regardless of assembly. Any bundle that reaches 0 canvases with that
+LinkError is a js/wasm mismatch, not an app bug.
