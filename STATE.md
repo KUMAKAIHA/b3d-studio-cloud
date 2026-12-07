@@ -1,42 +1,38 @@
-# Long-run behaviour: one hour and a half of uptime, nothing grew
+# STATE — 211 private web BambuStudio with official cloud plugin
 
-A leak that shows up over hours would not appear in a burst test. The container has been
-up for a while, so the numbers are worth recording as a baseline.
+Updated: 2026-12-09 09:05 CST
 
-## Measured
+## MILESTONE 154: caching confirmed, and a wrong guess about Range corrected
+
+Two properties of the delivery that matter to a user, neither previously measured:
+
+## 1. The assets are cached for 30 days and marked immutable
 
 ```
-agentd processes      1
-parent uptime         5469 s  (~1 h 31 min)
-parent RSS            52,996 KB  (52 MB)
-session directories   88
-agents dir total      2.0 MB
+bambustudio.data
+  Cache-Control: public, max-age=2592000, immutable
+  ETag: "6b15ac33-1719bb99"
+  Last-Modified: 2026-12-06 18:40:51 GMT
 ```
 
-## Read against the earlier burst test
+So the 163 MB is a **first-visit** cost. A returning visitor revalidates with the ETag at
+most, and `immutable` means the browser will not even ask within the lifetime. That is what
+makes the size tolerable in practice.
 
-| Condition | Processes | RSS |
-|---|---|---|
-| idle, fresh start | 1–2 | 52 MB |
-| 8 concurrent sessions | 10 | 479 MB |
-| after closing them | 2 | 52 MB |
-| **1.5 hours later, no users** | **1** | **52 MB** |
+## 2. Range requests still get the compressed bytes
 
-The last row is the one that matters: after everything that happened with this container —
-many browser sessions, probes, config reloads — it sits at exactly the baseline it started
-from.
+I saw `Content-Range: bytes 0-1023/387562393` and guessed that a Range request bypassed
+gzip — 387 MB being the uncompressed length. Measured instead:
 
-## The session directories
+```
+with    Range: bytes=0-   size=149,308,569
+without Range             size=149,308,569
+```
 
-88 directories at 2.0 MB total, so ~23 KB each. They accumulate as `sNNNNNN` but are reused:
-the allocator takes the first empty one (`agentd.cpp:778`), which is why 88 directories cost
-2 MB rather than growing without bound.
+Both 142 MB on the wire. **gzip applies either way**; the 387 MB figure in `Content-Range`
+is the resource length in the header, not what crosses the socket.
 
-## Caveat, stated plainly
-
-This is one sample at one point in time, not a trend. It rules out a fast leak and is
-consistent with none, but a slow one over days would not show here. What would: sampling the
-same numbers daily. The command is in `deploy/dev/measure-mem.js`.
+Worth recording because the wrong reading would have led to a pointless nginx change.
 
 ## Objective status
 
@@ -48,8 +44,9 @@ same numbers daily. The command is in `deploy/dev/measure-mem.js`.
 | end-to-end UI script | reproducible, portable |
 | official closed plugin (server) | done, re-verified |
 | multi-account isolation | measured |
-| **low memory over 1.5 h** | **1 process, 52 MB, unchanged** |
-| first-load payload | 163 MB, down from 432 |
+| low memory over 1.5 h | 1 process, 52 MB, unchanged |
+| **first-load payload** | **163 MB, cached 30 days, immutable** |
+| **gzip under Range** | **yes — 142 MB on the wire either way** |
 | acceptance gate | symbol count, parse cross-checked |
 | CI -> Docker image | green, hash asserted, gzip proven |
 | CI -> wasm bundle | run started 00:34Z, ~18 min of ~90 |
