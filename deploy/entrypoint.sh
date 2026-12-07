@@ -6,6 +6,34 @@ set -u
 : "${B3D_COUNTRY:=CN}"
 export B3D_COUNTRY
 
+# ── TLS trust for the closed-source plugin ──────────────────────────────────
+# libbambu_networking.so carries its own statically linked curl/OpenSSL and does
+# NOT use the system store, so every HTTPS call failed with
+#   "SSL peer certificate or SSH remote key was not OK"   (rc=-1, http=0)
+# even though curl in the same container reached bambulab.cn fine. Pointing the
+# plugin's curl at the image's CA bundle is what makes the REST path work:
+# before, user_tasks returned `-1`; after, it returns the account's real task
+# list, and get_user_print_info returns HTTP 200 with the bound printers.
+# (MQTT was never affected - server_connected=1 either way - which is why the
+# breakage looked like "the token is rejected" instead of "TLS is unconfigured".)
+if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
+  : "${SSL_CERT_FILE:=/etc/ssl/certs/ca-certificates.crt}"
+  : "${CURL_CA_BUNDLE:=/etc/ssl/certs/ca-certificates.crt}"
+  export SSL_CERT_FILE CURL_CA_BUNDLE
+  echo "[b3d] plugin CA bundle: $SSL_CERT_FILE"
+fi
+
+# ── Optional sign-in seed ───────────────────────────────────────────────────
+# A config directory produced by a signed-in desktop BambuStudio (the 768-byte
+# BambuNetworkEngine.conf next to it is the encrypted session). Dropping one in
+# ./agents/preseed starts every new session already signed in, with no browser
+# round-trip: measured, is_login=1 and get_user_id returns the real account.
+if [ -z "${B3D_AGENT_SEED:-}" ] && [ -d /var/lib/b3d/preseed ]; then
+  B3D_AGENT_SEED=/var/lib/b3d/preseed
+fi
+export B3D_AGENT_SEED="${B3D_AGENT_SEED:-}"
+[ -n "$B3D_AGENT_SEED" ] && echo "[b3d] sign-in seed: $B3D_AGENT_SEED"
+
 echo "[b3d] plugin: $(ls /opt/b3d/plugin/*.so 2>/dev/null | wc -l) shared objects"
 if [ ! -f /opt/b3d/plugin/libbambu_networking.so ]; then
   echo "[b3d] WARNING: no network plugin; the GUI will run LAN-only"

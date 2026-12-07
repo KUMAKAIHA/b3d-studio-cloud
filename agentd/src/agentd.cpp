@@ -140,6 +140,10 @@ struct AgentApi {
     FnSetExtraHttpHeader      set_extra_http_header = nullptr;
     FnGetMyToken              get_my_token = nullptr;
     FnGetMyProfile            get_my_profile = nullptr;
+    // The plugin answers "who is signed in" itself. A seeded session (one started
+    // from a signed-in config directory) has no ticket, so g_login_info stays empty -
+    // but the plugin does know the account. Ask it rather than reconstructing.
+    FnRetStr                  build_login_info = nullptr;
 
     // callback setters
     int (*set_on_ssdp_msg_fn)(void*, OnMsgArrivedFn) = nullptr;
@@ -349,6 +353,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(set_extra_http_header,   "bambu_network_set_extra_http_header");
     BIND(get_my_token,            "bambu_network_get_my_token");
     BIND(get_my_profile,          "bambu_network_get_my_profile");
+    BIND(build_login_info,        "bambu_network_build_login_info");
     BIND(set_on_ssdp_msg_fn,      "bambu_network_set_on_ssdp_msg_fn");
     BIND(set_on_user_login_fn,    "bambu_network_set_on_user_login_fn");
     BIND(set_on_printer_connected_fn, "bambu_network_set_on_printer_connected_fn");
@@ -575,11 +580,28 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 send_ok(id, std::to_string(crc) + "\t" + (ok ? "1" : "0") + "\t" + info.dump());
             }
             else if (cmd == "login_info") {
-                // What bambu_network_build_login_info asks for: the profile captured at
-                // ticket login. Empty data when signed out, never an error - the page
-                // treats a malformed reply as "no user" and shows the sign-in screen.
-                if (g_login_info.empty()) send_ok(id, "{\"result\":0,\"data\":{}}");
-                else                      send_ok(id, g_login_info);
+                // Who is signed in. Ask the plugin first: it holds the session, so it
+                // answers for a ticket login AND for a seeded one. Reconstructing the
+                // reply from g_login_info only ever worked for the ticket path, which
+                // is why a seeded session that was demonstrably signed in
+                // (is_login=1, real user_id) still made the UI show a sign-in screen.
+                // g_login_info stays as the fallback: it is the exact payload the
+                // ticket exchange already produced.
+                std::string from_plugin;
+                if (api.build_login_info) {
+                    bool ok = false;
+                    from_plugin = crash_isolated([&] { return api.build_login_info(agent); }, &ok);
+                    if (!ok) from_plugin.clear();
+                }
+                if (!from_plugin.empty() && from_plugin.find("\"data\"") != std::string::npos) {
+                    send_ok(id, from_plugin);
+                } else if (!g_login_info.empty()) {
+                    send_ok(id, g_login_info);
+                } else {
+                    // Signed out: a well-formed reply, never an error - the page treats a
+                    // malformed reply as "no user" and shows the sign-in screen.
+                    send_ok(id, "{\"result\":0,\"data\":{}}");
+                }
             }
             else if (cmd == "login_cmd") {
                 if (!api.build_login_cmd) { send_ok(id, ""); continue; }

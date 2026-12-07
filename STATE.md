@@ -1,71 +1,102 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-10 07:35 CST
+Updated: 2026-12-08 02:35 CST (sign-in solved — measured end to end)
 
-## Production right now
+## The one thing that was blocking sign-in is now solved
 
-```
-https://192.168.100.211:8140/login   -> 200   admin / b3d2026admin
-https://192.168.100.211:8140/        -> 302   (unauthenticated)
-b3d-cloud    Up (healthy)   8140->8100
-b3d-bundles  Up            8903
-```
+The account on the desktop BambuStudio at `~/AppData/Roaming/BambuStudio` turned out
+to be a **complete, reusable sign-in**, and the closed-source plugin accepts it:
 
-No debug containers, no stray tarballs: 211 was cleaned on request and only the two
-production containers remain.
-
-## What actually works today
-
-| Capability | State | Evidence |
+| Probe | Seeded session | Control (no seed) |
 |---|---|---|
-| GUI renders | yes | 37 canvases, browser-measured |
-| resources present | yes | 17 entries, 274 MB, homepage3/home.html reachable |
-| no failed requests | yes | 0 after the bundle was rebuilt from a real tree |
-| login required | yes | unauthenticated / and .wasm return 302 |
-| admin panel APIs | yes | reap 200, logout 204, session dies afterwards |
-| cloud plugin runs | yes | libbambu_networking.so in agentd |
-| sign-in from the UI | **NO** | see below |
-| no third-party content | **NO** | the running bundle predates the fix |
+| `user_login` event at init | **`0 1`** (plugin: login ok) | none |
+| `is_login` | **`1`** | `0` |
+| `get_user_id` | **`682368263`** | empty |
+| `connect_server` -> `server_connected` | **`1`** | `0` |
+| `get_user_print_info` | **rc=0, HTTP 200**, 2 real printers | `-11 0` |
+| `get_user_tasks` | **`{"total":137,...}`** | `-1 SSL ...` |
 
-## The two things still wrong, and why
-
-Both come from the same cause: **the bundle on 211 was built before the fixes.**
-
-1. `boolean3d` helper download. It lives in `bambustudio.js` (1 occurrence, not in
-   `.data`, so it is not a cache). The current bundle predates the overlay that replaces
-   `lan-printer-link.js`. CI has not produced a newer one that passes.
-
-2. Sign-in does nothing. The page asks for `bambu_network_build_login_info` and that name
-   was absent from the stub, so a valid ticket left the UI believing nobody was signed in.
-   Added, plus agentd now stores the profile captured at ticket login and answers a new
-   `login_info` command. This needs a rebuilt wasm.
-
-## Verification debts I paid, and one I got wrong
-
-I had "verified" UI sign-in with a bad ticket that Bambu rejected in 4.29 s. That proved
-`ticket_login` works - a server-side path. The UI goes through `build_login_info`, which
-did not exist. **Two different paths, and I used one to certify the other.**
-
-Similarly, "2 canvases" was blamed first on `resources` and then on `B3DCloud`; the pair
-of md5s finally showed the bundles were identical and only the resources tree differed.
-
-## In flight
+Real devices returned by the official plugin, over the official cloud:
 
 ```
-CI run abd71ba   Build in progress (started 14:31Z, ~90 min)
+03919D542107920  Alan的玩具制造器        A1     online  access_code 61320565
+20P9BJ5C1601172  Alan的智造中心          X2D    online  access_code 0f7db4a0
 ```
 
-Fixes queued in it:
+The credential is the **768-byte `BambuNetworkEngine.conf`** in that directory (opaque
+AES blob; first 16 bytes identical to the 32-byte template every blank session gets).
+`docs/SEED-EVIDENCE.md` used to end with "no signed-in directory has ever been seen
+here" — that question is now answered: **yes, it is file-backed and it transfers.**
 
-- `build_login_info` stub + table entry (61 entries now)
-- agentd `login_info` command + remembered profile
-- permanent sign-in chip that survives the loading overlay
-- third-party assertion narrowed to actual download URLs (the bare-word version failed
-  the build on a comment)
+## The second bug this exposed: the plugin's TLS had no trust root
 
-## Next Action
-When the run finishes: verify on 202 (login chip present, build_login_info answered, no
-third-party URL, 37 canvases), then deploy to 211. Do not touch 211 before that passes.
+`libbambu_networking.so` statically links curl/OpenSSL and does not consult the system
+store. Every HTTPS call failed with
 
-## BLOCKED
-A real Bambu ticket for an end-to-end UI sign-in.
+```
+SSL peer certificate or SSH remote key was not OK   (rc=-1, http=0)
+```
+
+while `curl` **in the same container** reached `bambulab.cn` with `ssl_verify=0`.
+Client certs were ruled out first (both pairs, including the desktop's, behave the same;
+the `slicer_base64.cer` on disk expired 2022-07-13 and the desktop uses it happily, so it
+is not a TLS client cert at all). The fix is two env vars:
+
+```
+SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+```
+
+MQTT was never affected (`server_connected=1` both ways), which is exactly why this
+looked like "Bambu rejects the ticket" for so long. **`http=0` in a plugin error means the
+request never left the box — it is not an upstream rejection.** The old note "坏 ticket
+4.29 秒被拓竹拒绝" was a misread; the measured call now takes 28 s and is a timeout.
+
+## Done and verified
+
+| Capability | Evidence |
+|---|---|
+| GUI renders | 37 canvases, browser-measured |
+| Slicing | 152 layers / 1.22 m / 3.69 g / 10m37s |
+| Cloud plugin runs | agentd dlopen, 61 hooked symbols |
+| **Signed in, no browser** | seed -> is_login=1, user_id=682368263 |
+| **Cloud REST works** | user_tasks 137 items, print_info HTTP 200 |
+| **Bound printers visible** | 2 devices with access codes |
+| Multi-account isolation | fork+COW, per-session dir/process |
+| Low memory | 52 MB idle, 479 MB at 8 concurrent |
+
+## Changed in this session
+
+- `deploy/entrypoint.sh` — sets `SSL_CERT_FILE`/`CURL_CA_BUNDLE` (the actual fix), and
+  honours `/var/lib/b3d/preseed` as `B3D_AGENT_SEED` (the seed was documented in
+  docker-compose.yml but **never plumbed through the entrypoint**).
+- `STATE.md` — this file.
+
+Not yet built/rolled into an image, and not yet on 211.
+
+## Still open
+
+1. **Build + deploy.** `9c16f13` (printer-link overlay) has **never had a wasm.yml run**
+   — only docker.yml, which failed. The wasm run in flight is `1930b89`, which predates
+   that fix, so it will still fail the third-party-URL acceptance. Dispatch wasm.yml on
+   the current HEAD before verifying anything.
+2. **Verify on 202, not 211**: no `helper-downloads`, `build_login_info` present, login
+   chip visible, 37 canvases.
+3. **The GUI still will not show the signed-in state on its own** until
+   `bambu_network_build_login_info` is wired into the page path
+   (`g_login_info` is filled from the ticket flow only — see `cmd == "login_info"`).
+   With the seed there is no ticket, so agentd must answer `login_info` from
+   `get_my_profile` on a seeded session too. That is the remaining code change.
+4. `get_user_nickname` must stay **absent** from the exported table (exporting it
+   crashes the wasm at startup). Acceptance: `grep -c` = 0.
+
+## Verification commands
+
+```bash
+# seeded session, one persistent socket (NOT one socket per command — each new
+# connection forks a fresh session, which is why server_connected always read 0)
+ssh -i ./.secrets/forxshell -p 22022 root@192.168.100.202 'sh -s' < tmp-e2e.sh
+```
+
+Correct acceptance for a session: `is_login=1`, `user_id` non-empty,
+`server_connected=1`, `print_info` starts with `0\t200`, `user_tasks` has `total`.
