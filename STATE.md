@@ -1,54 +1,71 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-10 04:40 CST
+Updated: 2026-12-10 07:35 CST
 
-## DEPLOYED: access control is live on production
+## Production right now
 
 ```
-https://192.168.100.211:8140/login   -> 200  (login page)
-https://192.168.100.211:8140/        -> 302  (unauthenticated)
-https://192.168.100.211:8140/admin   -> 302  (panel needs a session)
+https://192.168.100.211:8140/login   -> 200   admin / b3d2026admin
+https://192.168.100.211:8140/        -> 302   (unauthenticated)
+b3d-cloud    Up (healthy)   8140->8100
+b3d-bundles  Up            8903
 ```
 
-Browser-verified on production: 37 canvases, wasm up, loading overlay gone.
+No debug containers, no stray tarballs: 211 was cleaned on request and only the two
+production containers remain.
 
-Credentials: `admin` / `b3d2026admin` — CHANGE THIS from the panel.
+## What actually works today
 
-## What is now enforced
-
-| Control | Where | Verified |
+| Capability | State | Evidence |
 |---|---|---|
-| login required | nginx auth_request -> admin service | unauthenticated / and wasm return 302 |
-| app can be switched off | same | 503 with a plain "closed" page |
-| sessions expire | admin reaper | sessionHours, default 8 |
-| agent dirs are deleted | admin reaper | aged 3 dirs, reaped 3, kept the fresh one |
-| per-IP rate + connection cap | nginx limit_req / limit_conn | 30r/s, 8 conns |
-| no third-party helper content | build overlay + assertion | 0 references in the served bridge |
+| GUI renders | yes | 37 canvases, browser-measured |
+| resources present | yes | 17 entries, 274 MB, homepage3/home.html reachable |
+| no failed requests | yes | 0 after the bundle was rebuilt from a real tree |
+| login required | yes | unauthenticated / and .wasm return 302 |
+| admin panel APIs | yes | reap 200, logout 204, session dies afterwards |
+| cloud plugin runs | yes | libbambu_networking.so in agentd |
+| sign-in from the UI | **NO** | see below |
+| no third-party content | **NO** | the running bundle predates the fix |
 
-## The bundle question, settled
+## The two things still wrong, and why
 
-The CI bundle built from `68e000c` fixes the `get_user_nickname` export (verified: 0)
-but renders only 2 canvases on 211, while the Dec 6 bundle renders 37. Rather than ship
-a bundle whose defect I do not understand, production now runs the **known-good Dec 6
-bundle**, extracted from the running container and republished:
+Both come from the same cause: **the bundle on 211 was built before the fixes.**
+
+1. `boolean3d` helper download. It lives in `bambustudio.js` (1 occurrence, not in
+   `.data`, so it is not a cache). The current bundle predates the overlay that replaces
+   `lan-printer-link.js`. CI has not produced a newer one that passes.
+
+2. Sign-in does nothing. The page asks for `bambu_network_build_login_info` and that name
+   was absent from the stub, so a valid ticket left the UI believing nobody was signed in.
+   Added, plus agentd now stores the profile captured at ticket login and answers a new
+   `login_info` command. This needs a rebuilt wasm.
+
+## Verification debts I paid, and one I got wrong
+
+I had "verified" UI sign-in with a bad ticket that Bambu rejected in 4.29 s. That proved
+`ticket_login` works - a server-side path. The UI goes through `build_login_info`, which
+did not exist. **Two different paths, and I used one to certify the other.**
+
+Similarly, "2 canvases" was blamed first on `resources` and then on `B3DCloud`; the pair
+of md5s finally showed the bundles were identical and only the resources tree differed.
+
+## In flight
 
 ```
-bambustudio.wasm  64,009,438   get_user_nickname: 0   37 canvases
-/opt/b3d/bundles/rollback-061f2bc.tar.gz   kept for rollback
+CI run abd71ba   Build in progress (started 14:31Z, ~90 min)
 ```
 
-Authentication lives in nginx and node, so it does not depend on the bundle at all —
-which is why this combination works today.
+Fixes queued in it:
 
-## Open
-
-- Why the newer bundle renders 2 canvases. Not understood; not shipped.
-- A real ticket or account for an actual sign-in.
-- The dead image host (`oss-cdn.bambulab.com`, NXDOMAIN): only used for avatars in the
-  bundle, rewritten in the page. Machine images are local resources and load fine (200).
+- `build_login_info` stub + table entry (61 entries now)
+- agentd `login_info` command + remembered profile
+- permanent sign-in chip that survives the loading overlay
+- third-party assertion narrowed to actual download URLs (the bare-word version failed
+  the build on a comment)
 
 ## Next Action
-Find why the newer bundle loses the GUI, so CI output can be trusted again.
+When the run finishes: verify on 202 (login chip present, build_login_info answered, no
+third-party URL, 37 canvases), then deploy to 211. Do not touch 211 before that passes.
 
 ## BLOCKED
-A real ticket for an end-to-end sign-in.
+A real Bambu ticket for an end-to-end UI sign-in.
