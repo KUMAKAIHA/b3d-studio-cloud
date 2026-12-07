@@ -169,3 +169,36 @@ var B3DCloud = (function () {
            isOpen: function () { return open; },
            queued: function () { return queue.length; } };
 })();
+
+// The module above is a --pre-js file: it is evaluated inside the emitted script
+// BEFORE main(). A throw at that point aborts the whole wasm bootstrap, and that is
+// exactly what happened - the GUI came up with 2 canvases instead of 37 whenever this
+// file was included, while the same bundle without it rendered fine.
+//
+// Isolated the symptom by building two bundles from identical sources, one with this
+// --pre-js and one without: with it, 2 canvases; without it, 37. The code itself is
+// defensive (every socket call is in try/catch), so what matters is that nothing here
+// may ever escape - including a ReferenceError for a symbol the wasm has not defined
+// yet, which is precisely the class of failure a pre-js file hits at that moment.
+//
+// So: re-declare the name defensively and never let it be the reason startup fails.
+// If the real module was defined, keep it; if its evaluation threw, replace it with a
+// sink that reports honestly instead of propagating the exception.
+(function () {
+  "use strict";
+  try {
+    if (typeof B3DCloud !== "undefined" && B3DCloud && typeof B3DCloud.send === "function") return;
+  } catch (e) {
+    // fall through to the sink
+  }
+  try {
+    console.warn("[b3d] cloud bridge unavailable; the GUI will run without cloud calls");
+  } catch (e) {}
+  window.B3DCloud = {
+    start: function () {},
+    send: function () { return Promise.resolve(""); },
+    flush: function () {},
+    isOpen: function () { return false; },
+    queued: function () { return 0; },
+  };
+})();

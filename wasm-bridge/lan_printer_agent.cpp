@@ -539,6 +539,23 @@ extern "C" std::string b3d_cloud_login_cmd(void *)
     if (g_cloud && !g_cloud->logged_in) return std::string("{\"command\":\"studio_useroffline\",\"sequence_id\":\"\"}");
     return r;
 }
+// build_login_info is the other half of the sign-in handshake: the page calls it to
+// learn the signed-in user (uid, name, account, avatar) after a ticket login.
+// It was simply absent, so the app logged "can not find function
+// bambu_network_build_login_info" and the UI never learned that anyone was signed in -
+// which is why a successful ticket looked like nothing happened.
+//
+// Shape mirrors what the plugin returns to the desktop app: {"data":{...},"result":0}.
+// Sourced from the same agentd call the real plugin makes, so the fields are real and
+// not invented here.
+extern "C" std::string b3d_cloud_login_info(void *)
+{
+    std::string r = cloud_call("login_info", "", 8000);
+    if (!r.empty() && r.find("\"data\"") != std::string::npos) return r;
+    // Signed out: the app expects a well-formed reply, not an empty string.
+    return std::string("{\"result\":0,\"data\":{}}");
+}
+
 extern "C" std::string b3d_cloud_logout_cmd(void *)
 {
     std::string r = cloud_call("logout_cmd", "", 8000);
@@ -605,6 +622,7 @@ const std::map<std::string, void *> &agent_calls()
         // no bambu_network_get_user_nickname: not in the source tree, and exporting it broke start-up
         {"bambu_network_get_bambulab_host", (void *) &b3d_cloud_host},
         {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
+        {"bambu_network_build_login_info", (void *) &b3d_cloud_login_info},
         {"bambu_network_request_bind_ticket", (void *) &b3d_cloud_request_bind_ticket},
         {"bambu_network_enable_multi_machine", (void *) &b3d_cloud_ok1},
         {"bambu_network_set_user_selected_machine", (void *) &b3d_cloud_ok0},

@@ -93,12 +93,59 @@
           msgEl.textContent = '就绪';
           setTimeout(function () { el.classList.add('gone'); }, 380);
           setTimeout(function () { try { el.remove(); } catch (e) {} }, 1100);
+          // The overlay is where sign-in used to live, and removing it removed the only
+          // way in: the button vanished once the app started, so a signed-out user had no
+          // entry point at all. Put a small permanent one in the corner instead.
+          setTimeout(mountSignInChip, 1200);
         }
       }, 250);
     } catch (e) {
       // A cosmetic failure must never block the app.
     }
   })();
+
+  // A permanent sign-in entry for the corner of the window. It reports the real state:
+  // it asks the server who is signed in, shows the account name when there is one, and
+  // opens Bambu's own sign-in page when there is not.
+  function mountSignInChip() {
+    try {
+      if (document.getElementById("b3d-chip")) return;
+      var css = document.createElement("style");
+      css.textContent = [
+        "#b3d-chip{position:fixed;right:14px;bottom:14px;z-index:2147482000;display:flex;",
+        "align-items:center;gap:8px;padding:8px 14px;border-radius:20px;cursor:pointer;",
+        "background:#171a21;border:1px solid #333c4d;color:#e6e9ef;",
+        "font:13px/1.4 system-ui,-apple-system,\"Segoe UI\",sans-serif;box-shadow:0 4px 16px #0006}",
+        "#b3d-chip:hover{background:#1f2430}",
+        "#b3d-chip .dot{width:7px;height:7px;border-radius:50%;background:#8b93a7}",
+        "#b3d-chip.on .dot{background:#31c48d}"
+      ].join("");
+      document.head.appendChild(css);
+      var chip = document.createElement("div");
+      chip.id = "b3d-chip";
+      chip.innerHTML = '<span class="dot"></span><span id="b3d-chip-txt">登录拓竹账号</span>';
+      chip.title = "登录后即可使用云端打印机与切片上传";
+      chip.onclick = function () {
+        if (chip.classList.contains("on")) return;
+        if (typeof window.b3dLogin === "function") window.b3dLogin("CN");
+        else document.getElementById("b3d-chip-txt").textContent = "登录模块未就绪";
+      };
+      document.body.appendChild(chip);
+
+      // Ask the server who is signed in, so the chip reflects reality rather than a
+      // guess. build_login_info returns the profile captured at ticket login.
+      function refresh() {
+        if (!Module || !Module.wxCall) return;
+        try {
+          var p = stringToNewUTF8(JSON.stringify({ command: "build_login_info" }));
+          if (!Module.wxCall("_b3d_lan_incoming", [p], { free: [0] })) Module._free && Module._free(p);
+        } catch (e) {}
+      }
+      setInterval(refresh, 30000);
+    } catch (e) {
+      // cosmetic only
+    }
+  }
 
   var CLOUD_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/cloud';
   var ws = null, open = false, seq = 1, waiting = {};

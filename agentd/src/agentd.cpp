@@ -170,6 +170,10 @@ static int g_idle_ms = 0;
 std::mutex g_wr_m;
 std::string g_country = "CN";
 std::string g_slicer_uuid;
+// Profile captured by a successful ticket login. The page asks for it through
+// bambu_network_build_login_info; keeping it here means the answer is the account that
+// actually signed in, not a second guess at it. Empty until then.
+std::string g_login_info;
 
 // ── main-thread pump ────────────────────────────────────────────────────────
 // wxWidgets gives the plugin a real GUI loop through set_queue_on_main_fn.
@@ -563,7 +567,19 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
 
                 int crc = api.change_user(agent, info.dump());
                 bool ok = api.is_user_login && api.is_user_login(agent);
+                // Remember who signed in. The page asks for this separately through
+                // bambu_network_build_login_info, and without it a successful ticket
+                // left the UI showing a signed-out account - the login "did nothing".
+                if (ok) g_login_info = info.dump();
+                else    g_login_info.clear();
                 send_ok(id, std::to_string(crc) + "\t" + (ok ? "1" : "0") + "\t" + info.dump());
+            }
+            else if (cmd == "login_info") {
+                // What bambu_network_build_login_info asks for: the profile captured at
+                // ticket login. Empty data when signed out, never an error - the page
+                // treats a malformed reply as "no user" and shows the sign-in screen.
+                if (g_login_info.empty()) send_ok(id, "{\"result\":0,\"data\":{}}");
+                else                      send_ok(id, g_login_info);
             }
             else if (cmd == "login_cmd") {
                 if (!api.build_login_cmd) { send_ok(id, ""); continue; }
