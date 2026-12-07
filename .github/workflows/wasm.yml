@@ -149,7 +149,12 @@ jobs:
           # workflow is re-run within the same second, and gh release create fails on an
           # existing tag. It also makes the release traceable to the commit.
           TAG="wasm-$(date +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
-          gh release create "$TAG" site.tar.gz \
-            --title "$TAG" \
-            --notes "BambuStudio wasm bundle built from boolean3d/slicers.wasm at $GITHUB_SHA"
+          # gh release create resolves the repository from the nearest .git, and here
+          # there is none at the workspace root: both checkouts used subdirectories
+          # (slicers/ and ours/), so the root is not a repository. Running from ours/
+          # gives gh a repository to talk to. Measured failure without this:
+          #   failed to run git: fatal: not a git repository ...
+          ( cd ours && gh release create "$TAG" ../site.tar.gz \
+              --title "$TAG" \
+              --notes "BambuStudio wasm bundle built from boolean3d/slicers.wasm at $GITHUB_SHA" )
           echo "released $TAG"
