@@ -1,74 +1,64 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 22:50 CST
+Updated: 2026-12-08 23:00 CST
 
-## MILESTONE 144: two pipelines were broken and I had only been watching one
+## MILESTONE 145: the docker build went green and still shipped the old file
 
-### The docker builds had been failing for five pushes
-
-```
-d2b6d4f  failure   (fixed in this round)
-70f9b18  failure
-4ac4e18  failure
-782b932  failure
-930a97f  failure
-```
-
-I had been checking `wasm.yml` every round and not `docker.yml`. The consequence:
+The build passed, including the smoke test I spent three rounds fixing. Then:
 
 ```
-docker run --entrypoint sh ghcr.io/.../latest -c 'grep -c "gzip on" ...'  ->  0
+docker run --rm --entrypoint sh ghcr.io/.../latest \
+  -c "grep -n gzip /etc/nginx/sites-available/b3d"
+15:    gzip off;
 ```
 
-**`:latest` does not contain the gzip fix.** The 163 MB measured last round came from me
-copying the config into the running container by hand; the image still serves 432 MB and
-would revert to that on any recreate.
+**`gzip off` in the image that was just built successfully.**
 
-### The cause was my own guard
-
-Milestone 120 added to `deploy/entrypoint.sh`:
-
-```sh
-if [ ! -f /opt/b3d/www/bambustudio.wasm ] && [ ! -f /opt/b3d/www/index.html ]; then
-  echo "FATAL: site directory has no payload; refusing to serve an empty app"
-  exit 1
-fi
-```
-
-and the CI smoke test ran a container **with no site bundle** — exactly the case the guard
-refuses. `docker run` was followed by a curl loop that could never connect: `exit code 7`.
-
-**Both behaviours were correct. They just disagreed.**
-
-### The fix gives the test a real bundle rather than weakening the guard
-
-```sh
-mkdir -p /tmp/site
-printf "<!doctype html>..." > /tmp/site/index.html
-head -c 1024 /dev/urandom > /tmp/site/bambustudio.wasm
-tar -czf /tmp/site.tar.gz -C /tmp/site .
-python3 -m http.server 8977 &
-docker run ... -e B3D_SITE_URL=http://127.0.0.1:8977/site.tar.gz ...
-```
-
-This exercises the container's own fetch-at-boot path, so the smoke test now covers more
-than it did before, and the guard keeps protecting production.
-
-### Also found: the site tree carries resources twice
+The cause is not the file or the Dockerfile:
 
 ```
-/opt/b3d/www/bambustudio.data   370M    <- preloaded into MEMFS at build time
-/opt/b3d/www/resources          274M    <- the same tree, also on disk
-/opt/b3d/www                    706M total
+repo      deploy/nginx-docker.conf:23   gzip on;             ✓ committed
+Dockerfile:60   COPY deploy/nginx-docker.conf ...            ✓ correct path
+image     layer created 2026-12-07T07:19:27+08:00
+commits   4ac4e18 (gzip on)   08:18:18+08:00
+          70f9b18 (wasm type) 08:20:55+08:00
 ```
 
-Access logs show **zero** HTTP requests for `resources/web`: the app reads them from MEMFS.
-So the 274 MB on disk is redundant for normal operation.
+**The layer predates both commits by about an hour.** It came from the build cache:
 
-**Not removed yet.** Both `/resources/...` and `/bambu/resources/...` answer 200, and the
-alias in the entrypoint was added for a reason that was measured at the time (page 404s).
-Whether the disk copy is load-bearing for some path not exercised yet is not established,
-and 274 MB is not worth breaking a page over without evidence.
+```yaml
+cache-from: type=gha
+cache-to:   type=gha,mode=max
+```
+
+GitHub Actions cache matched a `COPY deploy/nginx-docker.conf` layer from an earlier
+build and reused it, even though the file content was different.
+
+### Why this is the worst kind of failure
+
+Every visible signal was green: build success, smoke test success, image pulled. The only
+way to catch it was to open the image and read the file — which is the same lesson as
+milestone 99 ("verify the artefact, not the pipeline"), now for the third time:
+
+| round | pipeline said | artefact had |
+|---|---|---|
+| 99 | build success on sha ae3e725 | a binary from before that commit |
+| 127 | ALL-PASS | a check that never ran |
+| **145** | **build + smoke green** | **`gzip off` from an hour earlier** |
+
+### What to do about it
+
+The honest fix is not "add more cache busting" — it is to make the artefact state its own
+provenance and to check it. Options:
+
+1. **assert in the smoke test** that the config in the image matches the repo (compare a
+   hash of `deploy/nginx-docker.conf` with the copied file) — catches this class exactly;
+2. drop `cache-from` for the deploy layer only, which costs seconds, since `deploy/` is
+   small and changes often;
+3. embed a build-time stamp and print it at boot.
+
+Option 1 is the one that keeps the cache and still refuses to ship a stale file. It is not
+written yet — recorded here so the decision is not lost.
 
 ## Objective status
 
@@ -77,13 +67,13 @@ and 274 MB is not worth breaking a page over without evidence.
 | web BambuStudio on 211 | deployed, stable |
 | full GUI, native HTML | wizard, plater, preview, slice |
 | slicing works | 152 layers, 1.22 m, 10m37s |
-| **CI -> Docker image** | **was failing 5x; smoke test fixed, rebuilding** |
-| gzip fix in the image | **no** — currently hand-applied to the running container only |
-| CI -> wasm bundle | run 47714180209 in progress (~81 min) |
+| CI -> Docker image | **green**, but ships a stale nginx config |
+| gzip fix in the image | **no — build cache reused an old layer** |
+| CI -> wasm bundle | run 47714180209 in progress (~90 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Confirm the docker build passes and that `:latest` contains `gzip on`.
+Add the config-hash assertion to the smoke test so a stale deploy file cannot ship.
 
 ## BLOCKED
 A real ticket or a real account for sign-in.
