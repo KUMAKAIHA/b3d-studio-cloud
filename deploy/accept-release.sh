@@ -79,19 +79,24 @@ fi
 echo "=== 6. favicon (browsers ask unconditionally) ==="
 [ -f $DIR/favicon.ico ] && echo "  PASS  favicon.ico" || { echo "  note  no favicon (cosmetic 404)"; }
 
-echo "=== 7. the pthread worker pair ==="
-# Without these the wasm runtime cannot start its thread pool: the page loads, the
-# wasm fetches fine, and the app still renders almost nothing - 2 canvases instead of
-# 37, and every wx.postMessage command is silently dropped. No bundle built before
-# 2026-12-09 contained them, which stayed invisible while production read a host
-# mount that happened to have them.
-for f in t-isolation.html t-worker.js; do
-  if [ -f "$DIR/$f" ]; then
-    chk "$f bytes" "$(stat -c%s "$DIR/$f")" gt0
-  else
-    echo "  FAIL  $f is missing - the app will render a blank page"; bad=$((bad+1))
-  fi
-done
+echo "=== 7. the export that blanks the GUI ==="
+# Correction: I previously required t-isolation.html and t-worker.js here and in the
+# workflow, on the theory that their absence blanked the GUI. They are not build
+# output at all - t-isolation.html is a SharedArrayBuffer diagnostic page I wrote and
+# left in a host mount, and requiring them failed every honest build.
+#
+# The real cause of the blank GUI was the wasm exporting
+# bambu_network_get_user_nickname: the name is absent from the whole BambuStudio
+# source tree, nothing calls it, and exporting it made start-up die with
+# "RuntimeError: function signature mismatch" - 2 canvases instead of 36. That is the
+# thing worth refusing.
+NICK=$(strings $DIR/bambustudio.wasm 2>/dev/null | grep -c "bambu_network_get_user_nickname")
+NICK=$((NICK + 0))
+if [ "$NICK" -eq 0 ]; then
+  echo "  PASS  get_user_nickname not exported"
+else
+  echo "  FAIL  get_user_nickname is exported ($NICK) - start-up dies with a signature mismatch"; bad=$((bad+1))
+fi
 
 echo
 echo "=== detail: what the wasm strings actually say ==="
