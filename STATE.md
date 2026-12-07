@@ -82,3 +82,29 @@ runs when the page carries #b3d-door — otherwise it is pure IndexedDB.
 
 Green means: authenticated, canvas >= 30 (37 healthy), account visible, 0
 helper-downloads, 0 failed requests, 0 http >= 400, 0 page errors.
+
+## The setup wizard, settled (2026-12-08 05:05)
+
+Measured twice, same browser, reading what the program itself persists:
+
+| Field | Web (202) | Desktop (same account) |
+| --- | --- | --- |
+| app keys | 118 | hundreds |
+| models[] | **empty** | Bambu Lab A1, X2D, ... |
+| app.machine | absent | 03919D542107920 |
+| firstguide.finish | true | true |
+
+The wizard is the "add your first printer" flow. A profile that has never had a
+printer configured gets it on every visit, on the desktop too. It is not a defect,
+and the handoff note that called it one is wrong.
+
+Persistence itself works and is not the problem: first visit puts back 0 files,
+then keeps 1 changed, and the next visit starts from that file.
+
+Two things that are NOT the gate, both proven by experiment rather than reading:
+- firstguide.finish - written, persisted, wizard still appeared.
+- config_wizard_startup - a runtime flag; it does not exist in any config file.
+
+So "keep the wizard from re-opening" is not a bug to fix. The real remaining gap is
+that no printer profile exists in the web build yet, which is what the wizard is
+asking for.
