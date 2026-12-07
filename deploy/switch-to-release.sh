@@ -7,7 +7,12 @@
 set -u
 PORT="${PORT:-8140}"
 GHCR=ghcr.io/kumakaiha/b3d-studio-cloud:latest
-TAR="${TAR:-/opt/b3d/bundles/current.tar.gz}"
+# Accept the bundle as a positional argument OR as $TAR. Only the environment variable
+# was read before, so "switch-to-release.sh /tmp/x.tar.gz" silently ignored the path and
+# aborted with "bundle not found: /opt/b3d/bundles/current.tar.gz" - the message named a
+# file the caller never mentioned. Found by running the script on 202, where it had not
+# been used and nobody had set TAR.
+TAR="${1:-${TAR:-/opt/b3d/bundles/current.tar.gz}}"
 CAND=$((PORT+2))
 SRV=8903
 # Bundles are served by the b3d-bundles container (restart unless-stopped).
