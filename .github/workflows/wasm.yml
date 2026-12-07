@@ -61,16 +61,11 @@ jobs:
           # stub; leaving it un-overlaid is how the third-party link kept appearing even
           # after the bridge was patched.
           cp -f ours/wasm-bridge/lan-printer-link.js   "$PL/"
-          # The printer-link overlay was not enough: the third-party "connect your printer"
-          # box and its desktop-helper download actually live in shared/net/net-worker.js,
-          # which is a --pre-js the build reads directly. That is why the download prompt
-          # survived every attempt to patch the link file. Line 218 onwards is that box;
-          # lines 1-216 are the WebSocket worker plumbing and must stay.
-          python3 ours/deploy/strip-home-helper.py \
-            /w/browser-port/shared/net/net-worker.js || {
-            echo "ERROR: could not strip the third-party helper from net-worker.js" >&2; exit 1; }
-          grep -q "helper-downloads" /w/browser-port/shared/net/net-worker.js && {
-            echo "ERROR: helper download still present after stripping" >&2; exit 1; } || true
+          # The third-party "connect your printer" box lives in
+          # browser-port/shared/net/net-worker.js, a --pre-js the build reads directly.
+          # It cannot be stripped here: at this point /w does not exist yet - build.sh
+          # copies the tree in and only then compiles. Stripping happens after the build,
+          # in the patch stage below.
 
           # Two CMakeLists edits are needed, and both must survive a shell heredoc.
           # Inline heredocs mangle ${...} expressions, so the patch lives in a
@@ -102,6 +97,32 @@ jobs:
           fi
           echo "  no third-party helper download URLs"
 
+      # Strip the third-party printer helper BEFORE the build, because net-worker.js is a
+      # --pre-js that gets baked into bambustudio.js during compilation. Editing the built
+      # output afterwards cannot undo it - that is why the download prompt survived every
+      # attempt to patch it.
+      #
+      # The upstream checkout contains several slicers (snapmaker-orca, prusaslicer, ...),
+      # each with its own shared/net/net-worker.js, so this sweeps them all rather than
+      # guessing one path.
+      - name: Remove the third-party printer helper
+        run: |
+          set -euo pipefail
+          n=0
+          while IFS= read -r f; do
+            echo "--- $f"
+            python3 ours/deploy/strip-home-helper.py "$f" || exit 1
+            node --check "$f" || exit 1
+            n=$((n+1))
+          done < <(find slicers -path "*shared/net/net-worker.js" -type f)
+          if [ "$n" -eq 0 ]; then
+            echo "ERROR: no shared/net/net-worker.js under slicers/ - the upstream layout" >&2
+            echo "       changed, so the strip did nothing. Refusing to build." >&2
+            find slicers -maxdepth 2 -type d | head -12 >&2
+            exit 1
+          fi
+          echo "  stripped $n file(s)"
+
       - name: Build
         env:
           BAMBU_TAG: ${{ inputs.upstream_tag }}
@@ -126,6 +147,8 @@ jobs:
           fi
           ls -la "$RUNNER_TEMP/w/bgui/"
 
+      # The strip ran before Build; this only re-checks the emitted bundle, because the
+      # pre-js is baked in during compilation and a silent miss would ship the prompt.
       - name: Package the site
         run: |
           set -euo pipefail
