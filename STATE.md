@@ -1,83 +1,76 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 20:25 CST
+Updated: 2026-12-08 20:55 CST
 
-## MILESTONE 137: 84 missing plugin symbols, counted by the app itself
+## MILESTONE 138: the acceptance target is 16, not 0
 
-The verdict script collected 130 console lines from a loaded app and found:
+`deploy/assert-stub-coverage.mjs` reads the stub's exported names from the source and
+compares them against what the running app reports it could not find.
 
-```
-missing plugin symbols: 84
-  bambu_network_connect_server
-  bambu_network_refresh_connection
-  bambu_network_start_subscribe
-  bambu_network_stop_subscribe
-  bambu_network_add_subscribe
-  bambu_network_del_subscribe
-  bambu_network_enable_multi_machine
-  bambu_network_send_message
-  bambu_network_change_user
-  bambu_network_user_logout
-  ... 74 more
-```
-
-**That is the size of the gap**, measured by the application rather than estimated by me.
-Eighty-four calls it tries to make and cannot find. It also explains why the cloud UI in a
-stock bundle does nothing: `connect_server`, `change_user` and `send_message` are all in
-that list.
-
-### The compatibility line did not appear
-
-`m_networking_compatible=` was expected from `GUI_App::is_compatibility_version()`, but no
-line matched in 130 collected console lines. So the script correctly reported:
+Baseline, current stock bundle:
 
 ```
-VERDICT: INCONCLUSIVE - the app did not state compatibility in this run
+stub table owns 61 names
+reported missing total   : 85
+  of which the stub OWNS : 16   <- must be 0 when patched
+  outside the table      : 69   <- allowed to remain
+VERDICT: FAIL - the app missed 16 symbol(s) the stub defines
 ```
 
-Two possible reasons, and I have not distinguished them yet:
+### Why 16 and not 85
 
-| Possibility | How to tell |
+Both numbers are real and they measure different things:
+
+| Number | What it says |
 |---|---|
-| the function is only called when the guide dialog opens | open the guide and watch |
-| Boost log lines do not reach `console` at this level | check which severities surface |
+| 85 | every name the app asked for and did not get, this run |
+| **16** | the ones the **stub says it can answer** and still did not |
 
-Either way the **84 missing symbols are a better assertion than the flag**: they are many,
-specific, and each name is a concrete capability the bundle lacks.
+The 69 outside the table are names the stub never intended to provide: mall, HMS
+snapshots, AMS sync, region. The app degrades those gracefully by design.
 
-### So the acceptance criterion becomes
+**So the acceptance question is not "is the missing count zero" — it is "does the stub
+answer for its own names".** 16 -> 0 is a pass; 85 -> 20 with 16 still broken is a fail,
+even though the number looks better.
+
+### The 16, named
 
 ```
-stock      -> 84 distinct missing bambu_network_* symbols
-patched    -> far fewer, ideally only the 12 never implemented
+bambu_network_connect_server        bambu_network_send_message
+bambu_network_refresh_connection    bambu_network_change_user
+bambu_network_start_subscribe       bambu_network_user_logout
+bambu_network_stop_subscribe        bambu_network_get_user_name
+bambu_network_add_subscribe         bambu_network_get_user_avatar
+bambu_network_del_subscribe         ... 6 more
+bambu_network_enable_multi_machine
 ```
 
-That is measurable, and it degrades gracefully: even a partial patch shows a smaller
-number, which tells us which stubs landed and which did not.
+These are the cloud session essentials — connect, refresh, subscribe, send, change user.
+Exactly what a patched bundle must light up.
 
-### The script is now `deploy/assert-plugin-verdict.mjs`
+### The check is self-maintaining
 
-It runs the app, collects console output, lists the distinct missing symbols, and exits
-non-zero unless the app reports the plugin compatible. On the current bundle it exits 1
-with `INCONCLUSIVE` and the 84-symbol list.
+It parses the table from `lan_printer_agent.cpp` each run. If the stub grows, the owned
+list grows with it and the assertion tracks it, rather than testing a hardcoded list that
+drifts.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambooStudio on 211 | deployed, stable |
+| web BambuStudio on 211 | deployed, stable |
 | full GUI, native HTML | wizard, plater, preview, slice |
 | slicing works | 152 layers, 1.22 m, 10m37s |
 | end-to-end UI script | reproducible |
-| **plugin gap, quantified** | **84 distinct missing symbols** |
+| **acceptance baseline** | **16 owned symbols missing; target 0** |
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
-| CI -> wasm bundle | run 47714180209 in progress (~62 min) |
+| CI -> wasm bundle | run 47714180209 in progress (~66 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the bundle; re-run this script and compare the missing-symbol count.
+Wait for the bundle; run assert-stub-coverage.mjs and expect 16 -> 0.
 
 ## BLOCKED
 A real ticket or a real account for sign-in.
