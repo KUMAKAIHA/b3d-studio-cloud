@@ -1,54 +1,54 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 21:30 CST
+Updated: 2026-12-08 21:45 CST
 
-## MILESTONE 140: the swap path is safe, and the candidate port does not collide
+## MILESTONE 141: the seed document described code that had been fixed, and the fix is the interesting part
 
-Read `switch-to-release.sh` before needing it, because the wrong assumption here would
-mean downtime at the worst moment.
+`docs/SEED-SESSION.md` showed this as the current implementation:
 
-### What it actually does
-
-```
-1. acceptance on the tarball        (4 files + b3d_cloud symbols + bridge)
-2. publish to the bundle server     (so the container can fetch it)
-3. candidate on :$CAND              (production still serving)
-4. candidate must serve 8 paths     (app, wasm, js, bridge, favicon, 2 pages)
-   AND a missing path must 404      (not the app shell)
-5. rename b3d-cloud -> b3d-old
-   rename b3d-next -> b3d-cloud     (old container removed only after the new one passed)
+```cpp
+if (seed && *seed && access(dir, F_OK) != 0) {   // does not exist
 ```
 
-Two properties worth naming:
+The code actually does:
 
-| Property | Evidence |
-|---|---|
-| production is never down during the attempt | the candidate runs on another port first |
-| a failure leaves production untouched | `fail()` exits before step 5, and the rename is two steps with rollback |
-
-### The port question
-
-`8141` is already in use — it is the current container's second mapping (`8101 -> 8141`).
-That looked like a blocker until the default was read:
-
-```sh
-CAND=$((PORT+2))     # PORT=8140 -> candidate on 8142
-SRV=8903             # bundle server, not currently running
+```cpp
+bool fresh = true;
+DIR *d = opendir(dir);
+if (d) { while (struct dirent *e = readdir(d)) {
+    if (e->d_name[0] != '.') { fresh = false; break; } }
+    closedir(d); }
+if (fresh) { ... }                                // is empty
 ```
 
-So the candidate uses **8142**, no collision, and `bundle-server.sh start` will bring 8903
-up for the fetch.
+**The difference is not cosmetic.** `access(dir, F_OK)` asks "does this path exist". The
+agents volume is mounted and `seq` restarts at 1 on every boot, so on the second start
+every session number already had a directory — the check said "exists", the code skipped
+seeding, and **every session after the first restart would start signed out** while
+logging nothing alarming.
 
-## The order to run when the bundle lands
+That fix was made earlier; the document kept the old snippet. Now it shows the real code
+and explains why the test changed.
+
+### Verified in production, before trusting either version
 
 ```
-tar xzf site.tar.gz          # or download the release asset
-bash switch-to-release.sh    # acceptance -> publish -> candidate -> 8 paths -> swap
-node deploy/assert-stub-coverage.mjs    # expect 16 -> 0
-node deploy/e2e-ui.mjs                  # expect the sliced plate again
+grep -c "seeded from" agentd.log   ->  0
+B3D_AGENT_SEED in container env    ->  not set
 ```
 
-The last two are the ones that answer the objective; the first two only get it deployed.
+So seeding has **never run** in the live deployment. The four test scripts under
+`deploy/dev/test-seed*.sh` exercised it with synthetic directories, not a real signed-in
+one. That is the honest state: the mechanism is implemented and syntax-checked, and has
+never been exercised against a genuine BambuStudio config directory.
+
+### Which matters for the objective
+
+Sign-in route A ("reuse a desktop sign-in directory") is the recommended one, and it is
+the least tested. What would test it: a `~/.config/BambuStudio` from a signed-in desktop
+install. That is a human step, like the account itself.
+
+## Defect count: 40
 
 ## Objective status
 
@@ -59,15 +59,17 @@ The last two are the ones that answer the objective; the first two only get it d
 | slicing works | 152 layers, 1.22 m, 10m37s |
 | end-to-end UI script | reproducible |
 | acceptance baseline | 16 owned symbols missing; target 0 |
-| **swap path reviewed** | **safe: candidate first, 8 paths, atomic rename** |
+| swap path reviewed | candidate first, 8 paths, atomic rename |
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
-| CI -> wasm bundle | run 47714180209 in progress (~69 min) |
+| **seed route** | implemented, **never run against a real sign-in** |
+| CI -> wasm bundle | run 47714180209 in progress (~71 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait. When the release exists: download, switch, then run the two assertions.
+Wait for the bundle.
 
 ## BLOCKED
-A real ticket or a real account for sign-in.
+A real ticket, a real account, or a signed-in desktop config directory. Any one of the
+three would let sign-in be exercised for real.
