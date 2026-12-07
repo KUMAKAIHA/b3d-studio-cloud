@@ -120,3 +120,31 @@ asking for.
 The matched pair is broken too, so the last unpinned build produced an unusable
 artifact regardless of assembly. Any bundle that reaches 0 canvases with that
 LinkError is a js/wasm mismatch, not an app bug.
+
+## 2026-12-08 07:40 - pinning upstream did NOT fix it (hypothesis disproven)
+
+Build a34070d is the first artifact both pinned to b28a784 (what the working bundle
+used) and carrying the CMake quoting fix. It published in 119 min. Deployed to 202,
+measured in a real browser:
+
+    2 canvases
+    RuntimeError: null function or function signature mismatch
+    at wasm-function[31591]:0x197525f
+    at wasm-function[73126]:0x2ea2697
+    at wasm-function[73141]:0x2ea8b52
+    at wasm-function[43179]:0x1fbc0d2
+
+Identical frames and offsets to the unpinned 1930b89 build. Same fault, not a similar
+one. Upstream drift is NOT the cause.
+
+The only commit of ours that changes code compiled INTO the wasm is 1930b89:
+deploy/strip-home-helper.py replaces lines 218-783 of net-worker.js, a --pre-js baked
+into bambustudio.js at compile time, with a shim keeping var B3DHelper. The crash is
+inside an em-pthread worker, which is exactly where net-worker.js runs. Leading
+hypothesis for the next experiment; not yet a conclusion.
+
+Swapping the old js onto the new wasm still fails, so the fault is not isolated to one
+side of the js/wasm pair.
+
+202 restored to the last working bundle: 37 canvases, ALL PASS, but helper=1 (still
+has the third-party URL). No artifact yet satisfies both conditions.
