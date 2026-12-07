@@ -78,7 +78,25 @@ jobs:
 
       - name: Smoke test the image
         run: |
+          # The container refuses to start without a GUI payload (deploy/entrypoint.sh),
+          # because "healthy nginx serving nothing" is the failure that guard exists for.
+          # So give it a real bundle rather than relaxing the guard: build a minimal one
+          # here, serve it over http, and let the container fetch it the same way it does
+          # in production.
+          mkdir -p /tmp/site
+          printf "<!doctype html><title>b3d</title><p>smoke</p>" > /tmp/site/index.html
+          # a wasm placeholder is enough: the guard tests for its presence, not its content
+          head -c 1024 /dev/urandom > /tmp/site/bambustudio.wasm
+          head -c 64 /dev/urandom   > /tmp/site/bambustudio.data
+          printf "// smoke" > /tmp/site/bambustudio.js
+          tar -czf /tmp/site.tar.gz -C /tmp/site .
+          (cd /tmp && python3 -m http.server 8977 >/dev/null 2>&1 &)
+          sleep 2
+          curl -fsS -o /dev/null http://127.0.0.1:8977/site.tar.gz \
+            && echo "bundle server up" || { echo "bundle server failed"; exit 1; }
+
           docker run -d --name b3d -p 8100:8100 \
+            -e B3D_SITE_URL=http://127.0.0.1:8977/site.tar.gz \
             ${{ steps.image.outputs.name }}:${{ github.sha }}
           for i in $(seq 1 40); do
             if curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8100/healthz | grep -q 200; then
