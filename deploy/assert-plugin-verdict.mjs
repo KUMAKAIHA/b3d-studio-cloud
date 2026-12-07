@@ -9,7 +9,10 @@
 // and stop complaining. Exit code 0 only when the app says the plugin is usable.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-const OUT = 'C:/Users/Admin/Documents/deepseek-harness/default-workspace/b3dshot';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const OUT = process.env.SHOT_DIR
+  || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'b3dshot');
 const URL = process.env.B3D_URL || 'https://192.168.100.211:8140/';
 const PORT = Number(process.env.CDP_PORT || 9450);
 mkdirSync(OUT, { recursive: true });

@@ -6,7 +6,10 @@
 // file each command comes from, so a change upstream can be traced.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-const OUT = process.env.SHOT_DIR || 'C:/Users/Admin/Documents/deepseek-harness/default-workspace/b3dshot';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const OUT = process.env.SHOT_DIR
+  || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'b3dshot');
 const URL = process.env.B3D_URL || 'https://192.168.100.211:8140/';
 const PORT = Number(process.env.CDP_PORT || 9442);
 mkdirSync(OUT, { recursive: true });

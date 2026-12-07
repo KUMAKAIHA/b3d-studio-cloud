@@ -5,10 +5,15 @@
 // This reads the table from the source, so the check stays correct if the table grows.
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
-const OUT = 'C:/Users/Admin/Documents/deepseek-harness/default-workspace/b3dshot';
+// Paths derive from this file's location, so the script runs from any checkout.
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, '..');
+const OUT = process.env.SHOT_DIR || resolve(REPO, '..', 'b3dshot');
 const URL = process.env.B3D_URL || 'https://192.168.100.211:8140/';
 const PORT = Number(process.env.CDP_PORT || 9452);
-const SRC = 'C:/Users/Admin/Documents/deepseek-harness/default-workspace/b3dcloud/wasm-bridge/lan_printer_agent.cpp';
+const SRC = resolve(REPO, 'wasm-bridge/lan_printer_agent.cpp');
 mkdirSync(OUT, { recursive: true });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
