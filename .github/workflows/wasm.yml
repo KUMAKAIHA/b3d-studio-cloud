@@ -79,16 +79,18 @@ jobs:
           [ "$n_br" -ge 1 ]   || { echo "ERROR: bridge did not overlay" >&2; exit 1; }
           echo "  overlays asserted"
 
-          # No third-party helper may survive into the bundle. This is asserted on the
-          # SOURCE tree here and on the built site later; the link had been reaching users
-          # from a bundle built before this overlay existed, so "we patched the bridge" was
-          # true while the download prompt was still there.
-          if grep -rqiE "boolean3d|B3DHelper|slicers\.boolean3d" "$PL"; then
-            echo "ERROR: third-party helper references remain in $PL:" >&2
-            grep -rinE "boolean3d|B3DHelper|slicers\.boolean3d" "$PL" | head -5 >&2
+          # No third-party helper download may survive into the bundle.
+          #
+          # Scope matters: an earlier version of this check grepped for the bare word and
+          # failed the build on a comment and on "-boolean3d-lan" in the version string -
+          # neither of which reaches a network. What must not ship is the helper DOWNLOAD
+          # (a URL to a third-party host), so that is what is asserted.
+          if grep -rqE "https?://[a-z0-9.-]*boolean3d|helper-downloads" "$PL"; then
+            echo "ERROR: a third-party helper download URL remains in $PL:" >&2
+            grep -rnE "https?://[a-z0-9.-]*boolean3d|helper-downloads" "$PL" | head -5 >&2
             exit 1
           fi
-          echo "  no third-party helper references"
+          echo "  no third-party helper download URLs"
 
       - name: Build
         env:

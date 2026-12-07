@@ -1,4 +1,12 @@
-// Boolean3d's own LAN-only network agent for Bambu Studio running in a browser tab (spike bambu-device, 10-23).
+// The network-agent half of this browser port of Bambu Studio.
+//
+// Provenance, stated plainly: this file began as the LAN-only agent from a third-party
+// browser port of Bambu Studio. Everything that original served - the local helper
+// download, the home-network websocket, the camera relay - has been removed here. What
+// remains, and what this project adds, is the OFFICIAL closed-plugin path: the real
+// libbambu_networking.so runs in agentd on the server, and this file answers the wasm
+// side's lookups by proxying to it. No third-party program is downloaded, and nothing
+// here contacts a non-Bambu host.
 //
 // Bambu Studio's open code (src/slic3r/Utils/NetworkAgent.cpp) loads a network library from
 // <data dir>/plugins/libbambu_networking.so and looks its calls up by name. In the tab there is no such library and
@@ -6,7 +14,7 @@
 // implementation, for the LAN path only (a printer in LAN Only + Developer Mode). Bambu Studio's own DeviceManager,
 // MachineObject, Device tab and Print dialog drive it unchanged.
 //
-// The printer is reached through the Boolean3d helper on the home network (bridge.mjs), over a websocket owned by
+// Cloud calls reach the real plugin through agentd; the LAN path that used a local helper is gone. Formerly this line read
 // the page (lan-printer-link.js): the helper speaks MQTT (8883) and FTPS (990) / a LAN web link to the printer, relays the
 // camera, and listens for the printers' SSDP announcements. Nothing here talks to Bambu's servers: there is no
 // login, no cloud, no bind.
