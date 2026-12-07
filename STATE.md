@@ -1,46 +1,54 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 21:15 CST
+Updated: 2026-12-08 21:30 CST
 
-## MILESTONE 139: the wrap flags survive the patch, checked before the build arrives
+## MILESTONE 140: the swap path is safe, and the candidate port does not collide
 
-The dlsym interception only works if the linker is told to redirect those three calls.
-Checked the patched output rather than assuming:
+Read `switch-to-release.sh` before needing it, because the wrong assumption here would
+mean downtime at the worst moment.
 
-```
-b3d-cloud.js" "SHELL:--pre-js .../script-door/script-door.js" \
-   -Wl,--wrap=dlopen,--wrap=dlsym,--wrap=dlclose
-```
-
-* quotes are paired (the milestone-125 defect is gone),
-* `-Wl,--wrap=...` is its own argument, not glued to the previous one,
-* **all three wrappers present**: `dlopen`, `dlsym`, `dlclose`.
-
-So when the CI build produces its bundle, the symbol table will be consulted and the
-wrapped calls will reach it. Without this, the table would exist and never be read — a
-failure mode that would have looked like "the patch did nothing".
-
-### The old tree on 202 still has the broken quotes
+### What it actually does
 
 ```
-lan-printer-link.js "SHELL:--pre-js .../b3d-cloud.js"" "SHELL:--pre-js .../script-door.js"
-                                                    ^^
+1. acceptance on the tarball        (4 files + b3d_cloud symbols + bridge)
+2. publish to the bundle server     (so the container can fetch it)
+3. candidate on :$CAND              (production still serving)
+4. candidate must serve 8 paths     (app, wasm, js, bridge, favicon, 2 pages)
+   AND a missing path must 404      (not the app shell)
+5. rename b3d-cloud -> b3d-old
+   rename b3d-next -> b3d-cloud     (old container removed only after the new one passed)
 ```
 
-That is the artefact of the pre-fix script. It does not affect CI (which checks out its
-own copy of `cmake-sync-patch.py@aaf23f2`), but it is a reminder that the build host holds
-a tree from before the fix — so anything measured *there* about linking would be stale.
+Two properties worth naming:
 
-### Three things must all be true for the cloud path to work
+| Property | Evidence |
+|---|---|
+| production is never down during the attempt | the candidate runs on another port first |
+| a failure leaves production untouched | `fail()` exits before step 5, and the rename is two steps with rollback |
 
-| Requirement | How it is satisfied | Verified |
-|---|---|---|
-| the stub is compiled into the bundle | `--pre-js`/`--js-library` pull it in | pre-js argument present |
-| the linker redirects `dlsym` to the table | `-Wl,--wrap=dlsym` | **just checked** |
-| the table holds the names the app asks for | 61 entries, 16 currently missing | compared both sides |
+### The port question
 
-Two of the three are now verified by reading the constructed link line. The third is what
-the build will demonstrate.
+`8141` is already in use — it is the current container's second mapping (`8101 -> 8141`).
+That looked like a blocker until the default was read:
+
+```sh
+CAND=$((PORT+2))     # PORT=8140 -> candidate on 8142
+SRV=8903             # bundle server, not currently running
+```
+
+So the candidate uses **8142**, no collision, and `bundle-server.sh start` will bring 8903
+up for the fetch.
+
+## The order to run when the bundle lands
+
+```
+tar xzf site.tar.gz          # or download the release asset
+bash switch-to-release.sh    # acceptance -> publish -> candidate -> 8 paths -> swap
+node deploy/assert-stub-coverage.mjs    # expect 16 -> 0
+node deploy/e2e-ui.mjs                  # expect the sliced plate again
+```
+
+The last two are the ones that answer the objective; the first two only get it deployed.
 
 ## Objective status
 
@@ -51,15 +59,15 @@ the build will demonstrate.
 | slicing works | 152 layers, 1.22 m, 10m37s |
 | end-to-end UI script | reproducible |
 | acceptance baseline | 16 owned symbols missing; target 0 |
-| **link flags for the stub** | **verified in the patched output** |
+| **swap path reviewed** | **safe: candidate first, 8 paths, atomic rename** |
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
-| CI -> wasm bundle | run 47714180209 in progress (~68 min) |
+| CI -> wasm bundle | run 47714180209 in progress (~69 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait. When the bundle lands: switch, accept, run assert-stub-coverage (expect 16 -> 0).
+Wait. When the release exists: download, switch, then run the two assertions.
 
 ## BLOCKED
 A real ticket or a real account for sign-in.
