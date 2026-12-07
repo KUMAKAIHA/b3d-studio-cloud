@@ -1,5 +1,14 @@
 # The symbol gap, measured from both sides
 
+> **Correction (milestone 150).** This file proposed `m_networking_compatible=1` as the
+> acceptance signal. **That is wrong**: `GUI_App.cpp:2236` sets it true whenever the first
+> eight characters of the plugin version match the app's own, and it reads `1` on a stock
+> bundle that is missing 84 functions. The gate is the **missing-symbol count**
+> (`deploy/assert-stub-coverage.mjs`): 84 on a stock bundle, far fewer once the stub is
+> linked. Everything below about reading the console is still correct — the level filter
+> default of `warning` hid the line until `?log=info` was used.
+
+
 Two independent counts exist for the same question — "how much of the cloud plugin does
 this bundle provide?" — and they line up.
 
