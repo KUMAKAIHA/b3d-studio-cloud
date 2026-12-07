@@ -31,10 +31,23 @@ jobs:
                       /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
           df -h /
 
+      # PINNED. This was an unpinned checkout, so every run compiled whatever
+      # boolean3d/slicers.wasm happened to be at HEAD. Build abd71ba (14:31Z, healthy,
+      # 37 canvases) and build 1930b89 (17:30Z, dies at 2 canvases with a worker
+      # "null function or function signature mismatch") are therefore NOT the same
+      # source - upstream had pushed again at 16:31Z. With no ref recorded, "it worked
+      # before" could never be reproduced or compared.
+      #
+      # Override with the upstream_tag input when intentionally moving forward; leave
+      # it empty to build the commit that is known to produce a working bundle.
       - uses: actions/checkout@v4
         with:
           repository: boolean3d/slicers.wasm
           path: slicers
+          # b28a784fd90b is the commit the last known-good bundle was built from
+          # (run 47842856197, 14:31Z). Verified by reading the checkout log of that
+          # run, not by guessing: "git log -1 --format=%H" printed this sha.
+          ref: ${{ inputs.upstream_tag || 'b28a784fd90b947e27681a49c1596b600b1c2517' }}
 
       # Our fork of the network stub + the page-side cloud bridge. Without these
       # the bundle builds fine but has no cloud path at all: the stub left every
