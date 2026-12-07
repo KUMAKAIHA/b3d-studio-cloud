@@ -135,6 +135,20 @@ jobs:
             -keyout /tmp/tls/server.key -out /tmp/tls/server.crt \
             -subj "/CN=localhost" >/dev/null 2>&1
           docker cp /tmp/tls b3d:/etc/nginx/b3d-tls
+          # The config inside the image must be the one in this commit. A green build
+          # shipped `gzip off` on 2026-12-08 because the gha cache matched a COPY layer
+          # from before the fix: build success, smoke success, stale file. Comparing the
+          # hash is the only check that catches a cache-stale deploy file.
+          want=$(sha256sum deploy/nginx-docker.conf | cut -d" " -f1)
+          got=$(docker exec b3d sha256sum /etc/nginx/sites-available/b3d | cut -d" " -f1)
+          echo "  repo:  $want"
+          echo "  image: $got"
+          [ "$want" = "$got" ] || {
+            echo "ERROR: the image carries a different nginx config than this commit."
+            echo "       A build-cache layer was reused; the file never reached the image."
+            exit 1
+          }
+
           echo "--- nginx config valid (with the mounts it needs) ---"
           docker exec b3d nginx -t
           echo "--- no crash loop ---"
