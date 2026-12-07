@@ -1,58 +1,46 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-08 20:55 CST
+Updated: 2026-12-08 21:15 CST
 
-## MILESTONE 138: the acceptance target is 16, not 0
+## MILESTONE 139: the wrap flags survive the patch, checked before the build arrives
 
-`deploy/assert-stub-coverage.mjs` reads the stub's exported names from the source and
-compares them against what the running app reports it could not find.
-
-Baseline, current stock bundle:
+The dlsym interception only works if the linker is told to redirect those three calls.
+Checked the patched output rather than assuming:
 
 ```
-stub table owns 61 names
-reported missing total   : 85
-  of which the stub OWNS : 16   <- must be 0 when patched
-  outside the table      : 69   <- allowed to remain
-VERDICT: FAIL - the app missed 16 symbol(s) the stub defines
+b3d-cloud.js" "SHELL:--pre-js .../script-door/script-door.js" \
+   -Wl,--wrap=dlopen,--wrap=dlsym,--wrap=dlclose
 ```
 
-### Why 16 and not 85
+* quotes are paired (the milestone-125 defect is gone),
+* `-Wl,--wrap=...` is its own argument, not glued to the previous one,
+* **all three wrappers present**: `dlopen`, `dlsym`, `dlclose`.
 
-Both numbers are real and they measure different things:
+So when the CI build produces its bundle, the symbol table will be consulted and the
+wrapped calls will reach it. Without this, the table would exist and never be read — a
+failure mode that would have looked like "the patch did nothing".
 
-| Number | What it says |
-|---|---|
-| 85 | every name the app asked for and did not get, this run |
-| **16** | the ones the **stub says it can answer** and still did not |
-
-The 69 outside the table are names the stub never intended to provide: mall, HMS
-snapshots, AMS sync, region. The app degrades those gracefully by design.
-
-**So the acceptance question is not "is the missing count zero" — it is "does the stub
-answer for its own names".** 16 -> 0 is a pass; 85 -> 20 with 16 still broken is a fail,
-even though the number looks better.
-
-### The 16, named
+### The old tree on 202 still has the broken quotes
 
 ```
-bambu_network_connect_server        bambu_network_send_message
-bambu_network_refresh_connection    bambu_network_change_user
-bambu_network_start_subscribe       bambu_network_user_logout
-bambu_network_stop_subscribe        bambu_network_get_user_name
-bambu_network_add_subscribe         bambu_network_get_user_avatar
-bambu_network_del_subscribe         ... 6 more
-bambu_network_enable_multi_machine
+lan-printer-link.js "SHELL:--pre-js .../b3d-cloud.js"" "SHELL:--pre-js .../script-door.js"
+                                                    ^^
 ```
 
-These are the cloud session essentials — connect, refresh, subscribe, send, change user.
-Exactly what a patched bundle must light up.
+That is the artefact of the pre-fix script. It does not affect CI (which checks out its
+own copy of `cmake-sync-patch.py@aaf23f2`), but it is a reminder that the build host holds
+a tree from before the fix — so anything measured *there* about linking would be stale.
 
-### The check is self-maintaining
+### Three things must all be true for the cloud path to work
 
-It parses the table from `lan_printer_agent.cpp` each run. If the stub grows, the owned
-list grows with it and the assertion tracks it, rather than testing a hardcoded list that
-drifts.
+| Requirement | How it is satisfied | Verified |
+|---|---|---|
+| the stub is compiled into the bundle | `--pre-js`/`--js-library` pull it in | pre-js argument present |
+| the linker redirects `dlsym` to the table | `-Wl,--wrap=dlsym` | **just checked** |
+| the table holds the names the app asks for | 61 entries, 16 currently missing | compared both sides |
+
+Two of the three are now verified by reading the constructed link line. The third is what
+the build will demonstrate.
 
 ## Objective status
 
@@ -62,15 +50,16 @@ drifts.
 | full GUI, native HTML | wizard, plater, preview, slice |
 | slicing works | 152 layers, 1.22 m, 10m37s |
 | end-to-end UI script | reproducible |
-| **acceptance baseline** | **16 owned symbols missing; target 0** |
+| acceptance baseline | 16 owned symbols missing; target 0 |
+| **link flags for the stub** | **verified in the patched output** |
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
 | low memory | 64.4 MiB idle |
-| CI -> wasm bundle | run 47714180209 in progress (~66 min) |
+| CI -> wasm bundle | run 47714180209 in progress (~68 min) |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the bundle; run assert-stub-coverage.mjs and expect 16 -> 0.
+Wait. When the bundle lands: switch, accept, run assert-stub-coverage (expect 16 -> 0).
 
 ## BLOCKED
 A real ticket or a real account for sign-in.
