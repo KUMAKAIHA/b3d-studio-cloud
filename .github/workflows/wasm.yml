@@ -162,6 +162,34 @@ jobs:
           # in the bundle too so a bare site directory is self-sufficient.
           cp ours/deploy/b3d-login-bridge.js site/ || true
 
+          # home-folder-sync.js keeps /home/web_user (settings, presets, the project
+          # list) in IndexedDB so the app does not restart the first-run wizard on
+          # every reload. It must run BEFORE the slicer - it hooks Module - and it
+          # must NOT be async.
+          #
+          # This file used to be pasted in by hand (deploy/dev/inject-hfs.sh), so only
+          # a hand-built bundle ever had it. A CI artifact shipped without it, and the
+          # GUI stopped at 2 canvases while the hand-built one reached 37; that was
+          # read as a build defect for a long time. It is now part of the bundle, so a
+          # release and a local build are the same thing.
+          #
+          # It is self-contained: no hardcoded host, no fetch unless the page carries
+          # #b3d-door, pure IndexedDB otherwise. Verified: 0 http(s) URLs in the file.
+          cp ours/wasm-bridge/home-folder-sync.js site/
+          grep -c 'b3d-home-' site/home-folder-sync.js >/dev/null || {
+            echo "ERROR: home-folder-sync.js does not look like the sync layer" >&2; exit 1; }
+          # index.html carries the slicer's bootstrap line; the sync layer goes first.
+          if grep -q '<script async src=bambustudio.js>' site/index.html; then
+            sed -i 's|<script async src=bambustudio.js>|<script src=home-folder-sync.js></script><script async src=bambustudio.js>|' site/index.html
+            echo "hfs: injected before the slicer"
+          elif grep -q 'home-folder-sync.js' site/index.html; then
+            echo "hfs: already referenced by the build output"
+          else
+            echo "ERROR: could not find the slicer bootstrap tag in index.html" >&2
+            grep -o '<script[^>]*>' site/index.html | head -5 >&2
+            exit 1
+          fi
+
           # The GUI's own web pages (homepage, device, login, model ...) are served
           # from resources/web/ at runtime. Leaving them out gives a working canvas
           # with 404s wherever a wxWebView frame opens a page — observed in the
