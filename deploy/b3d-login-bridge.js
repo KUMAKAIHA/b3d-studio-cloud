@@ -43,14 +43,30 @@
 
       var el = document.createElement('div');
       el.id = 'b3d-load';
+      // The sign-in entry lives here because the loading screen is the only surface we
+      // own before the wasm takes over. Without a button the only way to sign in was to
+      // open the console and call b3dCloudLogin(ticket) by hand - which is not a feature.
       el.innerHTML = '<div class="mark">B</div><h1>BambuStudio</h1>' +
         '<p id="b3d-load-msg">正在加载界面…</p>' +
         '<div class="bar"><i id="b3d-load-bar"></i></div>' +
-        '<div class="hint">首次打开需要下载约 163 MB，之后会缓存 30 天</div>';
+        '<div style="margin-top:22px"><button id="b3d-signin" style="background:#4f8cff;color:#fff;',
+        'border:0;border-radius:8px;padding:10px 22px;font:inherit;font-weight:600;cursor:pointer">',
+        '登录拓竹账号</button></div>' +
+        '<div class="hint">登录后即可使用云端打印机与切片上传</div>';
       (document.body || document.documentElement).appendChild(el);
 
       var msgEl = el.querySelector('#b3d-load-msg');
       var barEl = el.querySelector('#b3d-load-bar');
+      var signBtn = el.querySelector('#b3d-signin');
+      if (signBtn) {
+        signBtn.onclick = function (ev) {
+          ev.stopPropagation();
+          // b3dLogin is defined further down in this same file; by the time a user can
+          // click, it exists. Guard anyway so a cosmetic failure cannot throw.
+          if (typeof window.b3dLogin === 'function') window.b3dLogin('CN');
+          else msgEl.textContent = '登录模块尚未就绪，请稍候再试';
+        };
+      }
       var t0 = Date.now(), done = false, pct = 0;
 
       // The shell writes its status into the page; mirror it instead of inventing one.
@@ -212,6 +228,50 @@
       });
     }
   };
+
+  // ── dead image host ──────────────────────────────────────────────────────
+  // The app builds absolute URLs for oss-cdn.bambulab.com and that host is gone:
+  // NXDOMAIN for the name, and even when forced to a live CDN address the CDN answers
+  // 530 ("origin not registered"). Every avatar and printer thumbnail pointed there
+  // came up blank while the rest of the UI loaded fine.
+  //
+  // nginx cannot fix this because the URLs are absolute and go straight to the CDN,
+  // and a hosts entry cannot either (measured: 530). So rewrite them in the page: a
+  // <img>/<source> that fails is re-pointed at the working host, which serves the same
+  // paths. Only the CDN host is touched; nothing else is redirected.
+  (function fixImages() {
+    try {
+      var DEAD = /^https?:\/\/oss-cdn\.bambulab\.com\//i;
+      var LIVE = 'https://public-cdn.bambulab.com/';
+      function swap(el) {
+        var s = el.getAttribute && (el.getAttribute('src') || el.getAttribute('srcset'));
+        if (!s || !DEAD.test(s)) return;
+        var fixed = s.replace(/^https?:\/\/oss-cdn\.bambulab\.com\//i, LIVE);
+        if (el.getAttribute('src')) el.setAttribute('src', fixed);
+        if (el.getAttribute('srcset')) el.setAttribute('srcset', fixed);
+        log('image host rewritten:', fixed.slice(0, 80));
+      }
+      function sweep(root) {
+        if (!root || !root.querySelectorAll) return;
+        var list = root.querySelectorAll('img[src], source[srcset], img[srcset]');
+        for (var i = 0; i < list.length; i++) swap(list[i]);
+      }
+      // New nodes appear as pages render, so watch rather than sweep once.
+      sweep(document);
+      try {
+        new MutationObserver(function (ms) {
+          for (var i = 0; i < ms.length; i++) {
+            var added = ms[i].addedNodes || [];
+            for (var j = 0; j < added.length; j++) {
+              if (added[j].nodeType === 1) sweep(added[j]);
+            }
+          }
+        }).observe(document.documentElement || document, { childList: true, subtree: true });
+      } catch (e) {}
+    } catch (e) {
+      // Cosmetic only; never block the app.
+    }
+  })();
 
   // ── real login ───────────────────────────────────────────────────────────
   // Opens Bambu's own sign-in page. After the user signs in, Bambu redirects

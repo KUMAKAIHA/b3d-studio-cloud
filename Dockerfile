@@ -32,6 +32,7 @@ COPY gateway/login.mjs   /opt/b3d/login.mjs
 COPY gateway/admin.mjs   /opt/b3d/admin.mjs
 COPY deploy/admin-login.html /opt/b3d/admin-login.html
 COPY deploy/admin-panel.html /opt/b3d/admin-panel.html
+COPY deploy/admin-user.html  /opt/b3d/admin-user.html
 COPY deploy/admin-panel.js   /opt/b3d/admin-panel.js
 RUN node --check /opt/b3d/gateway.mjs && node --check /opt/b3d/login.mjs \
     && node --check /opt/b3d/admin.mjs && node --check /opt/b3d/admin-panel.js

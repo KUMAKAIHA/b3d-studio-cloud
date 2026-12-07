@@ -120,6 +120,12 @@ LPID=$!
 
 # Access control. Without this the site is open to anyone who can reach the port,
 # and the agent session directories (which can hold a signed-in token) never expire.
+# Image host note: the app asks for oss-cdn.bambulab.com, which is gone - NXDOMAIN for
+# the name, and 530 from the CDN even when forced to a live address, meaning the origin
+# is not registered. A hosts entry was tried and does NOT work (measured: 530), so the
+# rewrite happens in the page (b3d-login-bridge.js) where the URLs are visible. Nothing
+# to do here; this comment exists so the next person does not retry the hosts idea.
+
 echo "[b3d] starting admin"
 mkdir -p /var/lib/b3d-admin
 B3D_ADMIN_DATA=/var/lib/b3d-admin \

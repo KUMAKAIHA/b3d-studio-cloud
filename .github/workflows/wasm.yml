@@ -54,6 +54,13 @@ jobs:
           ls -la "$PL" | head -6
           cp -f ours/wasm-bridge/lan_printer_agent.cpp "$PL/"
           cp -f ours/wasm-bridge/b3d-cloud.js          "$PL/"
+          # This file is what the UI's "Add printer" box comes from. The upstream copy
+          # reaches a desktop helper on a third-party domain and offers downloads for
+          # Windows/macOS/Linux/RPi - content that has no business in a deployment whose
+          # cloud path uses the official closed plugin. Ours replaces it with an inert
+          # stub; leaving it un-overlaid is how the third-party link kept appearing even
+          # after the bridge was patched.
+          cp -f ours/wasm-bridge/lan-printer-link.js   "$PL/"
 
           # Two CMakeLists edits are needed, and both must survive a shell heredoc.
           # Inline heredocs mangle ${...} expressions, so the patch lives in a
@@ -71,6 +78,17 @@ jobs:
           [ "$n_stub" -ge 5 ] || { echo "ERROR: stub did not overlay (want >=5, got $n_stub)" >&2; exit 1; }
           [ "$n_br" -ge 1 ]   || { echo "ERROR: bridge did not overlay" >&2; exit 1; }
           echo "  overlays asserted"
+
+          # No third-party helper may survive into the bundle. This is asserted on the
+          # SOURCE tree here and on the built site later; the link had been reaching users
+          # from a bundle built before this overlay existed, so "we patched the bridge" was
+          # true while the download prompt was still there.
+          if grep -rqiE "boolean3d|B3DHelper|slicers\.boolean3d" "$PL"; then
+            echo "ERROR: third-party helper references remain in $PL:" >&2
+            grep -rinE "boolean3d|B3DHelper|slicers\.boolean3d" "$PL" | head -5 >&2
+            exit 1
+          fi
+          echo "  no third-party helper references"
 
       - name: Build
         env:

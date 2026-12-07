@@ -193,9 +193,19 @@ const server = createServer(async function (req, res) {
     return res.end();
   }
 
-  if (p === "/admin/logout") {
+  // Both spellings. The panel posts to /admin/api/logout while this handler only
+  // answered /admin/logout, so "log out" returned 404 and the session stayed alive -
+  // the button appeared to do nothing. Measured, then fixed; accepting both means the
+  // two halves cannot drift apart again.
+  if (p === "/admin/logout" || p === "/admin/api/logout") {
     const t = cookies(req)[COOKIE];
     if (t) sessions.delete(t);
+    // A 204 for the fetch() caller, a redirect for a plain link. The panel then sends
+    // the browser to /login itself, so returning a body would only confuse it.
+    if (req.method === "POST") {
+      res.writeHead(204, { "set-cookie": COOKIE + "=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0" });
+      return res.end();
+    }
     res.writeHead(302, { location: "/login", "set-cookie": COOKIE + "=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0" });
     return res.end();
   }
@@ -214,6 +224,14 @@ const server = createServer(async function (req, res) {
   const me = users.find(function (u) { return u.user === s.user; }) || {};
 
   if (p === "/admin") {
+    // Only an admin gets the panel. Before this, every signed-in account - including
+    // one just created with the default "user" role - was served the same page and saw
+    // switches it had no right to flip. The POST handlers already refused them, so the
+    // UI was lying rather than the server being open; both are fixed now.
+    if (me.role !== "admin") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      return res.end(page("admin-user.html"));
+    }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     return res.end(page("admin-panel.html"));
   }

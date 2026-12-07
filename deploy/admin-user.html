@@ -1,0 +1,30 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BambuStudio</title><style>
+:root{--bg:#0f1115;--card:#171a21;--line:#262b36;--fg:#e6e9ef;--dim:#8b93a7;--acc:#4f8cff}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;
+background:var(--bg);color:var(--fg);font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:30px;width:380px;text-align:center}
+.mark{width:52px;height:52px;border-radius:13px;margin:0 auto 18px;
+background:linear-gradient(135deg,#31c48d,#4f8cff);display:flex;align-items:center;
+justify-content:center;font-weight:700;font-size:21px;color:#0f1115}
+h1{font-size:16px;margin:0 0 6px}p{color:var(--dim);font-size:12.5px;margin:0 0 22px}
+a.go{display:block;background:var(--acc);color:#fff;text-decoration:none;border-radius:8px;padding:11px;font-weight:600;margin-bottom:10px}
+button{width:100%;background:#2a3040;color:var(--fg);border:0;border-radius:8px;padding:10px;
+font:inherit;cursor:pointer}
+.who{font-size:12px;color:var(--dim);margin-bottom:18px}
+</style></head><body><div class="card">
+<div class="mark">B</div>
+<h1>BambuStudio</h1>
+<div class="who" id="who"></div>
+<p>你已登录，但只有管理员可以访问管理台。</p>
+<a class="go" href="/">进入 BambuStudio</a>
+<button id="logout">退出登录</button>
+</div><script>
+fetch("/admin/api/state").then(function(r){return r.json()}).then(function(s){
+  document.getElementById("who").textContent = s.user + " · " + (s.role || "user");
+});
+document.getElementById("logout").onclick = function () {
+  fetch("/admin/api/logout", { method: "POST" }).then(function () { location.href = "/login"; });
+};
+</script></body></html>
