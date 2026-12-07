@@ -23,7 +23,11 @@ bash /opt/accept-release.sh "$TAR" || fail "bundle failed acceptance" 2
 
 echo
 echo "=== 2. publish it on the persistent bundle server ==="
-bash /opt/bundle-server.sh start >/dev/null 2>&1 || fail "cannot start the bundle server" 2
+# PORT must be passed explicitly. switch-to-release.sh runs with PORT=8140 (the app's port),
+# and a bare `bash bundle-server.sh` inherits it, so the bundle server tried to bind 8140 next
+# to the running container: "Bind for 0.0.0.0:8140 failed: port is already allocated".
+# That aborted two correct deploys with "cannot start the bundle server".
+PORT=$SRV bash /opt/bundle-server.sh start || fail "cannot start the bundle server" 2
 mkdir -p "$BUNDLE_DIR"
 cp -f "$TAR" "$BUNDLE_DIR/current.tar.gz" || fail "cannot publish the bundle" 2
 sleep 1
@@ -72,7 +76,26 @@ echo
 echo "=== 5. swap. old container is only removed after the new one passed ==="
 docker rm -f b3d-old >/dev/null 2>&1
 docker rename b3d-cloud b3d-old || fail "cannot park the old container" 6
-docker rename b3d-next b3d-cloud || { docker rename b3d-old b3d-cloud; fail "cannot promote the candidate"; }
+# The candidate was bound to $CAND so it could run beside production. Renaming it does NOT
+# change its port mapping: on 2026-12-09 a rename produced a healthy container on 8142 while
+# production is 8140, and every check in step 6 returned 000 - an outage that stayed hidden
+# because the old container had already been removed. Re-create it on $PORT instead, using
+# the same image and environment the candidate ran with.
+docker rm -f b3d-next >/dev/null 2>&1
+docker run -d --name b3d-cloud -p $PORT:8100 \
+  -v /opt/b3d/container-agents:/var/lib/b3d \
+  -v /opt/b3d/tls:/etc/nginx/b3d-tls \
+  -e B3D_HOST=192.168.100.211 \
+  -e B3D_SITE_URL="http://192.168.100.211:$SRV/current.tar.gz" \
+  --restart unless-stopped \
+  "$GHCR" >/dev/null || { docker rm -f b3d-old; docker rename b3d-cloud b3d-old 2>/dev/null; fail "cannot start the promoted container on :$PORT" 7; }
+UP=0
+for i in $(seq 1 120); do
+  c=$(curl -sk -o /dev/null -w "%{http_code}" "https://127.0.0.1:$PORT/healthz" 2>/dev/null || echo 000)
+  [ "$c" = "200" ] && { echo "  promoted container up after ${i}s"; UP=1; break; }
+  sleep 1
+done
+[ "$UP" = "1" ] || { docker logs b3d-cloud 2>&1 | tail -10; fail "promoted container never answered on :$PORT - the old one is parked as b3d-old, rename it back" 8; }
 docker rm -f b3d-old >/dev/null 2>&1
 
 echo

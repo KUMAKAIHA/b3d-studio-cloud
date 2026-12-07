@@ -79,6 +79,20 @@ fi
 echo "=== 6. favicon (browsers ask unconditionally) ==="
 [ -f $DIR/favicon.ico ] && echo "  PASS  favicon.ico" || { echo "  note  no favicon (cosmetic 404)"; }
 
+echo "=== 7. the pthread worker pair ==="
+# Without these the wasm runtime cannot start its thread pool: the page loads, the
+# wasm fetches fine, and the app still renders almost nothing - 2 canvases instead of
+# 37, and every wx.postMessage command is silently dropped. No bundle built before
+# 2026-12-09 contained them, which stayed invisible while production read a host
+# mount that happened to have them.
+for f in t-isolation.html t-worker.js; do
+  if [ -f "$DIR/$f" ]; then
+    chk "$f bytes" "$(stat -c%s "$DIR/$f")" gt0
+  else
+    echo "  FAIL  $f is missing - the app will render a blank page"; bad=$((bad+1))
+  fi
+done
+
 echo
 echo "=== detail: what the wasm strings actually say ==="
 strings $DIR/bambustudio.wasm 2>/dev/null | grep b3d_cloud | head -4 | sed 's/^/    /'

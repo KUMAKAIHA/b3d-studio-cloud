@@ -56,6 +56,15 @@ COPY deploy/b3d-login-bridge.js /usr/local/share/b3d-login-bridge.js
 COPY deploy/fix-site-refs.sh   /usr/local/bin/b3d-fix-site-refs.sh
 RUN  chmod +x /usr/local/bin/b3d-fix-site-refs.sh
 
+# ── a test model, so the app can be exercised without a user file ───────────
+# This used to live only in the host mount /opt/b3d/www/testmodel, which meant the
+# end-to-end test passed for as long as production was mounted and started returning
+# 404 the moment the site came from a bundle instead. The model is 1.3 KB; shipping
+# it in the image removes that hidden dependency.
+COPY plugin-assets/testmodel/cube20.stl /usr/local/share/b3d-testmodel/cube20.stl
+COPY deploy/fix-site-refs.sh   /usr/local/bin/b3d-fix-site-refs.sh
+RUN  chmod +x /usr/local/bin/b3d-fix-site-refs.sh
+
 # ── config ──────────────────────────────────────────────────────────────────
 COPY deploy/nginx-docker.conf /etc/nginx/sites-available/b3d
 COPY deploy/entrypoint.sh     /usr/local/bin/b3d-entrypoint

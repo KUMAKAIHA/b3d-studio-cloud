@@ -137,6 +137,28 @@ jobs:
           fi
           [ -f site/favicon.ico ] && echo "favicon: $(stat -c%s site/favicon.ico) bytes" || echo "note: no favicon"
 
+          # The pthread worker pair. Emscripten emits t-isolation.html and t-worker.js
+          # beside index.html; without them the wasm runtime cannot start its thread
+          # pool and the app comes up as a nearly blank page with 2 canvases instead
+          # of 37. They were absent from every bundle built before 2026-12-09, which
+          # went unnoticed only because production read a host mount that happened to
+          # have them. Found by running the same UI test against both delivery modes.
+          for f in t-isolation.html t-worker.js; do
+            if [ -f "$RUNNER_TEMP/w/bgui/$f" ]; then
+              cp "$RUNNER_TEMP/w/bgui/$f" "site/$f"
+              echo "worker file: $f $(stat -c%s "site/$f") bytes"
+            else
+              echo "ERROR: $f missing from the build output" >&2
+              ls "$RUNNER_TEMP/w/bgui" | head -20 >&2
+              exit 1
+            fi
+          done
+
+          # Refuse to publish a bundle that cannot start its threads.
+          for f in t-isolation.html t-worker.js; do
+            [ -f "site/$f" ] || { echo "ERROR: site/$f missing" >&2; exit 1; }
+          done
+
           echo "site total: $(du -sh site | cut -f1)"
           tar -czf site.tar.gz -C site .
           ls -la site.tar.gz

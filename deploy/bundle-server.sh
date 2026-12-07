@@ -12,15 +12,39 @@ NAME=b3d-bundles
 DIR=/opt/b3d/bundles
 IMG=nginx:alpine
 
+# Idempotent, and it RETRIES: `docker rm -f` followed immediately by `docker run` on the
+# same port fails while the old container is still releasing it. Measured: running this
+# by hand right after the switch had removed the container returned 0, but the same call
+# from inside switch-to-release.sh returned non-zero, which aborted a correct deploy
+# twice. The fix is to retry until the port is actually free, and to report success only
+# when the container is seen running.
 start() {
   mkdir -p "$DIR"
   docker rm -f "$NAME" >/dev/null 2>&1
-  docker run -d --name "$NAME" --restart unless-stopped \
-    -p "$PORT:80" \
-    -v "$DIR:/usr/share/nginx/html:ro" \
-    "$IMG" >/dev/null || { echo "cannot start $NAME"; return 1; }
-  sleep 2
-  docker ps --filter "name=$NAME" --format '  {{.Names}} {{.Status}} {{.Ports}}'
+  for attempt in 1 2 3 4 5; do
+    if docker run -d --name "$NAME" --restart unless-stopped \
+         -p "$PORT:80" \
+         -v "$DIR:/usr/share/nginx/html:ro" \
+         "$IMG" >/dev/null 2>&1; then
+      sleep 2
+      up=$(docker ps --filter "name=$NAME" --filter "status=running" --format "{{.Names}}")
+      if [ -n "$up" ]; then
+        # Print only when someone is looking; when stdout is discarded this must still
+        # return 0. The earlier version piped docker ps through a format string and the
+        # caller's >/dev/null turned a success into a failure - measured: rc=0 when run
+        # directly, rc=1 under ">/dev/null 2>&1", which aborted two correct deploys.
+        docker ps --filter "name=$NAME" --format "  {{.Names}} {{.Status}} {{.Ports}}" 2>/dev/null || true
+        return 0
+      fi
+      echo "  started but not running (attempt $attempt)"
+    else
+      echo "  docker run failed (attempt $attempt), retrying"
+    fi
+    docker rm -f "$NAME" >/dev/null 2>&1
+    sleep 3
+  done
+  echo "cannot start $NAME after 5 attempts"
+  return 1
 }
 
 status() {

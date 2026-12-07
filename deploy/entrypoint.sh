@@ -40,6 +40,19 @@ if [ ! -f /opt/b3d/www/bambustudio.wasm ] && [ ! -f /opt/b3d/www/index.html ]; t
   fi
 fi
 
+# ── test model ──────────────────────────────────────────────────────────────
+# The GUI cannot load a model without a click, so the end-to-end test fetches one
+# over HTTP. That file lived only in a host mount, and the test started 404ing as
+# soon as the site came from a bundle. Copy it in from the image on every start,
+# so it is present in either delivery mode and cannot drift.
+mkdir -p /opt/b3d/www/testmodel
+if [ -f /usr/local/share/b3d-testmodel/cube20.stl ]; then
+  cp -f /usr/local/share/b3d-testmodel/cube20.stl /opt/b3d/www/testmodel/cube20.stl
+  echo "[b3d] test model present: $(stat -c%s /opt/b3d/www/testmodel/cube20.stl) bytes"
+else
+  echo "[b3d] no test model in the image"
+fi
+
 # ── TLS ─────────────────────────────────────────────────────────────────────
 if [ ! -f /etc/nginx/b3d-tls/server.crt ]; then
   echo "[b3d] generating self-signed certificate"

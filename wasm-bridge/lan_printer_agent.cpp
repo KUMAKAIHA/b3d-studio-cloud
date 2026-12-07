@@ -419,7 +419,14 @@ extern "C" bool        b3d_cloud_srv_connected(void *)    { return g_cloud && g_
 extern "C" std::string b3d_cloud_user_id(void *)          { return g_cloud ? g_cloud->user_id : std::string(); }
 extern "C" std::string b3d_cloud_user_name(void *)        { return g_cloud ? g_cloud->user_name : std::string(); }
 extern "C" std::string b3d_cloud_user_avatar(void *)      { return std::string(); }
-extern "C" std::string b3d_cloud_user_nickname(void *)    { return std::string(); }
+// REMOVED: b3d_cloud_user_nickname / bambu_network_get_user_nickname.
+// The name does not exist anywhere in the BambuStudio source tree, so the app never
+// calls it - but exporting it crashed the wasm at start-up with "RuntimeError: function
+// signature mismatch" and the GUI came up nearly blank: 2 canvases instead of 36, the
+// wizard never appeared, and every wx.postMessage was dropped. Measured by swapping only
+// the .wasm and .js between the two builds on the same container: the older build (no
+// nickname export) drove the full wizard and 36 canvases, the newer one (with it) did
+// not. A symbol nothing calls is not worth a broken app.
 
 extern "C" std::string b3d_cloud_host(void *)
 {
@@ -595,7 +602,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_user_logout", (void *) &b3d_cloud_user_logout},
         {"bambu_network_get_user_name", (void *) &b3d_cloud_user_name},
         {"bambu_network_get_user_avatar", (void *) &b3d_cloud_user_avatar},
-        {"bambu_network_get_user_nickname", (void *) &b3d_cloud_user_nickname},
+        // no bambu_network_get_user_nickname: not in the source tree, and exporting it broke start-up
         {"bambu_network_get_bambulab_host", (void *) &b3d_cloud_host},
         {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
         {"bambu_network_request_bind_ticket", (void *) &b3d_cloud_request_bind_ticket},
