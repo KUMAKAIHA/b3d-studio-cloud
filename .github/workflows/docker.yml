@@ -111,7 +111,17 @@ jobs:
           # still initialising - and separately, a config error once crash-looped the
           # container while the smoke test's curl loop still succeeded long enough to
           # look fine.
-          echo "--- nginx config valid ---"
+          # Mount a TLS directory, because the config references
+          # /etc/nginx/b3d-tls/server.crt and nginx will not start without it. Without
+          # the mount this check reports "cannot load certificate", which is a property
+          # of the test harness, not of the image - and that has already misled me once
+          # (milestone 101: I read a certificate error as "the config is broken").
+          mkdir -p /tmp/tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout /tmp/tls/server.key -out /tmp/tls/server.crt \
+            -subj "/CN=localhost" >/dev/null 2>&1
+          docker cp /tmp/tls b3d:/etc/nginx/b3d-tls
+          echo "--- nginx config valid (with the mounts it needs) ---"
           docker exec b3d nginx -t
           echo "--- no crash loop ---"
           for i in $(seq 1 20); do
