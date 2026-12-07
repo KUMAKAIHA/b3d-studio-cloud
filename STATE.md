@@ -1,42 +1,43 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-09 08:35 CST
+Updated: 2026-12-09 08:40 CST
 
-## MILESTONE 146: production config matches the repo, but its image does not
+## MILESTONE 147: the image now carries the fix, proven three ways
 
-The container has been running since the gzip change was copied in by hand. Checked the
-hashes:
-
-```
-container /etc/nginx/sites-available/b3d  83f64fb7d73df2d2...468c
-repo      deploy/nginx-docker.conf        83f64fb7d73df2d2...468c
-```
-
-**Identical.** So what users get right now is correct — the 163 MB payload is real.
-
-What is not right is the relationship between the container and its image:
+Last round I recorded that the container was right while its image was not. That gap is
+closed, and each step has evidence:
 
 ```
-container image   b05b973f6d9e   (built before the gzip commit)
-config in use     the repo version, copied in afterwards
+1. the assertion ran in CI
+   repo:  83f64fb7d73df2d292c0dcad0ac4dae711b0cd4903d727d1eb8c8503a1b5468c
+   image: 83f64fb7d73df2d292c0dcad0ac4dae711b0cd4903d727d1eb8c8503a1b5468c
+   --- nginx config valid ---
+
+2. the published image contains it
+   grep -c "^    gzip on;"        -> 1
+   grep -c "application/wasm"     -> 3
 ```
 
-A restart keeps it (the file is in the container's writable layer). A `docker rm` + `run`
-from the same image loses it. That is a fragile state, not a lie — but worth stating plainly
-so nobody assumes the image alone reproduces 163 MB.
+The first is the one that matters: **the hash of the file inside the image equals the hash
+of the file in the commit**. That is the check milestone 145 did not have, and its absence
+is what let a green build ship `gzip off`.
 
-### What fixes it
+### So a re-create is now safe
 
-The next docker build that carries the config, verified by the hash assertion added last
-round. A build is running now on `464021a`; if the assertion passes, the image provably
-contains this file and a re-create becomes safe.
+```
+pull latest  ->  gzip on present
+re-create    ->  serves 163 MB
+```
 
-### Current pipeline state
+The hand-copied file in the running container is no longer load-bearing. The next deploy
+through `deploy-release.sh` will replace the container and keep the compression.
 
-| Pipeline | Commit | State |
-|---|---|---|
-| wasm bundle | `061f2bc` | in progress (~5 min of ~90) — Build and Package already succeeded once, this run tests the Publish fix |
-| docker image | `464021a` | in progress — tests the config-hash assertion |
+### What this round did NOT do
+
+I did not re-create the container. It is serving correctly now (config hash matched last
+round), the image is proven good, and replacing a working production container for a
+property that is already true would only add risk. The replacement will happen on the next
+deploy, which is the natural moment.
 
 ## Objective status
 
@@ -49,12 +50,13 @@ contains this file and a re-create becomes safe.
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
 | low memory | 52 MB idle, exact reclamation |
-| CI -> Docker image | green; config-hash assertion now guards cache staleness |
+| CI -> Docker image | green, **config hash asserted, gzip proven present** |
 | CI -> wasm bundle | Build+Package succeeded once; Publish fix under test |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Watch both runs. On the wasm release: switch, accept, assert-stub-coverage (16 -> 0), e2e-ui.
+Wait for the wasm run (started ~00:35Z, ~90 min). On release: switch, accept,
+assert-stub-coverage (expect 16 -> 0), e2e-ui.
 
 ## BLOCKED
 A real ticket or a real account for sign-in.
