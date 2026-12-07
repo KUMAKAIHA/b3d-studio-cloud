@@ -66,6 +66,27 @@ docker run ... -e B3D_SITE_URL=https://github.com/.../site.tar.gz ...
 
 Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
+## First load is ~163 MB
+
+The GUI is a wasm build with its resources preloaded, so the first visit downloads more
+than a normal web app. Measured through the shipped nginx config:
+
+| Asset | On the wire |
+|---|---|
+| `bambustudio.data` | 142.4 MB (387.6 MB uncompressed) |
+| `bambustudio.wasm` | 20.3 MB (64.0 MB uncompressed) |
+| `bambustudio.js` | 0.2 MB (1.1 MB uncompressed) |
+| **total** | **~163 MB** (was 432 MB before gzip) |
+
+Two things make that work, and both are easy to lose:
+
+1. `gzip on` — it was explicitly `off`, which sent every byte raw;
+2. `application/octet-stream` **and** `application/wasm` named in `gzip_types` — neither is
+   in nginx's default list, so without them the two largest files stay uncompressed even
+   with gzip enabled.
+
+Everything after the first visit comes from the browser cache.
+
 ## Why one process per user
 
 `bambu_network_create_agent()` is a **process-wide singleton** — three calls return
