@@ -17,13 +17,18 @@ nginx ─┴─ gateway ──unix── agentd (one forked child per session)
 | Capability | Evidence |
 |---|---|
 | GUI runs in a browser, no streaming | real Chrome, 37 canvases, 中文 UI |
+| **first-run wizard completes** | 6 clicks: 开始 → region → terms → printer → material → 结束 |
+| **a project opens and a model loads** | STL written into MEMFS, `homepage_open_recentfile`, cube on the plate |
+| **slicing works** | 152 layers, 1.22 m filament, 3.69 g, 10m37s, screenshot in `b3dshot/` |
+| GUI driven without a human at the keyboard | `deploy/e2e-ui.mjs` runs clean end to end |
 | official plugin loaded headless | `version 02.09.02.50` |
 | plugin answers cloud calls | 10 commands, the plugin's own return values |
 | per-user isolation | one process, one config dir, one plugin log per session |
-| low memory | ~7 MB PSS per active session; a passive visitor costs 0 |
+| low memory | 64.4 MiB idle; a passive visitor costs nothing extra |
 | app's own pages served | 13/13 (homepage, device, login, model …) |
 | HTTPS + cross-origin isolation | `crossOriginIsolated: true` |
 | CI → Docker image | push → ghcr → pull → run → browser verified |
+| ticket callback → plugin | bad ticket rejected in 3.37 s, real round trip |
 
 ## What does not work, and why
 
@@ -75,14 +80,54 @@ another's printers.
 
 ## Documents
 
+**Start here:** [STATE.md](STATE.md) for current status, then the two files below that
+explain how to drive and how to verify. The rest are reference, grouped by the question
+they answer. Files that record a superseded conclusion say so at the top.
+
+| File | What it answers |
+|---|---|
+| [STATE.md](STATE.md) | current status and next action |
+| [docs/DRIVING-THE-APP.md](docs/DRIVING-THE-APP.md) | how to script the UI: commands beat coordinates |
+| [docs/VERIFICATION-LIMITS.md](docs/VERIFICATION-LIMITS.md) | what can and cannot be asserted automatically |
+
+**Architecture**
+
 | File | What it answers |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the pieces fit |
 | [docs/BRIDGE-CONTRACT.md](docs/BRIDGE-CONTRACT.md) | the wasm↔page contract, each point tied to a defect |
-| [docs/LOGIN-LIMIT.md](docs/LOGIN-LIMIT.md) | why the in-app login dialog cannot work |
-| [docs/HOW-TO-SIGN-IN.md](docs/HOW-TO-SIGN-IN.md) | three paths, with the tradeoffs |
+| [docs/CONNECTIONS.md](docs/CONNECTIONS.md) | one agentd fork per websocket, and why two can exist |
+| [docs/PERSISTENCE.md](docs/PERSISTENCE.md) | what survives a reload and what does not |
+| [docs/SESSION-DIRS.md](docs/SESSION-DIRS.md) | per-session directories and their reuse |
 | [docs/TLS.md](docs/TLS.md) | why HTTPS is mandatory and what the cert costs |
-| [STATE.md](STATE.md) | current status and next action |
+
+**The cloud plugin**
+
+| File | What it answers |
+|---|---|
+| [docs/DLSYM-INTERCEPT.md](docs/DLSYM-INTERCEPT.md) | how the plugin API is a lookup table behind `--wrap=dlsym` |
+| [docs/SYMBOL-GAP.md](docs/SYMBOL-GAP.md) | 84 names the app misses vs 61 the stub owns |
+| [docs/ACCEPTANCE-CRITERION.md](docs/ACCEPTANCE-CRITERION.md) | the target is 16 → 0, not 85 → 0 |
+| [docs/PLUGIN-VERDICT.md](docs/PLUGIN-VERDICT.md) | reading the app's own compatibility statement |
+| [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | which cloud functions exist and which do not |
+
+**Sign-in** (start at HOW-TO-SIGN-IN; the others record how the answer was reached)
+
+| File | What it answers |
+|---|---|
+| [docs/HOW-TO-SIGN-IN.md](docs/HOW-TO-SIGN-IN.md) | current instructions |
+| [docs/WHY-TICKET-CANNOT-REACH-APP.md](docs/WHY-TICKET-CANNOT-REACH-APP.md) | the listener is bound to an unreachable webview |
+| [docs/LOGIN-CODE-PATH.md](docs/LOGIN-CODE-PATH.md) | the chain in the app's own code |
+| [docs/MESSAGE-CHANNEL.md](docs/MESSAGE-CHANNEL.md) | `wx` exists only inside frames |
+
+**History** — earlier conclusions, kept because the reasoning is still useful
+
+| File | Note |
+|---|---|
+| [docs/DEFECTS.md](docs/DEFECTS.md) | every defect found, with how it was found |
+| [docs/LOGIN-LIMIT.md](docs/LOGIN-LIMIT.md) | superseded by HOW-TO-SIGN-IN |
+| [docs/LOGIN-PATH-B.md](docs/LOGIN-PATH-B.md) | superseded: argued for a route later measured closed |
+| [docs/LOGIN.md](docs/LOGIN.md), [LOGIN-VIABILITY.md](docs/LOGIN-VIABILITY.md), [LOGIN-CORRECTION.md](docs/LOGIN-CORRECTION.md) | investigation records |
 
 ## Licence note
 
