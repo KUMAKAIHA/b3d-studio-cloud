@@ -95,8 +95,21 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:8977/site.tar.gz \
             && echo "bundle server up" || { echo "bundle server failed"; exit 1; }
 
+          # 127.0.0.1 inside the container is the container itself, not the host, so the
+          # bundle server has to be addressed by a name that resolves out. On a Linux
+          # runner the docker bridge gateway is reachable at 172.17.0.1;
+          # host.docker.internal is not defined by default there. Measured: with
+          # 127.0.0.1 the container logged "curl: (7) Failed to connect ... port 8977"
+          # and then refused to start for lack of a payload.
+          HOSTGW=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          echo "host gateway: $HOSTGW"
+          curl -fsS -o /dev/null "http://$HOSTGW:8977/site.tar.gz" \
+            && echo "bundle reachable from the bridge" \
+            || { echo "bundle not reachable on $HOSTGW"; exit 1; }
+
           docker run -d --name b3d -p 8100:8100 \
-            -e B3D_SITE_URL=http://127.0.0.1:8977/site.tar.gz \
+            --add-host host.docker.internal:host-gateway \
+            -e B3D_SITE_URL="http://$HOSTGW:8977/site.tar.gz" \
             ${{ steps.image.outputs.name }}:${{ github.sha }}
           for i in $(seq 1 40); do
             if curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8100/healthz | grep -q 200; then
