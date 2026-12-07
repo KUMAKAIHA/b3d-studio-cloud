@@ -38,9 +38,18 @@ echo "  js   $(stat -c%s $DIR/bambustudio.js) bytes"
 
 echo
 echo "=== 1. patched stub in the wasm ==="
-CLOUD=$(strings $DIR/bambustudio.wasm 2>/dev/null | grep -c b3d_cloud)
+# Look for the names the stub TABLE exposes, not the C++ identifiers.
+# b3d_cloud_* are function names inside lan_printer_agent.cpp; the compiler inlines them
+# into the lookup table and they never survive as strings. Measured on a correctly patched
+# bundle (release wasm-20261207-023206-061f2bc):
+#   b3d_cloud                    -> 0    (my old check: a false negative on a good bundle)
+#   bambu_network_               -> 130
+#   bambu_network_connect_server -> 1
+#   bambu_network_change_user    -> 1
+#   bambu_network_send_message   -> 2
+CLOUD=$(strings $DIR/bambustudio.wasm 2>/dev/null | grep -c bambu_network_)
 CLOUD=$((CLOUD + 0))
-chk "b3d_cloud symbols" "$CLOUD" gt0
+chk "bambu_network_ symbols" "$CLOUD" gt0
 
 echo "=== 2. page-side bridge in the JS ==="
 B3DC=$(count 'B3DCloud' $DIR/bambustudio.js)
