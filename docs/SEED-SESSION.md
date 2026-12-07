@@ -22,14 +22,34 @@ snprintf(dir, sizeof dir, "%s/s%06d", cfg_root.c_str(), seq);
 so a session cannot be told in advance which directory it will get. That is why the
 seed is copied **at fork time**, not by pre-populating a fixed path:
 
+The current test is **"is the directory empty"**, not "does it exist":
+
 ```cpp
 const char *seed = getenv("B3D_AGENT_SEED");
-if (seed && *seed && access(dir, F_OK) != 0) {
-    mkdir(dir, 0700);
-    int rc = system((std::string("cp -a '") + seed + "/.' '" + dir + "/' 2>/dev/null").c_str());
-    LOG("session %d seeded from %s (rc=%d)", seq, seed, rc);
+if (seed && *seed) {
+    bool fresh = true;
+    DIR *d = opendir(dir);
+    if (d) {
+        while (struct dirent *e = readdir(d)) {
+            if (e->d_name[0] != '.') { fresh = false; break; }
+        }
+        closedir(d);
+    }
+    if (fresh) {
+        mkdir(dir, 0700);
+        int rc = system(("cp -a '" + seed + "/.' '" + dir + "/' 2>/dev/null"));
+        LOG("session %d seeded from %s (rc=%d)", seq, seed, rc);
+    } else {
+        LOG("session %d not seeded: %s already has content", seq, dir);
+    }
 }
 ```
+
+**An earlier version tested `access(dir, F_OK) != 0` (does not exist) and that was
+wrong**: the agents volume is mounted, `seq` restarts at 1 on every boot, so every
+session number had already been used and the directory existed — meaning seeding was
+skipped for *every* session after the first restart. Testing emptiness is the condition
+that actually means "a new session".
 
 Verified the file still compiles: `g++ -fsyntax-only` with the project's include
 paths and `-DB3D_CLIENT_VERSION="test"` reports **errors=0**.
