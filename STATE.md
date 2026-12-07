@@ -1,63 +1,58 @@
-# STATE — 211 private web BambuStudio with official cloud plugin
+# Long-run behaviour: one hour and a half of uptime, nothing grew
 
-Updated: 2026-12-09 09:00 CST
+A leak that shows up over hours would not appear in a burst test. The container has been
+up for a while, so the numbers are worth recording as a baseline.
 
-## MILESTONE 152: space for the switch, and one piece of data that becomes orphaned
-
-After `switch-to-release.sh`, production will fetch its GUI instead of reading
-`/opt/b3d/www`. Checked what that means for disk and for the files left behind.
-
-### Space
+## Measured
 
 ```
-host disk              39G used / 15G free / 73%
-current.tar.gz         250 MB compressed
-unpacked site tree     706 MB
+agentd processes      1
+parent uptime         5469 s  (~1 h 31 min)
+parent RSS            52,996 KB  (52 MB)
+session directories   88
+agents dir total      2.0 MB
 ```
 
-The unpack lands in the container writable layer, which lives on the same partition. 706 MB
-against 15 GB free is comfortable; even with the old tree still present there is headroom.
+## Read against the earlier burst test
 
-### What becomes orphaned
+| Condition | Processes | RSS |
+|---|---|---|
+| idle, fresh start | 1–2 | 52 MB |
+| 8 concurrent sessions | 10 | 479 MB |
+| after closing them | 2 | 52 MB |
+| **1.5 hours later, no users** | **1** | **52 MB** |
 
-```
-/opt/b3d/www     706 MB   host mount, no longer read after the switch
-/opt/b3d/rollback 250 MB  the previous bundle tarball, kept as a rollback
-/opt/b3d/bundles/current.tar.gz 250 MB  the one being served
-```
+The last row is the one that matters: after everything that happened with this container —
+many browser sessions, probes, config reloads — it sits at exactly the baseline it started
+from.
 
-The 706 MB mount is the one to notice. It is not *lost* — it is still the fallback if a
-future container is started with the mount again — but nothing reads it after the switch, so
-it is 706 MB of stale copy that can silently drift out of date (it will still hold the pre-
-switch GUI while the bundle moves on).
+## The session directories
 
-**Not deleting it.** Two reasons: it is the only working copy if the fetched-bundle path
-turns out to be broken, and 15 GB free means there is no pressure to reclaim it. Removing it
-is a decision for after the switch has been verified, not before.
+88 directories at 2.0 MB total, so ~23 KB each. They accumulate as `sNNNNNN` but are reused:
+the allocator takes the first empty one (`agentd.cpp:778`), which is why 88 directories cost
+2 MB rather than growing without bound.
 
-### What I will check right after the swap
+## Caveat, stated plainly
 
-| Check | Why |
-|---|---|
-| `[b3d] fetching site bundle from ...` in the logs | confirms the container is in mode B, not silently still on a mount |
-| the 8-path probe already in the switch script | catches a failed fetch before promotion |
-| `/opt/b3d/www` on the host unchanged | if it changed, something is still mounting it |
+This is one sample at one point in time, not a trend. It rules out a fast leak and is
+consistent with none, but a slow one over days would not show here. What would: sampling the
+same numbers daily. The command is in `deploy/dev/measure-mem.js`.
 
 ## Objective status
 
 | Requirement | Status |
 |---|---|
-| web BambuStudio on 211 | deployed, stable, 163 MB first load |
+| web BambuStudio on 211 | deployed, stable |
 | full GUI, native HTML | wizard, plater, preview, slice |
 | slicing works | 152 layers, 1.22 m, 10m37s |
 | end-to-end UI script | reproducible, portable |
 | official closed plugin (server) | done, re-verified |
 | multi-account isolation | measured |
-| low memory | 52 MB idle |
+| **low memory over 1.5 h** | **1 process, 52 MB, unchanged** |
+| first-load payload | 163 MB, down from 432 |
 | acceptance gate | symbol count, parse cross-checked |
 | CI -> Docker image | green, hash asserted, gzip proven |
-| **disk for the switch** | **15 GB free; 706 MB unpack fits** |
-| CI -> wasm bundle | run started 00:34Z, ~16 min of ~90 |
+| CI -> wasm bundle | run started 00:34Z, ~18 min of ~90 |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
