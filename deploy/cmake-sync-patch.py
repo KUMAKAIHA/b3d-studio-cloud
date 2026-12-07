@@ -51,8 +51,18 @@ else:
             # quoting intact. The link is what drives B3DHelper.line(), so removing it
             # is what stops the third-party download box - the same thing the upstream
             # reference deployment does by simply not shipping the file.
-            s = s[:m.start()] + "--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + s[m.end():]
-            ok &= report("printer link replaced by cloud bridge", True)
+            # Keep the ORIGINAL surrounding quote. The regex captures the closing
+            # quote as part of the match, so a naive slice drops it and em++ receives
+            #     --pre-js ${...}/b3d-cloud.js"      (opening quote missing)
+            # which CMake reports as
+            #     Parse error. Function missing ending ")". Unterminated string
+            # and the whole build dies at configure time, 78 minutes in.
+            m2 = m.group(1)
+            quoted = m2.endswith(chr(34))
+            body = m2[:-1] if quoted else m2
+            new_arg = body[:body.rindex("/") + 1] + "b3d-cloud.js"
+            s = s[:m.start()] + new_arg + (chr(34) if quoted else "") + s[m.end():]
+            ok &= report("printer link replaced by cloud bridge", True, new_arg)
         else:
             s = s[:m.end()] + " \"SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/" + NEW_JS_TAIL + "\"" + s[m.end():]
             ok &= report("pre-js injected", True)
