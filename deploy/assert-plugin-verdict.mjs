@@ -61,21 +61,31 @@ console.log('  missing plugin symbols: ' + uniqMissing.length);
 uniqMissing.slice(0, 10).forEach(n => console.log('    ' + n));
 
 const last = compat.length ? compat[compat.length - 1] : '';
+// m_networking_compatible is NOT a capability signal. GUI_App.cpp:2236 sets it true when
+// the first eight characters of the plugin version equal the app's own - measured as 1 on
+// a stock bundle that is missing 84 functions. Reporting it, but never gating on it.
 const saysCompatible = /m_networking_compatible=1\b/.test(last);
 const saysIncompatible = /m_networking_compatible=0\b/.test(last);
 
 console.log('');
-if (saysCompatible) {
-  console.log('VERDICT: the app reports the plugin is COMPATIBLE');
-} else if (saysIncompatible) {
-  console.log('VERDICT: the app reports the plugin is NOT COMPATIBLE (stock bundle or unpatched)');
-} else {
-  console.log('VERDICT: INCONCLUSIVE - the app did not state compatibility in this run');
-}
+console.log('  app compatibility flag: ' + (saysCompatible ? '1' : saysIncompatible ? '0' : 'not stated'));
+console.log('    (version-string comparison only; 1 does NOT mean the plugin works)');
 console.log('  distinct missing symbols: ' + uniqMissing.length + (uniqMissing.length === 0 ? ' (none - patched stub found them)' : ''));
+console.log('');
+// The gate is the symbol count. 84 is the stock baseline; a patched bundle should be far
+// below it. Anything at 84 means the stub is not linked or not looked up.
+if (uniqMissing.length === 0) {
+  console.log('VERDICT: PASS - every symbol the app asked for was found');
+} else if (uniqMissing.length < 40) {
+  console.log('VERDICT: PARTIAL - ' + uniqMissing.length + ' missing, far below the stock 84');
+} else {
+  console.log('VERDICT: FAIL - ' + uniqMissing.length + ' missing, no better than the stock bundle');
+}
 
 const shot = await send('Page.captureScreenshot', { format: 'png' }, 25000);
 if (shot?.result?.data) writeFileSync(OUT + '/verdict.png', Buffer.from(shot.result.data, 'base64'));
 
 ws.close(); chrome.kill(); await sleep(300);
-process.exit(saysCompatible ? 0 : 1);
+// Exit on the symbol count, never on the compatibility flag: that flag is 1 even on a
+// bundle missing every function, because it only compares version strings.
+process.exit(uniqMissing.length === 0 ? 0 : 1);
