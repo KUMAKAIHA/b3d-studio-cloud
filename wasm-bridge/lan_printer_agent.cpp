@@ -55,7 +55,14 @@ namespace {
 // Every call runs on the main browser thread, where the socket lives; a worker thread waits for it.
 void page_send(const std::string &msg)
 {
-    MAIN_THREAD_EM_ASM({ B3DLan.send(UTF8ToString($0)); }, msg.c_str());
+    // B3DLan is the PAGE-SIDE printer link, defined only by lan-printer-link.js. The
+    // build deliberately drops that file from the pre-js list (it is what pulls in the
+    // third-party helper download box), so B3DLan may not exist at all. Calling it
+    // unguarded threw "B3DLan is not defined" and took the whole start-up with it,
+    // which is a bundle that builds fine and cannot run.
+    MAIN_THREAD_EM_ASM({
+        if (typeof B3DLan !== "undefined" && B3DLan) B3DLan.send(UTF8ToString($0));
+    }, msg.c_str());
 }
 
 // Cloud commands travel to B3DCloud (our gateway), NOT to B3DLan (the printer
@@ -183,7 +190,11 @@ int   b3d_ok_agent_str2(void *, std::string, std::string) { return 0; }
 int   b3d_start(void *)
 {
     // Opens (or reopens) the page's link to the helper; the helper answers with what it hears on the network.
-    MAIN_THREAD_EM_ASM({ B3DLan.start(); });
+    // Guarded: this build ships no printer link (see the note in page_send), and an
+    // unguarded call here runs on every single start-up.
+    MAIN_THREAD_EM_ASM({
+        if (typeof B3DLan !== "undefined" && B3DLan) B3DLan.start();
+    });
     // Cloud is a separate socket to our own gateway; fire and forget.
     MAIN_THREAD_EM_ASM({ if (window.B3DCloud) B3DCloud.start(); });
     return 0;
@@ -304,7 +315,9 @@ int send_file(const PrintParams &p, OnUpdateStatusFn update_fn, WasCancelledFn c
     req["extruder_cali_manual_mode"] = p.extruder_cali_manual_mode;
 #endif
     // The file is read by the page (it owns the file system) and follows the request as one binary message.
-    MAIN_THREAD_EM_ASM({ B3DLan.sendFile(UTF8ToString($0), UTF8ToString($1)); }, req.dump().c_str(), verify_only ? "" : p.filename.c_str());
+    MAIN_THREAD_EM_ASM({
+        if (typeof B3DLan !== "undefined" && B3DLan) B3DLan.sendFile(UTF8ToString($0), UTF8ToString($1));
+    }, req.dump().c_str(), verify_only ? "" : p.filename.c_str());
     if (update_fn) update_fn(PrintingStageCreate, 0, "");
     int result = BAMBU_NETWORK_ERR_TIMEOUT;
     for (int quiet = 0; quiet < 240;) {
