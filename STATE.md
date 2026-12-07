@@ -1,55 +1,47 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-09 08:55 CST
+Updated: 2026-12-09 09:00 CST
 
-## MILESTONE 151: the gate was right but not portable
+## MILESTONE 152: space for the switch, and one piece of data that becomes orphaned
 
-`assert-stub-coverage.mjs` is the acceptance gate that survived milestone 150 (the
-compatibility flag did not). Checked two things about it.
+After `switch-to-release.sh`, production will fetch its GUI instead of reading
+`/opt/b3d/www`. Checked what that means for disk and for the files left behind.
 
-### Is the parse correct? Two independent counts agree
-
-```
-regex parse of the {name, ptr} table     61
-grep -oE '\{"bambu_network_...' | sort -u | wc -l   61
-```
-
-So it reads the table as intended. And running it end to end reproduces the baseline:
+### Space
 
 ```
-VERDICT: FAIL - the app missed 16 symbol(s) the stub defines
-  SHOULD HAVE IT: bambu_network_change_user
-  SHOULD HAVE IT: bambu_network_send_message
-  ...
+host disk              39G used / 15G free / 73%
+current.tar.gz         250 MB compressed
+unpacked site tree     706 MB
 ```
 
-### But three scripts had absolute paths baked in
+The unpack lands in the container writable layer, which lives on the same partition. 706 MB
+against 15 GB free is comfortable; even with the old tree still present there is headroom.
+
+### What becomes orphaned
 
 ```
-assert-stub-coverage.mjs  C:/Users/Admin/Documents/.../b3dshot
-                          C:/Users/Admin/Documents/.../lan_printer_agent.cpp
-assert-plugin-verdict.mjs C:/Users/Admin/Documents/.../b3dshot
-e2e-ui.mjs                C:/Users/Admin/Documents/.../b3dshot
+/opt/b3d/www     706 MB   host mount, no longer read after the switch
+/opt/b3d/rollback 250 MB  the previous bundle tarball, kept as a rollback
+/opt/b3d/bundles/current.tar.gz 250 MB  the one being served
 ```
 
-They work on this machine and nowhere else. On any other checkout they fail with a path
-error — which, for a verification script, is worse than failing silently: it looks like a
-tooling problem rather than "you are not where I expected".
+The 706 MB mount is the one to notice. It is not *lost* — it is still the fallback if a
+future container is started with the mount again — but nothing reads it after the switch, so
+it is 706 MB of stale copy that can silently drift out of date (it will still hold the pre-
+switch GUI while the bundle moves on).
 
-Now they derive from `import.meta.url`:
+**Not deleting it.** Two reasons: it is the only working copy if the fetched-bundle path
+turns out to be broken, and 15 GB free means there is no pressure to reclaim it. Removing it
+is a decision for after the switch has been verified, not before.
 
-```js
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO = resolve(HERE, "..");
-const OUT  = process.env.SHOT_DIR || resolve(REPO, "..", "b3dshot");
-```
+### What I will check right after the swap
 
-`SHOT_DIR` still overrides, so the screenshots can go elsewhere when wanted.
-
-### Verified after the change
-
-`node --check` passes on both, and the coverage run reproduces the same 16-symbol verdict.
-Same answer, portable code.
+| Check | Why |
+|---|---|
+| `[b3d] fetching site bundle from ...` in the logs | confirms the container is in mode B, not silently still on a mount |
+| the 8-path probe already in the switch script | catches a failed fetch before promotion |
+| `/opt/b3d/www` on the host unchanged | if it changed, something is still mounting it |
 
 ## Objective status
 
@@ -58,13 +50,14 @@ Same answer, portable code.
 | web BambuStudio on 211 | deployed, stable, 163 MB first load |
 | full GUI, native HTML | wizard, plater, preview, slice |
 | slicing works | 152 layers, 1.22 m, 10m37s |
-| end-to-end UI script | reproducible, now path-independent |
+| end-to-end UI script | reproducible, portable |
 | official closed plugin (server) | done, re-verified |
 | multi-account isolation | measured |
 | low memory | 52 MB idle |
-| acceptance gate | symbol count; parse cross-checked; scripts portable |
+| acceptance gate | symbol count, parse cross-checked |
 | CI -> Docker image | green, hash asserted, gzip proven |
-| CI -> wasm bundle | run started 00:34Z, ~14 min of ~90 |
+| **disk for the switch** | **15 GB free; 706 MB unpack fits** |
+| CI -> wasm bundle | run started 00:34Z, ~16 min of ~90 |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
