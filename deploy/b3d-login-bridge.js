@@ -49,8 +49,8 @@
       el.innerHTML = '<div class="mark">B</div><h1>BambuStudio</h1>' +
         '<p id="b3d-load-msg">正在加载界面…</p>' +
         '<div class="bar"><i id="b3d-load-bar"></i></div>' +
-        '<div style="margin-top:22px"><button id="b3d-signin" style="background:#4f8cff;color:#fff;',
-        'border:0;border-radius:8px;padding:10px 22px;font:inherit;font-weight:600;cursor:pointer">',
+        '<div style="margin-top:22px"><button id="b3d-signin" style="background:#4f8cff;color:#fff;' +
+        'border:0;border-radius:8px;padding:10px 22px;font:inherit;font-weight:600;cursor:pointer">' +
         '登录拓竹账号</button></div>' +
         '<div class="hint">登录后即可使用云端打印机与切片上传</div>';
       (document.body || document.documentElement).appendChild(el);

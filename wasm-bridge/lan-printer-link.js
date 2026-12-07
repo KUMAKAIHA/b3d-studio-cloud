@@ -1,27 +1,47 @@
-// lan-printer-link.js — disabled.
+// lan-printer-link.js — the LAN helper is gone, but the symbol must still exist.
 //
-// History, because this file used to do something and the removal is deliberate:
+// History, because this file used to do real work:
 //
-// The project was built on top of Boolean3d's browser port of Bambu Studio. That port
-// reached the printer over the local network through a desktop helper downloaded from
-// a third-party download server, and this file was the page-side half of that link.
-// The "Add printer" box in the UI came from it, along with helper download links for
-// Windows, macOS, Linux and Raspberry Pi. (The domain is not repeated here so that the
-// build assertion "no third-party helper references" stays meaningful.)
+// The project was originally built on top of a third-party browser port of Bambu
+// Studio. That port reached the printer over the local network through a desktop
+// helper downloaded from a third-party site, and this file was the page-side half of
+// that link - including the "Add printer" box and its helper download links.
 //
-// This deployment is going the other way: the OFFICIAL closed plugin (
-// libbambu_networking.so) runs on the server and talks to Bambu Cloud, exactly as the
-// desktop application does. There is no LAN helper, no third-party download, and no
-// reason to ask the user to install anything.
+// This deployment replaces all of that with the OFFICIAL closed plugin
+// (libbambu_networking.so) running on the server and talking to Bambu Cloud, exactly
+// as the desktop application does. No helper, no third-party downloads, nothing for
+// the user to install.
 //
-// So the file is kept as an inert stub rather than deleted: the build copies it into
-// the printer-link directory by name, and a missing file would fail the overlay step
-// with a less obvious error than this comment.
+// BUT: the C++ side still calls into this symbol. lan_printer_agent.cpp has
+//   MAIN_THREAD_EM_ASM({ B3DLan.send(...) })        line 50
+//   MAIN_THREAD_EM_ASM({ B3DLan.start() })          line 178
+//   MAIN_THREAD_EM_ASM({ B3DLan.sendFile(...) })    line 299
+// so an empty file that defines nothing makes the first such call throw
+// ReferenceError: B3DLan is not defined, which kills page startup - the GUI collapsed
+// to three sidebar entries and an empty body when this was first stubbed out.
 //
-// It defines nothing on purpose. b3d-cloud.js uses the program's b3d_lan_incoming
-// entry point for cloud events, and that is a C++ side concern - it does not need
-// anything from here.
-(function () {
+// So the name stays, as a no-op that reports honestly: LAN printing is not available,
+// every call is ignored, and the cloud path is unaffected.
+var B3DLan = (function () {
   "use strict";
-  // Deliberately empty. Nothing may reintroduce a network helper here.
+  var warned = false;
+  function note(what) {
+    if (warned) return;
+    warned = true;
+    try { console.info("[b3d] LAN helper disabled (" + what + "); cloud printing is unaffected"); } catch (e) {}
+  }
+  return {
+    // Called when the program wants to talk to a printer on the home network.
+    send: function () { note("send"); },
+    sendFile: function () { note("sendFile"); },
+    // Called at startup on the main thread.
+    start: function () { note("start"); },
+    // Present so callers that probe it do not have to special-case undefined.
+    isConnected: function () { return false; },
+    stop: function () {},
+  };
 })();
+
+// A camera sink is referenced by the same C++ paths. It accepts frames and drops them,
+// so a LAN camera request cannot throw; there is no LAN camera in this deployment.
+var B3DCam = B3DCam || { feed: function () {}, stop: function () {} };
