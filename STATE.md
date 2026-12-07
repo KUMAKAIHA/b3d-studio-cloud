@@ -1,43 +1,42 @@
 # STATE — 211 private web BambuStudio with official cloud plugin
 
-Updated: 2026-12-09 08:40 CST
+Updated: 2026-12-09 08:45 CST
 
-## MILESTONE 147: the image now carries the fix, proven three ways
+## MILESTONE 148: the deployment tooling on 211 matches the repo, verified by hash
 
-Last round I recorded that the container was right while its image was not. That gap is
-closed, and each step has evidence:
-
-```
-1. the assertion ran in CI
-   repo:  83f64fb7d73df2d292c0dcad0ac4dae711b0cd4903d727d1eb8c8503a1b5468c
-   image: 83f64fb7d73df2d292c0dcad0ac4dae711b0cd4903d727d1eb8c8503a1b5468c
-   --- nginx config valid ---
-
-2. the published image contains it
-   grep -c "^    gzip on;"        -> 1
-   grep -c "application/wasm"     -> 3
-```
-
-The first is the one that matters: **the hash of the file inside the image equals the hash
-of the file in the commit**. That is the check milestone 145 did not have, and its absence
-is what let a green build ship `gzip off`.
-
-### So a re-create is now safe
+Before a release lands is the wrong time to discover that the scripts on the server are old.
+Compared all three:
 
 ```
-pull latest  ->  gzip on present
-re-create    ->  serves 163 MB
+                       repo                                                              deployed
+accept-release.sh      d78ad2f4...8609ceb0                                              d78ad2f4...8609ceb0
+switch-to-release.sh   fd599137...35beea526e                                              fd599137...35beea526e
+accept-b3dcloud.sh     ca6913c4...8504bf029b                                              ca6913c4...8504bf029b
 ```
 
-The hand-copied file in the running container is no longer load-bearing. The next deploy
-through `deploy-release.sh` will replace the container and keep the compression.
+All identical, so the acceptance criteria that will judge the incoming bundle are the ones
+in the repository — including the four-file check added in milestone 108 and the tightened
+file list.
 
-### What this round did NOT do
+### Resources
 
-I did not re-create the container. It is serving correctly now (config hash matched last
-round), the image is proven good, and replacing a working production container for a
-property that is already true would only add risk. The replacement will happen on the next
-deploy, which is the natural moment.
+```
+candidate port 8142   free
+disk                  40G used / 14G free / 74%
+bundle server          /opt/bundle-server.sh present (1341 bytes)
+```
+
+### So the sequence is ready, not improvised
+
+```
+download the release asset
+switch-to-release.sh     acceptance -> publish -> candidate on 8142 -> 8 paths -> swap
+assert-stub-coverage     expect 16 -> 0 owned symbols missing
+e2e-ui                   expect a sliced plate
+```
+
+Each of those four already exists and has been exercised individually; what has not happened
+is all four against a bundle that contains the stub.
 
 ## Objective status
 
@@ -49,14 +48,14 @@ deploy, which is the natural moment.
 | end-to-end UI script | reproducible |
 | official closed plugin (server) | done, ticket callback verified |
 | multi-account isolation | measured |
-| low memory | 52 MB idle, exact reclamation |
-| CI -> Docker image | green, **config hash asserted, gzip proven present** |
-| CI -> wasm bundle | Build+Package succeeded once; Publish fix under test |
+| low memory | 52 MB idle |
+| CI -> Docker image | green, hash asserted, gzip proven present |
+| **deployment tooling** | **in sync with the repo, port free, disk fine** |
+| CI -> wasm bundle | run started 00:34Z, ~3 min of ~90 |
 | **GUI drives the cloud path** | waiting on the bundle |
 
 ## Next Action
-Wait for the wasm run (started ~00:35Z, ~90 min). On release: switch, accept,
-assert-stub-coverage (expect 16 -> 0), e2e-ui.
+Wait for the wasm run.
 
 ## BLOCKED
 A real ticket or a real account for sign-in.
