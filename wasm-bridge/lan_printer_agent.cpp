@@ -96,50 +96,6 @@ struct Agent {
 };
 Agent *g_agent = nullptr;
 
-// ── Cloud agent ─────────────────────────────────────────────────────────────
-// The cloud calls do not run here. The page forwards them over a websocket to
-// the gateway, which owns a real libbambu_networking.so in its own process
-// (one forked child per session). This struct only holds the callbacks so
-// replies can be handed back to Bambu Studio, and the request/response
-// bookkeeping that turns an async websocket into a synchronous C call.
-struct CloudAgent {
-    OnUserLoginFn        on_user_login;
-    OnServerConnectedFn  on_server_connected;
-    OnPrinterConnectedFn on_printer_connected;
-    OnHttpErrorFn        on_http_error;
-    GetSubscribeFailureFn on_subscribe_failure;
-    OnMessageFn          on_message;
-    OnMessageFn          on_user_message;
-    OnServerErrFn        on_server_err;
-
-    std::mutex  m;
-    bool        logged_in = false;
-    bool        server_connected = false;
-    std::string user_id;
-    std::string user_name;
-    std::string version = "00.00.00.00";
-};
-CloudAgent *g_cloud = nullptr;
-
-// Round-trip one command to the gateway and return its payload, or "" on
-// timeout. Same Waiter plumbing the LAN path already uses.
-std::string cloud_call(const std::string &cmd, const std::string &payload, int ms = 20000)
-{
-    const int id = g_next_id++;
-    auto w = open_waiter(id);                 // the page echoes this id back
-    page_send(json{{"op", "cloud"}, {"id", id}, {"cmd", cmd}, {"payload", payload}}.dump());
-    json ans = next_answer(w, ms);
-    close_waiter(id);
-    if (ans.is_null() || ans.is_discarded()) return std::string();
-    return ans.value("payload", std::string());
-}
-
-// Fire-and-forget: events that need no answer.
-void cloud_send(const std::string &cmd, const std::string &payload = std::string())
-{
-    page_send(json{{"op", "cloud"}, {"cmd", cmd}, {"payload", payload}}.dump());
-}
-
 int fail(const char *what, int code)
 {
     emscripten_log(EM_LOG_CONSOLE, "b3d-lan: %s (%d)", what, code);
@@ -166,8 +122,6 @@ int   b3d_start(void *)
 {
     // Opens (or reopens) the page's link to the helper; the helper answers with what it hears on the network.
     MAIN_THREAD_EM_ASM({ B3DLan.start(); });
-    // Cloud is a separate socket to our own gateway; fire and forget.
-    MAIN_THREAD_EM_ASM({ if (window.B3DCloud) B3DCloud.start(); });
     return 0;
 }
 int b3d_set_on_ssdp_msg_fn(void *a, OnMsgArrivedFn fn) { static_cast<Agent *>(a)->on_ssdp = fn; return 0; }
@@ -366,145 +320,6 @@ int  b3d_ft_fail_wait(FT_Handle *, uint32_t, void *) { return -4; } // FT_ETIMEO
 int  b3d_ft_fail_msg(FT_Handle *, void *) { return -3; }
 }
 
-// ── Cloud symbols the LAN stub used to leave unset ────────────────────────
-// Every one of these now forwards to the gateway. Where a call is genuinely
-// handled by the real plugin on the server, no local state is invented.
-
-// extern "C" is load-bearing, not cosmetic. Inside the anonymous namespace these
-// got internal linkage (_ZN12_GLOBAL__N_1...), so after inlining the optimiser
-// saw no external use and dropped them along with their agent_calls entries —
-// observed: the compiled object had 0 cloud symbols while the source clearly
-// defined them. A dlopen/dlsym table needs external symbols.
-extern "C" bool        b3d_cloud_login(void *)            { return g_cloud && g_cloud->logged_in; }
-extern "C" bool        b3d_cloud_srv_connected(void *)    { return g_cloud && g_cloud->server_connected; }
-
-extern "C" std::string b3d_cloud_user_id(void *)          { return g_cloud ? g_cloud->user_id : std::string(); }
-extern "C" std::string b3d_cloud_user_name(void *)        { return g_cloud ? g_cloud->user_name : std::string(); }
-extern "C" std::string b3d_cloud_user_avatar(void *)      { return std::string(); }
-extern "C" std::string b3d_cloud_user_nickname(void *)    { return std::string(); }
-
-extern "C" std::string b3d_cloud_host(void *)
-{
-    std::string h = cloud_call("host", "", 4000);
-    return h.empty() ? std::string("https://bambulab.cn") : h;
-}
-extern "C" std::string b3d_cloud_version(void *)
-{
-    if (g_cloud && !g_cloud->version.empty() && g_cloud->version != "00.00.00.00")
-        return g_cloud->version;
-    std::string v = cloud_call("version", "", 4000);
-    if (g_cloud && !v.empty()) g_cloud->version = v;
-    return v;
-}
-
-extern "C" int b3d_cloud_start(void *)
-{
-    if (!g_cloud) g_cloud = new CloudAgent();
-    cloud_send("start");
-    return 0;
-}
-extern "C" int b3d_cloud_connect_server(void *)
-{
-    std::string r = cloud_call("connect_server", "", 15000);
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-extern "C" int b3d_cloud_refresh(void *)
-{
-    std::string r = cloud_call("refresh_connection", "", 15000);
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-extern "C" int b3d_cloud_subscribe(void *, std::string module)
-{
-    std::string r = cloud_call("start_subscribe", module);
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-extern "C" int b3d_cloud_unsubscribe(void *, std::string module)
-{
-    std::string r = cloud_call("stop_subscribe", module);
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-extern "C" int b3d_cloud_add_sub(void *, std::vector<std::string> list)
-{
-    std::string joined;
-    for (size_t i = 0; i < list.size(); ++i) { if (i) joined += ','; joined += list[i]; }
-    std::string r = cloud_call("add_subscribe", joined);
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-extern "C" int b3d_cloud_del_sub(void *, std::vector<std::string> list)
-{
-    std::string joined;
-    for (size_t i = 0; i < list.size(); ++i) { if (i) joined += ','; joined += list[i]; }
-    std::string r = cloud_call("del_subscribe", joined);
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-extern "C" int b3d_cloud_send(void *, std::string dev, std::string msg, int qos, int flag)
-{
-    std::string r = cloud_call("send_message",
-        dev + "\t" + msg + "\t" + std::to_string(qos) + "\t" + std::to_string(flag));
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-extern "C" int b3d_cloud_send_printer(void *, std::string dev, std::string msg, int qos, int flag)
-{
-    std::string r = cloud_call("send_message_to_printer",
-        dev + "\t" + msg + "\t" + std::to_string(qos) + "\t" + std::to_string(flag));
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-
-// Login: the browser already has the ticket (it is the one who talked to Bambu's
-// web login). Hand it to the server-side plugin, which finishes the token
-// exchange and signs in there. Nothing secret is stored in the tab.
-extern "C" int b3d_cloud_change_user(void *, std::string user_info)
-{
-    json j = json::parse(user_info, nullptr, false);
-    if (j.is_discarded()) {
-        // Not a JSON blob: treat the payload as a bare ticket.
-        std::string r = cloud_call("ticket_login", user_info, 30000);
-        if (g_cloud) g_cloud->logged_in = r.find("\t1\t") != std::string::npos;
-        return g_cloud && g_cloud->logged_in ? 0 : -1;
-    }
-    // user_login command carrying data.token/refresh_token/user.uid
-    const std::string uid = j.contains("data") && j["data"].contains("user")
-        ? j["data"]["user"].value("uid", "") : "";
-    if (g_cloud && !uid.empty()) { g_cloud->user_id = uid; g_cloud->logged_in = true; }
-    cloud_send("change_user", user_info);
-    return 0;
-}
-extern "C" int b3d_cloud_user_logout(void *, bool request)
-{
-    std::string r = cloud_call("logout", request ? "1" : "0");
-    if (g_cloud) { g_cloud->logged_in = false; g_cloud->user_id.clear(); }
-    return r.empty() ? -1 : std::atoi(r.c_str());
-}
-
-// build_login_cmd is what the page calls to learn *who* is signed in. The real
-// plugin crashes here when signed out (verified: SIGSEGV on the server), so ask
-// the gateway and fall back to the official offline command.
-extern "C" std::string b3d_cloud_login_cmd(void *)
-{
-    std::string r = cloud_call("login_cmd", "", 8000);
-    if (!r.empty() && r.find("studio_userlogin") != std::string::npos) return r;
-    if (g_cloud && !g_cloud->logged_in) return std::string("{\"command\":\"studio_useroffline\",\"sequence_id\":\"\"}");
-    return r;
-}
-extern "C" std::string b3d_cloud_logout_cmd(void *)
-{
-    std::string r = cloud_call("logout_cmd", "", 8000);
-    if (r.empty()) return std::string("{\"command\":\"studio_useroffline\",\"sequence_id\":\"\"}");
-    return r;
-}
-
-extern "C" int b3d_cloud_ok0(void *) { return 0; }
-extern "C" int b3d_cloud_ok1(void *, bool) { return 0; }
-
-extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn) { if (g_cloud) g_cloud->on_user_login = fn; return 0; }
-extern "C" int b3d_cloud_set_printer_connected_fn(void *a, OnPrinterConnectedFn fn) { if (g_cloud) g_cloud->on_printer_connected = fn; return 0; }
-extern "C" int b3d_cloud_set_server_connected_fn(void *a, OnServerConnectedFn fn) { if (g_cloud) g_cloud->on_server_connected = fn; return 0; }
-extern "C" int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { if (g_cloud) g_cloud->on_http_error = fn; return 0; }
-extern "C" int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { if (g_cloud) g_cloud->on_subscribe_failure = fn; return 0; }
-extern "C" int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_message = fn; return 0; }
-extern "C" int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_user_message = fn; return 0; }
-extern "C" int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { if (g_cloud) g_cloud->on_server_err = fn; return 0; }
-
 // The table NetworkAgent's dlsym look-ups read. Names not here are calls for the cloud: they stay unset, and
 // NetworkAgent.cpp's wrappers then return their "not supported" defaults. ft_* = the refusing tunnel above.
 const std::map<std::string, void *> &agent_calls()
@@ -520,44 +335,28 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_set_country_code", (void *) &b3d_ok_agent_str},
         {"bambu_network_start", (void *) &b3d_start},
         {"bambu_network_set_on_ssdp_msg_fn", (void *) &b3d_set_on_ssdp_msg_fn},
-        {"bambu_network_set_on_user_login_fn", (void *) &b3d_cloud_set_user_login_fn},
-        {"bambu_network_set_on_printer_connected_fn", (void *) &b3d_cloud_set_printer_connected_fn},
-        {"bambu_network_set_on_server_connected_fn", (void *) &b3d_cloud_set_server_connected_fn},
-        {"bambu_network_set_on_http_error_fn", (void *) &b3d_cloud_set_http_error_fn},
+        {"bambu_network_set_on_user_login_fn", (void *) &b3d_set_ignored_fn_login},
+        {"bambu_network_set_on_printer_connected_fn", (void *) &b3d_set_ignored_fn_printer},
+        {"bambu_network_set_on_server_connected_fn", (void *) &b3d_set_ignored_fn_server},
+        {"bambu_network_set_on_http_error_fn", (void *) &b3d_set_ignored_fn_http},
         {"bambu_network_set_get_country_code_fn", (void *) &b3d_set_ignored_fn_country},
-        {"bambu_network_set_on_subscribe_failure_fn", (void *) &b3d_cloud_set_subscribe_failure_fn},
-        {"bambu_network_set_on_message_fn", (void *) &b3d_cloud_set_message_fn},
-        {"bambu_network_set_on_user_message_fn", (void *) &b3d_cloud_set_user_message_fn},
+        {"bambu_network_set_on_subscribe_failure_fn", (void *) &b3d_set_ignored_fn_subscribe},
+        {"bambu_network_set_on_message_fn", (void *) &b3d_set_ignored_fn_message},
+        {"bambu_network_set_on_user_message_fn", (void *) &b3d_set_ignored_fn_message},
         {"bambu_network_set_on_local_connect_fn", (void *) &b3d_set_on_local_connect_fn},
         {"bambu_network_set_on_local_message_fn", (void *) &b3d_set_on_local_message_fn},
         {"bambu_network_set_queue_on_main_fn", (void *) &b3d_set_queue_on_main_fn},
-        {"bambu_network_set_server_callback", (void *) &b3d_cloud_set_server_err_fn},
-        {"bambu_network_is_server_connected", (void *) &b3d_cloud_srv_connected},
-        {"bambu_network_connect_server", (void *) &b3d_cloud_connect_server},
-        {"bambu_network_refresh_connection", (void *) &b3d_cloud_refresh},
-        {"bambu_network_start_subscribe", (void *) &b3d_cloud_subscribe},
-        {"bambu_network_stop_subscribe", (void *) &b3d_cloud_unsubscribe},
-        {"bambu_network_add_subscribe", (void *) &b3d_cloud_add_sub},
-        {"bambu_network_del_subscribe", (void *) &b3d_cloud_del_sub},
-        {"bambu_network_send_message", (void *) &b3d_cloud_send},
-        {"bambu_network_change_user", (void *) &b3d_cloud_change_user},
-        {"bambu_network_user_logout", (void *) &b3d_cloud_user_logout},
-        {"bambu_network_get_user_name", (void *) &b3d_cloud_user_name},
-        {"bambu_network_get_user_avatar", (void *) &b3d_cloud_user_avatar},
-        {"bambu_network_get_user_nickname", (void *) &b3d_cloud_user_nickname},
-        {"bambu_network_get_bambulab_host", (void *) &b3d_cloud_host},
-        {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
-        {"bambu_network_enable_multi_machine", (void *) &b3d_cloud_ok1},
-        {"bambu_network_set_user_selected_machine", (void *) &b3d_cloud_ok0},
+        {"bambu_network_set_server_callback", (void *) &b3d_set_ignored_fn_server_err},
+        {"bambu_network_is_server_connected", (void *) &b3d_false},
         {"bambu_network_connect_printer", (void *) &b3d_connect_printer},
         {"bambu_network_disconnect_printer", (void *) &b3d_disconnect_printer},
-        {"bambu_network_send_message_to_printer", (void *) &b3d_cloud_send_printer},
+        {"bambu_network_send_message_to_printer", (void *) &b3d_send_message_to_printer},
         {"bambu_network_update_cert", (void *) &b3d_check_cert},
         {"bambu_network_install_device_cert", (void *) &b3d_install_device_cert},
         {"bambu_network_start_discovery", (void *) &b3d_start_discovery},
-        {"bambu_network_is_user_login", (void *) &b3d_cloud_login},
-        {"bambu_network_build_logout_cmd", (void *) &b3d_cloud_logout_cmd},
-        {"bambu_network_get_user_id", (void *) &b3d_cloud_user_id},
+        {"bambu_network_is_user_login", (void *) &b3d_false},
+        {"bambu_network_build_logout_cmd", (void *) &b3d_build_logout_cmd},
+        {"bambu_network_get_user_id", (void *) &b3d_empty},
         {"bambu_network_bind_detect", (void *) &b3d_bind_detect},
         {"bambu_network_start_local_print", (void *) &b3d_start_local_print},
         {"bambu_network_start_local_print_with_record", (void *) &b3d_start_local_print_with_record},
@@ -656,51 +455,6 @@ EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
             std::lock_guard<std::mutex> l(w->m);
             w->msgs.push_back(std::move(m));
             w->cv.notify_all();
-        }
-        return;
-    }
-    if (ev == "cloud_event") {
-        // Forwarded from the gateway: the real plugin's callbacks, replayed here.
-        if (!g_cloud) g_cloud = new CloudAgent();
-        const std::string name = m.value("name", "");
-        const std::string pl   = m.value("payload", "");
-        const size_t      tab  = pl.find('\t');
-        if (name == "ready") { g_cloud->version = pl; }
-        else if (name == "user_login") {
-            const int  online = std::atoi(pl.substr(0, tab == std::string::npos ? 0 : tab).c_str());
-            const bool on     = tab != std::string::npos && pl.substr(tab + 1) == "1";
-            g_cloud->logged_in = on;
-            if (g_cloud->on_user_login) g_cloud->on_user_login(online, on);
-        }
-        else if (name == "server_connected") {
-            const int code   = std::atoi(pl.substr(0, tab == std::string::npos ? 0 : tab).c_str());
-            const int reason = tab == std::string::npos ? 0 : std::atoi(pl.substr(tab + 1).c_str());
-            g_cloud->server_connected = (code == 0);
-            if (g_cloud->on_server_connected) g_cloud->on_server_connected(code, reason);
-        }
-        else if (name == "printer_connected") {
-            if (g_cloud->on_printer_connected) g_cloud->on_printer_connected(pl);
-        }
-        else if (name == "message") {
-            if (g_cloud->on_message && tab != std::string::npos)
-                g_cloud->on_message(pl.substr(0, tab), pl.substr(tab + 1));
-        }
-        else if (name == "user_message") {
-            if (g_cloud->on_user_message && tab != std::string::npos)
-                g_cloud->on_user_message(pl.substr(0, tab), pl.substr(tab + 1));
-        }
-        else if (name == "http_error") {
-            if (g_cloud->on_http_error)
-                g_cloud->on_http_error((unsigned)std::atoi(pl.substr(0, tab == std::string::npos ? 0 : tab).c_str()),
-                                       tab == std::string::npos ? std::string() : pl.substr(tab + 1));
-        }
-        else if (name == "subscribe_failed") {
-            if (g_cloud->on_subscribe_failure) g_cloud->on_subscribe_failure(pl);
-        }
-        else if (name == "server_error") {
-            if (g_cloud->on_server_err)
-                g_cloud->on_server_err(tab == std::string::npos ? pl : pl.substr(0, tab),
-                                       tab == std::string::npos ? 0 : std::atoi(pl.substr(tab + 1).c_str()));
         }
         return;
     }
