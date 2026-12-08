@@ -510,3 +510,31 @@ harmless in itself but was justified by a wrong reason.
 The only solid fact remains the controlled experiment: upstream agent -> 37 canvases,
 both rewritten agents -> 2 canvases. That is measured, replicated across three builds,
 and does not depend on any of the above.
+
+## 2026-12-08 17:10 - the cloud chain is complete end to end, minus the wasm side
+
+Checked the deployed 37-canvas bundle for cloud capability:
+
+| piece | present |
+| --- | --- |
+| wasm cloud_call | **no** (0) |
+| js cloud_call | no (0) |
+| B3DCloud in bambustudio.js | **yes** |
+| separate b3d-cloud.js file | not shipped as a file |
+
+B3DCloud is inlined into bambustudio.js by the CMake patch's --pre-js, which is why no
+separate file appears - the object with socketUrl() and send() is right there in the
+bundle. So the page-side half of the cloud bridge is already deployed and working.
+
+The chain is therefore:
+
+    wasm cloud_call  ->  page_send (the one asm site)  ->  B3DCloud.send  ->  gateway  ->  agentd
+
+and only the first arrow was missing. That is exactly what 1f40d48 adds: cloud_call in
+the agent, and 12 cloud entry points registered in the dlsym table so the app can reach
+it. Nothing else on the path needs changing.
+
+This also explains why the 37-canvas bundle renders but shows nobody signed in: the
+page can talk to the gateway, the gateway can talk to agentd, agentd reports the seeded
+session as logged in - but the app had no wasm function to ask through, so
+is_user_login returned the LAN-only constant false.
