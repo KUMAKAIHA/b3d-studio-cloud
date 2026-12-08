@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -98,6 +99,95 @@ json next_answer(const std::shared_ptr<Waiter> &w, int ms)
     json j = std::move(w->msgs.front());
     w->msgs.pop_front();
     return j;
+}
+
+// ── Cloud: one request to agentd through the page bridge, then wait for its answer ──
+// The waiter machinery above is upstream's own (b3d_lan_incoming already routes by id), so
+// this adds no new synchronisation - only the encode/send/decode step. It deliberately goes
+// through page_send, which is the single existing MAIN_THREAD_EM_ASM site: a second asm
+// block here is what pushed earlier builds from 3 sites to 5, and those builds all stopped
+// at 2 canvases.
+std::string cloud_call(const std::string &cmd, const std::string &payload, int ms = 20000)
+{
+    const int id = g_next_id++;
+    auto w = open_waiter(id);
+    json req;
+    req["op"] = "cloud";
+    req["id"] = id;
+    req["cmd"] = cmd;
+    req["payload"] = payload;
+    page_send(req.dump());
+    json ans = next_answer(w, ms);
+    close_waiter(id);
+    if (ans.is_null() || ans.is_discarded()) return std::string();
+    return ans.value("payload", std::string());
+}
+
+// Fire-and-forget cloud events.
+void cloud_send(const std::string &cmd, const std::string &payload = std::string())
+{
+    json req;
+    req["op"] = "cloud";
+    req["cmd"] = cmd;
+    req["payload"] = payload;
+    page_send(req.dump());
+}
+
+// ── Cloud entry points the app looks up (dlsym table below) ──
+// Stateless on purpose: each call goes to agentd through cloud_call and returns what it
+// says. The previous agent kept a g_cloud structure mirroring login/server state here;
+// that mirror is what the app can get from agentd itself, and carrying it meant state
+// touched from both the main thread and worker threads.
+extern "C" bool b3d_cloud_login(void *a)
+{
+    return cloud_call("is_login", "", 4000) == "1";
+}
+extern "C" std::string b3d_cloud_user_id(void *a)
+{
+    return cloud_call("user_id", "", 4000);
+}
+extern "C" std::string b3d_cloud_host(void *a)
+{
+    return cloud_call("host", "", 4000);
+}
+extern "C" std::string b3d_cloud_version(void *a)
+{
+    return cloud_call("version", "", 4000);
+}
+extern "C" bool b3d_cloud_srv_connected(void *a)
+{
+    return cloud_call("server_connected", "", 4000) == "1";
+}
+extern "C" int b3d_cloud_connect_server(void *a)
+{
+    return atoi(cloud_call("connect_server", "", 15000).c_str());
+}
+extern "C" int b3d_cloud_refresh(void *a)
+{
+    return atoi(cloud_call("refresh_connection", "", 15000).c_str());
+}
+extern "C" std::string b3d_cloud_login_cmd(void *a)
+{
+    return cloud_call("login_cmd", "", 8000);
+}
+extern "C" std::string b3d_cloud_login_info(void *a)
+{
+    std::string r = cloud_call("login_info", "", 8000);
+    if (r.empty()) return std::string("{\"result\":0,\"data\":{}}");
+    return r;
+}
+extern "C" std::string b3d_cloud_logout_cmd(void *a)
+{
+    return cloud_call("logout_cmd", "", 8000);
+}
+extern "C" int b3d_cloud_change_user(void *a, std::string info)
+{
+    return atoi(cloud_call("change_user", info, 15000).c_str());
+}
+extern "C" int b3d_cloud_user_logout(void *a, bool request)
+{
+    (void) request;
+    return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
 // ── The agent Bambu Studio holds ─────────────────────────────────────────────────────────────────────────────
@@ -371,9 +461,21 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_update_cert", (void *) &b3d_check_cert},
         {"bambu_network_install_device_cert", (void *) &b3d_install_device_cert},
         {"bambu_network_start_discovery", (void *) &b3d_start_discovery},
-        {"bambu_network_is_user_login", (void *) &b3d_false},
-        {"bambu_network_build_logout_cmd", (void *) &b3d_build_logout_cmd},
-        {"bambu_network_get_user_id", (void *) &b3d_empty},
+        // These three were the LAN-only answers (always false / empty). They now read the
+        // real signed-in session from agentd, which is what makes the UI show an account.
+        {"bambu_network_is_user_login", (void *) &b3d_cloud_login},
+        {"bambu_network_build_logout_cmd", (void *) &b3d_cloud_logout_cmd},
+        {"bambu_network_get_user_id", (void *) &b3d_cloud_user_id},
+        // The rest of the cloud surface the app looks up. Each one is a thin call to
+        // agentd; none of them keeps state here.
+        {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
+        {"bambu_network_build_login_info", (void *) &b3d_cloud_login_info},
+        {"bambu_network_change_user", (void *) &b3d_cloud_change_user},
+        {"bambu_network_user_logout", (void *) &b3d_cloud_user_logout},
+        {"bambu_network_connect_server", (void *) &b3d_cloud_connect_server},
+        {"bambu_network_refresh_connection", (void *) &b3d_cloud_refresh},
+        {"bambu_network_is_server_connected", (void *) &b3d_cloud_srv_connected},
+        {"bambu_network_get_bambulab_host", (void *) &b3d_cloud_host},
         {"bambu_network_bind_detect", (void *) &b3d_bind_detect},
         {"bambu_network_start_local_print", (void *) &b3d_start_local_print},
         {"bambu_network_start_local_print_with_record", (void *) &b3d_start_local_print_with_record},
