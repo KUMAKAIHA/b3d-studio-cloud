@@ -100,6 +100,33 @@ else:
     else:
         ok &= report("LINK_DEPENDS present", False)
 
+# 3. EXPORTED_FUNCTIONS: the cloud entry points must be named here or the linker drops
+#    them. They are only reachable through the dlsym table (address-of into a map), which
+#    the linker cannot see as a use, so without this they are dead-code-eliminated and the
+#    wasm ends up with no way to reach agentd - measured: a build with the twelve functions
+#    present in the source shipped a wasm containing none of them, and the packager still
+#    went green because nothing checks for them.
+if "--sEXPORTED_FUNCTIONS" in s or "-sEXPORTED_FUNCTIONS=" in s:
+    CLOUD_EXPORTS = [
+        "_b3d_cloud_login", "_b3d_cloud_user_id", "_b3d_cloud_host",
+        "_b3d_cloud_version", "_b3d_cloud_srv_connected", "_b3d_cloud_connect_server",
+        "_b3d_cloud_refresh", "_b3d_cloud_login_cmd", "_b3d_cloud_login_info",
+        "_b3d_cloud_logout_cmd", "_b3d_cloud_change_user", "_b3d_cloud_user_logout",
+    ]
+    missing = [e for e in CLOUD_EXPORTS if e not in s]
+    if not missing:
+        ok &= report("cloud entry points exported", True)
+    else:
+        pat = re.compile(r"(-sEXPORTED_FUNCTIONS=)([^\"\n]*)")
+        m3 = pat.search(s)
+        if m3:
+            s = s[:m3.end(2)] + "," + ",".join(missing) + s[m3.end(2):]
+            ok &= report("cloud entry points exported", True, ",".join(missing))
+        else:
+            ok &= report("cloud entry points exported", False, "EXPORTED_FUNCTIONS not matched")
+else:
+    ok &= report("EXPORTED_FUNCTIONS present", False)
+
 d = s
 ok &= report("b3d-cloud.js appears", NEW_JS_TAIL in d, str(d.count(NEW_JS_TAIL)) + "x")
 head = d.split("--wrap=dlopen")[0]
