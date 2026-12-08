@@ -212,3 +212,37 @@ workflow_dispatch input never reached the build. Renamed.
 
 Next: either raise MIN_WEBGL_VERSION for the GUI build, or make the page-side glue
 provide env.glBufferSubData. Both are untested; the measurement above is not.
+## 2026-12-08 09:45 - the glBufferSubData shim does NOT fix it (disproven)
+
+Two wasm import tables differ by exactly one entry: the working bundle (64009438)
+imports env.glBufferSubData, every CI bundle (64466998) does not. The js glue confirms
+the same split at the source level:
+
+| bundle | `_glBufferSubData=_emscripten_glBufferSubData` present |
+| --- | --- |
+| working (64009438) | yes (6 occurrences of the name) |
+| CI (64466998) | **no** - only `webglBufferSubData` call sites |
+
+So the hypothesis was: add the missing definition, the wasm instantiates, GUI renders.
+
+Tested it properly. deploy/gl-buffer-subdata-shim.py appends
+
+    _emscripten_glBufferSubData / _glBufferSubData  (using the webglBufferSubData helper)
+
+to the CI bundle. Idempotent, node --check passes, the symbol is present on disk,
+deployed to 202 and measured in a real browser:
+
+| bundle | canvases | LinkError | pageError |
+| --- | --- | --- | --- |
+| CI as-is | 2 | Import #179 glBufferSubData | null function or signature mismatch |
+| CI + shim | 2 | **gone** | **still** null function or signature mismatch |
+
+The shim removes the LinkError, so the glue/import mismatch was real - but the GUI still
+stops at 2 canvases with the same runtime signature error. glBufferSubData was a
+symptom of the two bundles being built differently, not the cause of the crash.
+
+This is the fourth hypothesis this session that survived static analysis and died under
+a real-browser test (upstream drift, home-folder-sync, the strip script, glBufferSubData).
+
+State: 202 restored to the working bundle (64009438, 37 canvases, ALL PASS). No CI
+artifact has ever reached 37 canvases.
