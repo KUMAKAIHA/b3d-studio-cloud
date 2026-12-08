@@ -124,11 +124,19 @@ json next_answer(const std::shared_ptr<Waiter> &w, int ms)
 // Guarded because writers are on pthread-1 and readers can be on other threads.
 std::mutex                    g_cache_m;
 std::map<std::string, std::string> g_cloud_cache;
+// id -> cmd, kept until the reply for that id has been seen. The waiter itself is closed
+// as soon as cloud_call stops waiting, so the reply routinely arrives with no waiter to
+// hand it to; without this map the answer would be dropped and the cache never filled.
+std::map<int, std::string>    g_pending_cmd;
 
 std::string cloud_call(const std::string &cmd, const std::string &payload, int ms = 20000)
 {
     const int id = g_next_id++;
     auto w = open_waiter(id, cmd);
+    {
+        std::lock_guard<std::mutex> cl(g_cache_m);
+        g_pending_cmd[id] = cmd;
+    }
     // The page bridge's relay branch expects a TAB-separated line, not JSON:
     //     <id>\t<cmd>\t<payload>
     // and forwards parts[1] as the command. Sending JSON here made parts[0] the whole
@@ -631,15 +639,19 @@ EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
         // Diagnostic: did the reply arrive, on which map, and did it match?
         emscripten_log(EM_LOG_CONSOLE, "b3d-wait: reply id=%d outstanding=%zu found=%d map=%p",
                        rid, n, w ? 1 : 0, (void *) &g_waiters);
-        if (w) {
-            // Cache the payload before handing it to the waiter. A caller that had to
-            // return early (see cloud_call: it must not block pthread-1) will find the
-            // answer here on its next attempt, instead of the reply being dropped
-            // because the waiter it belonged to is gone.
-            if (m.contains("payload") && m["payload"].is_string()) {
-                std::lock_guard<std::mutex> cl(g_cache_m);
-                g_cloud_cache[w->cmd] = m["payload"].get<std::string>();
+        // Cache first, and independently of the waiter: cloud_call returns after a 60 ms
+        // slice, so by the time this runs the waiter is usually already closed. Writing
+        // the cache only when w exists would mean the answer is dropped exactly in the
+        // normal case, which is what the previous attempt did.
+        if (m.contains("payload") && m["payload"].is_string()) {
+            std::lock_guard<std::mutex> cl(g_cache_m);
+            auto it = g_pending_cmd.find(rid);
+            if (it != g_pending_cmd.end()) {
+                g_cloud_cache[it->second] = m["payload"].get<std::string>();
+                g_pending_cmd.erase(it);
             }
+        }
+        if (w) {
             std::lock_guard<std::mutex> l(w->m);
             w->msgs.push_back(std::move(m));
             w->cv.notify_all();
