@@ -407,3 +407,34 @@ assets are not the difference. The whole difference is one import in one wasm.
 
 Control build 3dc868b (pristine upstream agent, use_upstream_agent=true) was at 21 min,
 still compiling.
+## 2026-12-08 14:40 - the working link command exists as a file
+
+Found /opt/b3dwork/lk2.sh, lk3.sh, lk4.sh - the literal em++ link command lines CMake
+generated for the working build. lk4.sh is the one that produced the deployed wasm (same
+mtime, 04:23). This is the first direct record of what the working bundle was linked
+with, rather than an inference.
+
+Its flags, with the ones that matter for this bug:
+
+    -O3 -DNDEBUG  -sJSPI -sPROXY_TO_PTHREAD -sOFFSCREENCANVAS_SUPPORT
+    -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$GL
+    -sUSE_WEBGL2=1 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1
+    --js-library page-bridge.js page-bridge-web.js glew-context.js tab-cores.js
+    --pre-js wx.js graphics-context.js app-fonts.js pthread-spares.js
+             gl-no-context.js net-worker.js start-up.js
+             lan-printer-link.js script-door.js
+
+The GL version flags are identical to the CI tree (both say MIN=2, MAX=2), and both
+CMakeLists carry -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$GL. So the flag that would explain
+glBufferSubData being imported is present on both sides - it is not the difference either.
+
+Three link scripts exist because the build was relinked; lk2 has SUPPORT_LONGJMP=emscripten
+as well, lk3 adds -sSUPPORT_LONGJMP=wasm, lk4 is the final form. Kept, because they
+document which variants were tried.
+
+Still unexplained: same flags, same CMakeLists, same emsdk image (build.sh unchanged since
+00:38, Dockerfile since 11-27, build at 04:23), yet one wasm imports env.glBufferSubData
+and the other does not. The remaining variable is which translation units the linker
+pulled in - i.e. whether GLTexture.cpp's else-branch object was included - and that
+follows from the agent/CMake differences already applied, or from something in how the
+archive is assembled.
