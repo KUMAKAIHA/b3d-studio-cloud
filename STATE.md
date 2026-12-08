@@ -148,3 +148,41 @@ side of the js/wasm pair.
 
 202 restored to the last working bundle: 37 canvases, ALL PASS, but helper=1 (still
 has the third-party URL). No artifact yet satisfies both conditions.
+## 2026-12-08 08:20 - the control group was wrong, which invalidated several rounds
+
+The bundle on 202 that renders 37 canvases has wasm 64009438. Every release I treated
+as the known-good reference does NOT:
+
+| release | wasm bytes |
+| --- | --- |
+| wasm-20261207-023206-061f2bc | 64026268 |
+| wasm-20261207-092604-68e000c | 64466557 |
+| wasm-20261207-155333-abd71ba | 64466998 |
+| wasm-20261207-231507-a34070d | 64466998 (2 canvases, crash) |
+| the bundle that actually works on 202 | 64009438 |
+
+abd71ba and a34070d have byte-identical wasm sizes and BOTH crash. I had been calling
+abd71ba 'the last known-good bundle' and reasoning from it for several cycles. That
+was false, and it is why 'the working one differs from the broken one by these four
+commits' kept pointing at the wrong commit: the comparison baseline was itself broken.
+
+The working bundle came from somewhere the release list does not show - most likely a
+hand-built tree that was rsync'd to the box, not a published wasm run. Until that is
+reproduced from CI, every 'known good' claim must be checked against the bytes on
+202 rather than against a release name.
+
+Rules that follow, and that would have saved most of this session:
+1. Identify the reference by `stat -c %s <bundle>/bambustudio.wasm` on the machine
+   that renders correctly. Never by release tag or by memory of which run 'worked'.
+2. A wasm that differs in size from the working one is a different build; do not
+   assume it is close.
+3. Before bisecting across 90-minute CI runs, confirm what the two end points
+   actually are. A wrong baseline makes every bisect step meaningless.
+
+Also disproven this round, each by direct experiment rather than reasoning:
+- removing home-folder-sync.js from the broken bundle: still 2 canvases
+- upstream pinning: same crash frames and offsets as the unpinned build
+- strip-home-helper.py output: it parses, removes 566 lines, leaves no third-party
+  reference, and the seam keeps the only outside reference guarded
+- exported symbol tables: 129 vs 129, zero difference
+- get_user_nickname re-export: absent from both
