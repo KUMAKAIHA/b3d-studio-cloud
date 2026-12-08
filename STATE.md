@@ -438,3 +438,42 @@ and the other does not. The remaining variable is which translation units the li
 pulled in - i.e. whether GLTexture.cpp's else-branch object was included - and that
 follows from the agent/CMake differences already applied, or from something in how the
 archive is assembled.
+## 2026-12-08 15:05 - CAUSE FOUND: our lan_printer_agent.cpp rewrite breaks the GUI
+
+Control experiment finished. Build 3dc868b = the pipeline with our agent overlay skipped
+(pristine upstream lan_printer_agent.cpp, 24,021 bytes, use_upstream_agent=true).
+
+Result on 202, real browser:
+
+    canvas count     37        PASS
+    app shell        37 canvas / 9 frames   PASS
+    login bridge     loaded    PASS
+    helper-downloads 0         PASS
+    failed requests  0         PASS
+    http >= 400      0         PASS
+    page errors      0         PASS
+                   ALL PASS
+
+First CI artifact ever to reach ALL PASS on 202. Every previous build from this
+pipeline stopped at 2 canvases; the only difference is which agent source was compiled.
+
+So the cause is settled:
+
+| agent compiled | canvases |
+| --- | --- |
+| upstream 24,021 (3dc868b) | 37 |
+| working tree 36,698 (7a1efce) | 2 |
+| ours 42,390 (every earlier build) | 2 |
+
+Our rewrite - adding cloud_page_send and routing cloud traffic through B3DCloud instead
+of page_send/B3DLan - changes which translation units the linker keeps, and the resulting
+wasm stops importing env.glBufferSubData. The GUI then dies in the pthread worker with
+'null function or function signature mismatch' at 2 canvases. That single missing import
+was a symptom all along; the agent source was the cause.
+
+Consequence for the product: this control bundle has NO CLOUD PATH, because the upstream
+agent routes cloud commands to the printer link and the deployment has no printer helper.
+37 canvases and a clean DOM do not mean cloud printing works here. The next step is an
+agent that keeps upstream's link behaviour while still exposing the cloud entry points.
+
+202 is left on this bundle because it is the only CI artifact that renders correctly.
