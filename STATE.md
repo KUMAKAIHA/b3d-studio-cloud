@@ -538,3 +538,23 @@ This also explains why the 37-canvas bundle renders but shows nobody signed in: 
 page can talk to the gateway, the gateway can talk to agentd, agentd reports the seeded
 session as logged in - but the app had no wasm function to ask through, so
 is_user_login returned the LAN-only constant false.
+
+## 2026-12-08 19:10 - memory audited against the live machine
+
+Per the project's own rule 4 (write progress into memory and read it before starting),
+read the stored entries at the start of this cycle and checked the numbers against the
+box. Two were wrong:
+
+| claim in memory | measured now |
+| --- | --- |
+| wasm 42.9 MB + data 272.8 MB after switching to --preload-file | wasm 64,449,857 (61 MB) + data 387,663,928 (369 MB) |
+| 1253 objects | 833 .o in the working build tree, 18 .a |
+
+The first is corrected in memory: the mechanism (preload, not embed) still holds and is
+verified - the wasm contains no /bambu/resources path strings at all while the data file
+carries them - but the sizes were from an earlier revision and would have made me think
+the bundle had grown unexpectedly. The second is left as-is pending a check of what it
+was counting; 833 is what is on this machine, and the number does not affect any decision
+right now.
+
+resources: 3160 files, 274 MB, both matching what the packaging step reports.
