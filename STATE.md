@@ -651,3 +651,29 @@ how cloud_call formats or matches, and the search narrows by elimination rather 
 starting over.
 
 Build 94ae8e7 was at 88 minutes and still compiling - earlier successes took 79-119.
+
+## 2026-12-08 22:10 - the full wire protocol, read from the gateway source
+
+Read gateway.mjs instead of guessing, and the whole path is now accounted for:
+
+    browser  ->  gateway :  {id, cmd, payload}                 (JSON over ws)
+    gateway  ->  agentd  :  "<id>\\t<cmd>\\t<payload>"        (line 123, tab-joined)
+    agentd   ->  gateway :  "<id>\\t<ok>\\t<payload>"
+    gateway  ->  browser :  {type:'reply', id, status, payload} (line 94, JSON)
+
+Two details that explain the failure exactly:
+
+- gateway.mjs:119 does `if (!cmd) continue;` - a message whose cmd is empty is silently
+  dropped, no reply, no error.
+- gateway.mjs:118 strips tab/newline from cmd, and :123 joins with tabs going to agentd.
+
+With the previous cloud_call sending JSON, b3d-cloud.js's relay branch split that JSON at
+tabs, so parts[0] was the whole object and parts[1] (the cmd) was undefined -> gateway saw
+an empty cmd -> `continue` -> nothing ever came back and the waiter timed out. That is the
+measured empty return, explained by the source rather than inferred.
+
+With the current format (id-tab-cmd-tab-payload) parts[1] is the command, the gateway's
+cmd survives, and the request is forwarded. Also confirmed: gateway answers plain HTTP with
+426 'websocket only', so it can only be driven over ws - which is what B3DCloud.send does.
+
+Build 94ae8e7 was at 118 min, the longest previous success being 119.
