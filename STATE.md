@@ -706,3 +706,41 @@ Next, in the wasm rather than the page: the id the waiter registers is g_next_id
 the id arriving is an int by the time b3d_lan_incoming sees it, so the failure is more
 likely that the call is made on a thread where g_waiters is not the same map the reply
 thread sees - i.e. a thread-local or memory-sharing problem, not a format one.
+
+## 2026-12-08 22:40 - the reply is answered but never wakes the waiter
+
+Pairing every cloud send with its reply over a 10 s window on the deployed 94ae8e7 build:
+
+    sent ids:    2, 3, 4, 5
+    replied ids: 2, 3, 4, 5
+    UNANSWERED: none
+
+    id=2 is_login   -> payload "1"     (signed in)
+    id=3 is_login   -> payload "1"
+    id=4 logout     -> payload "0"
+    id=5 logout_cmd -> payload {"command":"studio_useroffline",...}
+
+So every request the wasm makes is answered correctly and promptly. The gateway, agentd
+and the plugin are all fine.
+
+Measured the call itself: `_b3d_cloud_login(0)` takes 4000 ms - the cloud_call timeout -
+and its request (id=4) is on the wire within the same instant. So the waiter registers,
+the reply arrives in the browser, and the wait still runs to its deadline.
+
+Ruled out in this cycle, each by measurement:
+- B3DCloud being the fallback sink: it is the real object (send contains the relay branch),
+  isOpen() true, queued() 0
+- programReady(): stringToNewUTF8 function, wxCall function, wxRunning true
+- wxPage.post unable to resolve a worker: workerResolves true, 13 pthreads
+- worker exceptions on delivery: none captured from worker or page during the call
+- thread_local state: the file contains no thread_local at all, so g_waiters is shared
+
+The remaining difference from the LAN path - which does work - is that lan-printer-link.js
+calls Module.wxCall directly, while b3d-cloud.js goes through deliver()/push(). Both end at
+the same wxCall('_b3d_lan_incoming', [p], {free:[0]}), byte for byte, so the call itself is
+not the difference either.
+
+Next: instrument the C++ side. Add one emscripten_log in b3d_lan_incoming printing the
+received id and g_waiters.size(), and one in open_waiter. That distinguishes 'never
+entered' from 'entered with no matching waiter' with a single build instead of more
+probing from the page. Page-side instrumentation is exhausted.
