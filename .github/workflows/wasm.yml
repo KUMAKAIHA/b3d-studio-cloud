@@ -249,6 +249,20 @@ jobs:
             exit 1
           fi
 
+          # The cloud entry points must actually be IN the wasm. They are reached only
+          # through the dlsym table, so if EXPORTED_FUNCTIONS misses one, --gc-sections
+          # deletes it and the bundle ships without any way to talk to agentd - while
+          # every step still reports success. Measured once: a green build whose wasm
+          # contained zero of the twelve.
+          n_cloud=$(strings site/bambustudio.wasm 2>/dev/null | grep -c "^b3d_cloud_" || true)
+          echo "  cloud symbols in wasm: $n_cloud"
+          [ "$n_cloud" -ge 12 ] || {
+            echo "ERROR: the wasm exports $n_cloud cloud symbols, expected >= 12." >&2
+            echo "       EXPORTED_FUNCTIONS is missing entries; the app will have no" >&2
+            echo "       cloud path even though the build succeeded." >&2
+            exit 1;
+          }
+
           # The setup wizard opens resources/web/guide/0/index.html, a "Loading . . ."
           # frame that waits for the host to send userguide_profile_load_finish over the
           # wxWebView bridge before it navigates to the real page. In a browser build
