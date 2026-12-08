@@ -368,3 +368,42 @@ still stops at 2 canvases, the next control is the pristine upstream file (24,02
 which is the only version actually known to have produced a working bundle.
 
 Also checked: both trees use --preload-file, not --embed-file; that is not a variable.
+
+## 2026-12-08 14:20 - the resources tree differs too, and only glBufferSubData does
+
+Checked a dimension never examined before: the packaged files, not just the wasm and js.
+
+| file | working bundle | CI bundle |
+| --- | --- | --- |
+| t-isolation.html | 1,248 | absent |
+| t-worker.js | 153 | absent |
+| bambustudio.data | 387,562,393 | 387,663,928 |
+| resources/ files | 3,160 | 3,160 |
+
+Both self-test files are unreferenced - index.html and bambustudio.js mention neither -
+so their absence is harmless. The resources tree has the same file count but a different
+checksum, and diffing it names exactly one file:
+
+    ./web/guide/0/load.js   1043 vs 1045 bytes
+
+which is our own wizard fallback patch. So the packaged resources are identical apart
+from the fix we added deliberately.
+
+Full wasm import tables, again:
+
+    working 252 imports, CI 251, the only difference env.glBufferSubData
+
+The call site is real and upstream: GLTexture.cpp line 852, inside the else-branch of
+'m_buffer_id == UINT32_MAX || buffer_size > m_buffer_size' -
+
+    glsafe(::glBindBuffer(target, m_buffer_id));
+    glsafe(::glBufferSubData(target, 0, buffer_size, t_buffer.data()));
+
+So the C++ calls it. Whether the wasm imports it depends on whether the linker keeps
+that branch, which is a property of that translation unit's code, not of a flag we set.
+
+This rules out one more thing I had been treating as possible: the data file and packaged
+assets are not the difference. The whole difference is one import in one wasm.
+
+Control build 3dc868b (pristine upstream agent, use_upstream_agent=true) was at 21 min,
+still compiling.
