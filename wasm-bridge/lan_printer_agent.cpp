@@ -86,6 +86,12 @@ std::shared_ptr<Waiter> open_waiter(int id)
     auto w = std::make_shared<Waiter>();
     std::lock_guard<std::mutex> l(g_wait_m);
     g_waiters[id] = w;
+    // Diagnostic: which ids are registered, and how many are outstanding. Paired with the
+    // log in b3d_lan_incoming this answers the one question page-side probing could not:
+    // is the reply arriving on a thread that sees a different g_waiters, or is the id
+    // simply not there?
+    emscripten_log(EM_LOG_CONSOLE, "b3d-wait: register %d (outstanding %zu, map %p)",
+                   id, g_waiters.size(), (void *) &g_waiters);
     return w;
 }
 void close_waiter(int id)
@@ -569,11 +575,17 @@ EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
     const std::string ev = m.value("ev", "");
     if (m.contains("id") && m["id"].is_number_integer()) {
         std::shared_ptr<Waiter> w;
+        const int rid = m["id"].get<int>();
+        size_t n = 0;
         {
             std::lock_guard<std::mutex> l(g_wait_m);
-            auto it = g_waiters.find(m["id"].get<int>());
+            auto it = g_waiters.find(rid);
             if (it != g_waiters.end()) w = it->second;
+            n = g_waiters.size();
         }
+        // Diagnostic: did the reply arrive, on which map, and did it match?
+        emscripten_log(EM_LOG_CONSOLE, "b3d-wait: reply id=%d outstanding=%zu found=%d map=%p",
+                       rid, n, w ? 1 : 0, (void *) &g_waiters);
         if (w) {
             std::lock_guard<std::mutex> l(w->m);
             w->msgs.push_back(std::move(m));
