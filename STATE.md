@@ -930,3 +930,37 @@ Two candidates for the next cycle, and they are distinguishable:
 Telling them apart needs one measurement: log what b3d_cloud_login returns and whether
 g_cloud_cache has an entry for is_login at that moment. That is a cheap diagnostic on the
 existing code path, not a new theory.
+
+## 2026-12-09 05:10 - the login payload is correct; the delivery timing is the problem
+
+Traced the actual login path in homepage3/js/left.js:
+
+    SendMsg_GetLoginInfo()  ->  SendWXMessage('{"command":"get_login_info"}')
+    HandleStudio(pVal)      ->  if (pVal['command'] == 'studio_userlogin')
+                                    m_IsUserLogin = true; SetLoginInfo(avatar, name)
+
+So the sidebar does not read a boolean at all. It waits for a MESSAGE whose command is
+studio_userlogin and whose data carries name and avatar. is_user_login's return value is not
+what it consults.
+
+And agentd already produces exactly that message - asked directly over its socket it answers:
+
+    {"command":"studio_userlogin",
+     "data":{"avatar":"https://public-cdn.bblmw.cn/avatar/b56a3160-....jpg",
+             "name":"KUMAKAIHA"},
+     "sequence_id":"10001"}
+
+which is precisely what left.js wants, with the real account name. The strings get_login_info,
+studio_userlogin and homepage_login_or_register each appear once in the wasm, so the GUI does
+handle the message and does build the reply.
+
+So the payload and the format are right, and the remaining problem is purely one of
+delivery timing: b3d_cloud_login_info reaches agentd through cloud_call, cloud_call is
+called on pthread-1, and pthread-1 is also the thread that has to run the delivery of the
+reply. The first call therefore returns empty, the cache fills afterwards - and if the GUI
+asks once, it sees the empty answer.
+
+Whether it asks once or repeatedly decides whether the cache-first change is sufficient. The
+sidebar's own code calls SendMsg_GetLoginInfo on load; the 2 s poll is inside the GUI. That
+is the thing to measure on the next build, and the b3d-cache lines will say whether the
+cache fills at all.
