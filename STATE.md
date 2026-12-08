@@ -1020,3 +1020,26 @@ runs.
 Consequence: 00e9f01 (block the logout) is the right and sufficient fix. Nothing about the
 cache needs further work; if the session survives startup, is_user_login stays 1, the handler
 takes the signed-in branch, and login_info finally gets called.
+
+## 2026-12-09 07:40 - the only two logout paths, and both are now closed
+
+Checked whether blocking user_logout is really enough, or whether another path was also
+ending the session at startup.
+
+Searched the whole web UI for logout senders: exactly one, left.js:302, which builds
+homepage_logout. Read its context - it is the handler behind the user clicking 退出登录, not
+anything that runs on load. left.js has no setInterval and calls SendMsg_GetLoginInfo once
+from init.
+
+The wasm's strings expose the pair that matters: bambu_network_user_logout and
+bambu_network_build_logout_cmd, alongside homepage_logout and studio_userlogin.
+
+So the startup logout could only come from the dlsym entry (bambu_network_user_logout), which
+nothing in the app source calls and which is reachable solely through that table. 00e9f01
+removed it from the table and from EXPORTED_FUNCTIONS, and put build_logout_cmd back on the
+static studio_useroffline answer. Both halves are closed, and there is no third path: the
+only other way to send a logout is a click.
+
+Build 00e9f01 was at 57 min when this was written. Next cycle: deploy, then check that
+b3d-cache now contains key=login_info for the first time - that single line proves the signed-
+in branch ran, and it is a stronger signal than looking at the sidebar.
