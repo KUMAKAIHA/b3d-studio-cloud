@@ -803,3 +803,27 @@ b3d-wait diagnostics in the build now running (612e2cd) print the registered id,
 outstanding count and the map pointer on both sides, which is what distinguishes 'queued
 but never executed' from 'executed with a different map'. Waiting for that rather than
 adding a fourth theory.
+
+## 2026-12-09 03:10 - controlled proof: the cloud call is what kills the page
+
+Two runs on the same deployed bundle (94ae8e7 artifact, wasm 64454653), same login, same
+wait:
+
+| condition | canvases | page |
+| --- | --- | --- |
+| no cloud call, just watch | 0 -> 1 -> 2 -> **37**, stays 37 for 40 s | alive |
+| one call to Module._b3d_cloud_user_id(0) | - | **CRASH EVENT, page closed** |
+
+So the call is the variable. The earlier observation 'only 1 canvas before the call' was my
+wait loop returning early, not a half-loaded page - this control run reaches 37 and holds
+there, and the same sequence with one call added ends in a closed page.
+
+Mechanism, already established: -sPROXY_TO_PTHREAD puts main() on pthread-1; wxPage.tid is
+that pthread; wxCall posts b3d_lan_incoming to it; the reply can therefore only be
+processed by pthread-1. cloud_call blocking on pthread-1 for up to 20 s means the page's
+main loop never returns, the browser decides it is unresponsive and tears it down.
+
+That is why the fix has to bound the wait to tens of milliseconds rather than poll longer:
+any wait long enough to be useful is long enough to get the page killed. The 1f74875 build
+(60 ms + cache written from b3d_lan_incoming) is the right shape, and this experiment is
+what says so.
