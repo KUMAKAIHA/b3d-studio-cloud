@@ -220,6 +220,24 @@ jobs:
             exit 1
           fi
 
+          # The setup wizard opens resources/web/guide/0/index.html, a "Loading . . ."
+          # frame that waits for the host to send userguide_profile_load_finish over the
+          # wxWebView bridge before it navigates to the real page. In a browser build
+          # that bridge does not exist, so the frame never leaves the loader and the user
+          # sees an empty grey panel in the middle of the wizard. Measured in a real
+          # browser on 202: the frame sits on guide/0 with only the loader markup.
+          #
+          # The pages come from the official BambuStudio resources, not from this repo,
+          # so the fix has to run on the packaged tree.
+          if [ -f site/resources/web/guide/0/load.js ]; then
+            PYTHONDONTWRITEBYTECODE=1 python3 ours/deploy/guide-load-fallback.py \
+              site/resources/web/guide/0/load.js
+          else
+            echo "ERROR: no guide/0/load.js in the packaged resources - the upstream" >&2
+            echo "       layout changed, so the wizard loading screen cannot be fixed." >&2
+            exit 1
+          fi
+
           # Fail the release rather than publish a bundle whose GUI 404s its own
           # pages. Both checks are cheap and both have bitten before.
           [ -d site/resources/web ] || { echo "ERROR: resources/web missing" >&2; exit 1; }
