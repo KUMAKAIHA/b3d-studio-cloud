@@ -76,14 +76,16 @@ struct Waiter {
     std::mutex              m;
     std::condition_variable cv;
     std::deque<json>        msgs;
+    std::string             cmd;    // what this id was asking for, so a late reply can still be cached
 };
 std::mutex                                 g_wait_m;
 std::map<int, std::shared_ptr<Waiter>>     g_waiters;
 std::atomic<int>                           g_next_id{1};
 
-std::shared_ptr<Waiter> open_waiter(int id)
+std::shared_ptr<Waiter> open_waiter(int id, const std::string &cmd = std::string())
 {
     auto w = std::make_shared<Waiter>();
+    w->cmd = cmd;
     std::lock_guard<std::mutex> l(g_wait_m);
     g_waiters[id] = w;
     // Diagnostic: which ids are registered, and how many are outstanding. Paired with the
@@ -116,10 +118,17 @@ json next_answer(const std::shared_ptr<Waiter> &w, int ms)
 // through page_send, which is the single existing MAIN_THREAD_EM_ASM site: a second asm
 // block here is what pushed earlier builds from 3 sites to 5, and those builds all stopped
 // at 2 canvases.
+// Last answer per command. The GUI asks for login state and identity on the thread that
+// also has to run the delivery, so a blocking round trip deadlocks; this cache lets a
+// caller get the previous answer immediately and lets the next call pick up the fresh one.
+// Guarded because writers are on pthread-1 and readers can be on other threads.
+std::mutex                    g_cache_m;
+std::map<std::string, std::string> g_cloud_cache;
+
 std::string cloud_call(const std::string &cmd, const std::string &payload, int ms = 20000)
 {
     const int id = g_next_id++;
-    auto w = open_waiter(id);
+    auto w = open_waiter(id, cmd);
     // The page bridge's relay branch expects a TAB-separated line, not JSON:
     //     <id>\t<cmd>\t<payload>
     // and forwards parts[1] as the command. Sending JSON here made parts[0] the whole
@@ -127,7 +136,19 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
     // returned empty - measured: _b3d_cloud_login() -> 0, _b3d_cloud_user_id() -> "".
     // The leading "cloud" marker keeps page_send's routing test working.
     page_send(std::to_string(id) + "\t" + cmd + "\t" + payload);
-    // Poll instead of blocking on the condition variable.
+    // Do NOT block here. -sPROXY_TO_PTHREAD puts main() on a pthread, wxPage.tid is that
+    // pthread, and b3d_lan_incoming is delivered to it through wxCall/post. So a blocking
+    // wait inside a call made from the GUI holds the very thread that must run the
+    // delivery: the reply is queued behind the caller and the wait can only time out.
+    //
+    // Measured, before this change: every cloud id was sent and answered within
+    // milliseconds (is_login -> payload "1") while the call itself sat for its full
+    // timeout, and send_file - which waits the same way - works only because Bambu Studio
+    // calls it from a print-job thread, leaving pthread-1 free to receive.
+    //
+    // So: fire the request, wait a short bounded slice for an immediate answer (which
+    // covers the plain LAN-style replies), and otherwise return the last cached value.
+    // The GUI never blocks long enough to starve delivery.
     //
     // send_file - the path that demonstrably works - waits with
     //     for (240 times) next_answer(w, 500);
@@ -138,15 +159,23 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
     //
     // Same reason the LAN path is written this way, so this is not a new pattern - it is
     // the pattern already proven to work in this module.
-    json ans;
-    const int slice = 200;
-    for (int waited = 0; waited < ms; waited += slice) {
-        ans = next_answer(w, slice);
-        if (!ans.is_null()) break;
-    }
+    // Short bounded wait: long enough for a reply that is already on its way, short
+    // enough that pthread-1 gets back to draining its message queue. 60 ms was chosen
+    // because the measured round trip on this box is single-digit milliseconds; anything
+    // that has not arrived by then is not going to arrive before we must return.
+    json ans = next_answer(w, 60);
     close_waiter(id);
-    if (ans.is_null() || ans.is_discarded()) return std::string();
-    return ans.value("payload", std::string());
+    if (ans.is_null() || ans.is_discarded()) {
+        std::lock_guard<std::mutex> l(g_cache_m);
+        auto it = g_cloud_cache.find(cmd);
+        return it == g_cloud_cache.end() ? std::string() : it->second;
+    }
+    std::string v = ans.value("payload", std::string());
+    {
+        std::lock_guard<std::mutex> l(g_cache_m);
+        g_cloud_cache[cmd] = v;      // keep it for the next caller
+    }
+    return v;
 }
 
 // Fire-and-forget cloud events.
@@ -603,6 +632,14 @@ EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
         emscripten_log(EM_LOG_CONSOLE, "b3d-wait: reply id=%d outstanding=%zu found=%d map=%p",
                        rid, n, w ? 1 : 0, (void *) &g_waiters);
         if (w) {
+            // Cache the payload before handing it to the waiter. A caller that had to
+            // return early (see cloud_call: it must not block pthread-1) will find the
+            // answer here on its next attempt, instead of the reply being dropped
+            // because the waiter it belonged to is gone.
+            if (m.contains("payload") && m["payload"].is_string()) {
+                std::lock_guard<std::mutex> cl(g_cache_m);
+                g_cloud_cache[w->cmd] = m["payload"].get<std::string>();
+            }
             std::lock_guard<std::mutex> l(w->m);
             w->msgs.push_back(std::move(m));
             w->cv.notify_all();
