@@ -107,12 +107,23 @@ jobs:
           # Counting is not asserting: a 0 here used to print and carry on. Assert.
           echo "--- verification ---"
           n_cm=$(grep -c 'b3d-cloud.js' "$CM")
-          n_stub=$(grep -c 'b3d_cloud_' "$PL/lan_printer_agent.cpp")
           n_br=$(grep -c 'B3DCloud'   "$PL/b3d-cloud.js")
-          echo "  CMakeLists refs: $n_cm   stub symbols: $n_stub   bridge: $n_br"
-          [ "$n_cm" -ge 2 ]   || { echo "ERROR: CMakeLists not patched (want >=2, got $n_cm)" >&2; exit 1; }
-          [ "$n_stub" -ge 5 ] || { echo "ERROR: stub did not overlay (want >=5, got $n_stub)" >&2; exit 1; }
-          [ "$n_br" -ge 1 ]   || { echo "ERROR: bridge did not overlay" >&2; exit 1; }
+          echo "  CMakeLists refs: $n_cm   bridge: $n_br"
+          [ "$n_cm" -ge 2 ] || { echo "ERROR: CMakeLists not patched (want >=2, got $n_cm)" >&2; exit 1; }
+          [ "$n_br" -ge 1 ] || { echo "ERROR: bridge did not overlay" >&2; exit 1; }
+
+          # The stub-symbol assertion only applies when OUR agent was copied in. In the
+          # diagnostic mode the upstream agent is kept deliberately, and it has no
+          # b3d_cloud_* symbols at all - asserting >=5 there failed the job before it
+          # could answer the question it exists to answer.
+          if [ "${{ inputs.use_upstream_agent }}" = "true" ]; then
+            n_stub=0
+            echo "  upstream agent kept (no b3d_cloud_* symbols expected)"
+          else
+            n_stub=$(grep -c 'b3d_cloud_' "$PL/lan_printer_agent.cpp")
+            echo "  stub symbols: $n_stub"
+            [ "$n_stub" -ge 5 ] || { echo "ERROR: stub did not overlay (want >=5, got $n_stub)" >&2; exit 1; }
+          fi
           echo "  overlays asserted"
 
           # No third-party helper download may survive into the bundle.
