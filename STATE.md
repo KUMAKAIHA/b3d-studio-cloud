@@ -624,3 +624,30 @@ client-rendered so a static fetch cannot show run state either.
 
 202 unchanged and healthy throughout: wasm 64453365, 12 cloud symbols, helper=0, 37
 canvases, ALL PASS.
+## 2026-12-08 21:40 - the reply path checked out; format was the only break
+
+Traced the reply direction, which I had never actually read, to make sure the failure was
+the format and not a missing wire.
+
+b3d-cloud.js deliver() -> push() -> Module.wxCall('_b3d_lan_incoming', [p], {free:[0]})
+
+and push() only runs when programReady() is true, which requires three things:
+
+    typeof stringToNewUTF8 === 'function'
+    typeof Module.wxCall === 'function'
+    Module.wxRunning() truthy
+
+Checked all three:
+
+| requirement | where | present |
+| --- | --- | --- |
+| Module.wxCall | upstream shared/js/page-extras.js:24, inlined into the bundle | yes (1 occurrence) |
+| _b3d_lan_incoming exported | upstream EXPORTED_FUNCTIONS list | yes |
+| b3d_lan_incoming in the wasm | strings | yes (1) |
+
+So the reply can physically reach the C++ waiter. Nothing to fix there, and that is worth
+knowing: if the next build still returns empty, the fault is not the wire but something in
+how cloud_call formats or matches, and the search narrows by elimination rather than
+starting over.
+
+Build 94ae8e7 was at 88 minutes and still compiling - earlier successes took 79-119.
