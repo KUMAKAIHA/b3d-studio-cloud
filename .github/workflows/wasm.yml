@@ -13,6 +13,11 @@ on:
         description: 'BambuStudio tag to build (empty = slicers.wasm pin)'
         required: false
         default: ''
+      use_upstream_agent:
+        description: 'DIAGNOSTIC: skip our lan_printer_agent.cpp overlay (expect no cloud, tests whether the overlay causes the 2-canvas crash)'
+        required: false
+        default: false
+        type: boolean
   schedule:
     # Weekly: pick up upstream BambuStudio releases automatically.
     - cron: '0 3 * * 1'
@@ -65,7 +70,20 @@ jobs:
           PL=slicers/bambu-studio/browser-build/printer-link
           CM=slicers/bambu-studio/browser-build/CMakeLists.txt
           ls -la "$PL" | head -6
-          cp -f ours/wasm-bridge/lan_printer_agent.cpp "$PL/"
+          # DIAGNOSTIC SWITCH. Our agent routes cloud traffic through B3DCloud and
+          # guards B3DLan; the upstream agent calls B3DLan directly and has no
+          # cloud_page_send. The only bundle known to render 37 canvases was built
+          # from the UPSTREAM agent (/opt/b3dwork/bgui), and every bundle built from
+          # OURS stops at 2 canvases with a runtime signature mismatch. This switch
+          # exists to test that link directly: true compiles upstream's file and
+          # produces a bundle with NO cloud path, which is fine for a diagnostic.
+          if [ "${{ inputs.use_upstream_agent }}" = "true" ]; then
+            echo "DIAGNOSTIC: keeping the upstream lan_printer_agent.cpp (no cloud path)"
+            ls -la "$PL/lan_printer_agent.cpp" || { echo "ERROR: upstream agent missing" >&2; exit 1; }
+          else
+            cp -f ours/wasm-bridge/lan_printer_agent.cpp "$PL/"
+            echo "using our lan_printer_agent.cpp (cloud path)"
+          fi
           cp -f ours/wasm-bridge/b3d-cloud.js          "$PL/"
           # This file is what the UI's "Add printer" box comes from. The upstream copy
           # reaches a desktop helper on a third-party domain and offers downloads for
