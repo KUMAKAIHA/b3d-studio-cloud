@@ -343,3 +343,28 @@ so /opt/b3dwork/bgui can no longer be rebuilt in place (its CMakeCache points at
 paths). /opt/bswasm itself is an empty rebuild skeleton (empty dist-live, empty scripts)
 committed as 'chore: 重建骨架 + STATUS.md', with no wasm in it - not the source of the
 working bundle.
+
+## 2026-12-08 13:10 - three different agent files, not two
+
+Correcting yesterday's claim that the working tree carried pristine upstream source. It
+does not. There are three distinct versions of lan_printer_agent.cpp on this machine:
+
+| source | bytes | b3d_cloud_* | B3DCloud |
+| --- | --- | --- | --- |
+| upstream bambu-studio (what CI used before 7a1efce) | 24,021 | 0 | 0 |
+| /opt/b3dwork working tree (what 7a1efce now uses) | 36,698 | 60 | 1 occurrence |
+| our previous wasm-bridge copy (the crashing one) | 42,390 | 60 | many |
+
+So the working tree was NOT upstream - it is an intermediate rewrite. The repo now
+carries it (md5 5d30376542, identical by checksum).
+
+The distinction that matters: the working tree's file mentions B3DCloud once; our old one
+routed every cloud command through it. Since the 37-canvas bundle predates the overlay
+entirely (built 02:40, overlay first applied 03:40), the file that bundle actually
+compiled was the upstream 24,021-byte one - not either of the rewritten versions.
+
+That makes the build in flight a test of the intermediate version, not of upstream. If it
+still stops at 2 canvases, the next control is the pristine upstream file (24,021 bytes),
+which is the only version actually known to have produced a working bundle.
+
+Also checked: both trees use --preload-file, not --embed-file; that is not a variable.
