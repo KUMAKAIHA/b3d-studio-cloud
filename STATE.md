@@ -773,3 +773,33 @@ mirror was doing (and why it worked, and why it also carried state across thread
 
 Waiting for the 612e2cd build rather than guessing again: it carries the b3d-wait
 diagnostics, so its output says whether register and reply both fire and on which map.
+
+## 2026-12-09 00:40 - is_user_login is not polled; the block is real but rare
+
+Watched the browser's websocket for 25 s with the GUI idle and no intervention: zero
+cloud messages. So is_user_login is not polled on a timer - the GUI asks when something
+changes, not every frame.
+
+That weakens the 'main thread starved' form of the deadlock argument but does not remove
+the deadlock: my own probe calls Module._b3d_cloud_login(0) from page.evaluate, which runs
+on the page's main thread and does not return until the function does. wxCall posts the
+delivery to wxPage.tid - the pthread running main() - whose message queue cannot be
+drained while that same thread is inside the call. So the probe reproduces exactly the
+condition the GUI would hit the moment it asked on the main thread.
+
+Two things are therefore true at once:
+- the GUI rarely calls these functions, so a stuck call is not visibly breaking anything
+  else yet
+- when it does call, it can never get an answer, which is why the panel shows nobody
+  signed in
+
+Still unexplained by this: the 94ae8e7 measurements where ids 2,3,4,5 were all sent and all
+answered within milliseconds while the call itself sat for its full timeout. If delivery
+were merely queued behind the caller, the reply could not have reached the browser before
+the call returned - and it did.
+
+So the reply reaches the page, enters wxCall's queue, and does not reach the waiter. The
+b3d-wait diagnostics in the build now running (612e2cd) print the registered id, the
+outstanding count and the map pointer on both sides, which is what distinguishes 'queued
+but never executed' from 'executed with a different map'. Waiting for that rather than
+adding a fourth theory.
