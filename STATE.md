@@ -601,3 +601,26 @@ Two candidates, in order of likelihood:
 
 Next cycle: read b3d-cloud.js around its reply path and confirm whether an incoming
 message with {id:...} ever reaches b3d_lan_incoming. That distinguishes the two.
+## 2026-12-08 21:10 - relay format verified statically; GitHub API down
+
+Checked the format contract between the three parties without needing a build:
+
+| party | code | expects |
+| --- | --- | --- |
+| C++ sender (lan_printer_agent.cpp:123) | page_send(id + tab + cmd + tab + payload) | - |
+| bridge parser (b3d-cloud.js:150-152) | parseInt(parts[0]) as id, parts[1] as cmd, slice(2) as payload | id-tab-cmd-tab-payload |
+| wasm receiver (lan_printer_agent.cpp:570) | m["id"].is_number_integer() | a JSON number, not a string |
+
+The three agree: simulated '7\\tis_login\\t' gives parts[0]='7' -> parseInt 7 (numeric, passes
+the receiver's check), parts[1]='is_login' as the command, parts[2]='' as the payload. So
+94ae8e7's format change is correct at the source level - what is still unproven is whether
+the round trip actually lands, which needs the build.
+
+Blocker this cycle: api.github.com returns 000 on three consecutive attempts while
+github.com returns 200 and git ls-remote works. Not a local network fault - the releases
+page loads fine (345 KB) and still lists ad1e70a as newest, so the 94ae8e7 run has not
+published. Build status therefore cannot be read through the API, and the Actions page is
+client-rendered so a static fetch cannot show run state either.
+
+202 unchanged and healthy throughout: wasm 64453365, 12 cloud symbols, helper=0, 37
+canvases, ALL PASS.
