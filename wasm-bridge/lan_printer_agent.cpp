@@ -542,14 +542,26 @@ const std::map<std::string, void *> &agent_calls()
         // These three were the LAN-only answers (always false / empty). They now read the
         // real signed-in session from agentd, which is what makes the UI show an account.
         {"bambu_network_is_user_login", (void *) &b3d_cloud_login},
-        {"bambu_network_build_logout_cmd", (void *) &b3d_cloud_logout_cmd},
+        // Static, not a cloud call. Routing this through the plugin made agentd's
+        // crash_isolated catch a segfault (LOGOUT_CMD_CRASHED), and the app then treats
+        // the session as unusable. The string below is exactly what the sidebar expects:
+        // left.js switches to the signed-out UI on command == studio_useroffline.
+        {"bambu_network_build_logout_cmd", (void *) &b3d_build_logout_cmd},
         {"bambu_network_get_user_id", (void *) &b3d_cloud_user_id},
         // The rest of the cloud surface the app looks up. Each one is a thin call to
         // agentd; none of them keeps state here.
         {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
         {"bambu_network_build_login_info", (void *) &b3d_cloud_login_info},
         {"bambu_network_change_user", (void *) &b3d_cloud_change_user},
-        {"bambu_network_user_logout", (void *) &b3d_cloud_user_logout},
+        // bambu_network_user_logout is deliberately NOT listed.
+        //
+        // Nothing in the app source calls it; it is reached only through this dlsym table.
+        // While it was absent, the seeded session survived. Exporting it in 1f40d48 made
+        // the app find and call it during startup, which really does end the session in
+        // the plugin: measured over agentd's socket, is_login goes 1 -> logout -> 0, and
+        // stays 0 for every later read even though user_id still answers. That is why the
+        // sidebar showed signed-in for the first poll and signed-out forever after.
+        // Leaving it unlisted restores upstream behaviour and keeps the seed alive.
         {"bambu_network_connect_server", (void *) &b3d_cloud_connect_server},
         {"bambu_network_refresh_connection", (void *) &b3d_cloud_refresh},
         {"bambu_network_is_server_connected", (void *) &b3d_cloud_srv_connected},
