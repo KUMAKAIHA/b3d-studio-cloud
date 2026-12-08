@@ -127,7 +127,23 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
     // returned empty - measured: _b3d_cloud_login() -> 0, _b3d_cloud_user_id() -> "".
     // The leading "cloud" marker keeps page_send's routing test working.
     page_send(std::to_string(id) + "\t" + cmd + "\t" + payload);
-    json ans = next_answer(w, ms);
+    // Poll instead of blocking on the condition variable.
+    //
+    // send_file - the path that demonstrably works - waits with
+    //     for (240 times) next_answer(w, 500);
+    // while cloud_call waited once with next_answer(w, 20000) and always ran to its
+    // deadline. Both end in the same cv.wait_for, so the difference is not the map and
+    // not the id: a notify from the thread that runs b3d_lan_incoming does not reliably
+    // wake a waiter blocked on another pthread, and a 500 ms poll never needs it to.
+    //
+    // Same reason the LAN path is written this way, so this is not a new pattern - it is
+    // the pattern already proven to work in this module.
+    json ans;
+    const int slice = 200;
+    for (int waited = 0; waited < ms; waited += slice) {
+        ans = next_answer(w, slice);
+        if (!ans.is_null()) break;
+    }
     close_waiter(id);
     if (ans.is_null() || ans.is_discarded()) return std::string();
     return ans.value("payload", std::string());
