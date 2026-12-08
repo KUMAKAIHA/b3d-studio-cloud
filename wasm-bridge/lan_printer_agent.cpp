@@ -60,7 +60,10 @@ void page_send(const std::string &msg)
     // So the cloud route has to share this block rather than get its own.
     MAIN_THREAD_EM_ASM({
         const s = UTF8ToString($0);
-        if (s.indexOf('{"op":"cloud"}') >= 0 && window.B3DCloud) {
+        // Cloud lines are "<id>\t<cmd>\t<payload>" - two tabs and no leading brace.
+        // The marker is the shape, not a JSON key, because that is what the page
+        // bridge's relay branch consumes.
+        if (s.charAt(0) !== "{" && s.split("\t").length >= 2 && window.B3DCloud) {
             B3DCloud.send({ cmd: "relay", payload: s });
         } else if (typeof B3DLan !== "undefined" && B3DLan) {
             B3DLan.send(s);
@@ -111,12 +114,13 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
 {
     const int id = g_next_id++;
     auto w = open_waiter(id);
-    json req;
-    req["op"] = "cloud";
-    req["id"] = id;
-    req["cmd"] = cmd;
-    req["payload"] = payload;
-    page_send(req.dump());
+    // The page bridge's relay branch expects a TAB-separated line, not JSON:
+    //     <id>\t<cmd>\t<payload>
+    // and forwards parts[1] as the command. Sending JSON here made parts[0] the whole
+    // object, so every cloud command reached the gateway as garbage and every call
+    // returned empty - measured: _b3d_cloud_login() -> 0, _b3d_cloud_user_id() -> "".
+    // The leading "cloud" marker keeps page_send's routing test working.
+    page_send(std::to_string(id) + "\t" + cmd + "\t" + payload);
     json ans = next_answer(w, ms);
     close_waiter(id);
     if (ans.is_null() || ans.is_discarded()) return std::string();
