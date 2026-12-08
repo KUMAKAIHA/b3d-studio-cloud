@@ -246,3 +246,45 @@ a real-browser test (upstream drift, home-folder-sync, the strip script, glBuffe
 
 State: 202 restored to the working bundle (64009438, 37 canvases, ALL PASS). No CI
 artifact has ever reached 37 canvases.
+
+## 2026-12-08 10:20 - the working bundle's provenance, and the real difference
+
+Found the build that produced the bundle which renders 37 canvases:
+
+    /opt/b3dwork/bgui/         a local build tree (CMakeCache.txt, build.ninja, build.log)
+    wasm 111,326,498 bytes uncompressed -> the 64,009,438 deployed copy
+    js 1,204,282 bytes, identical in size to the bundle on 202
+
+So the working artifact is a LOCAL build from /opt/b3dwork, not a CI artifact. That is
+why no release matches it.
+
+Comparing that build against the CI build rules out the compile flags:
+
+| | local (works) | CI (2 canvases) |
+| --- | --- | --- |
+| -sMIN_WEBGL_VERSION | 2 | 2 |
+| -sMAX_WEBGL_VERSION | 2 | 2 |
+| gl-no-context.js pre-js | present | present |
+| webglBufferSubData helper | present | present |
+| _glBufferSubData export | present | absent |
+
+Same flags, same pre-js files, one missing GL export. That export is decided at compile
+time by which GL calls the C++ actually makes, so the difference is the C++ itself - and
+there it is:
+
+| source | size | B3DLan | cloud_page_send |
+| --- | --- | --- | --- |
+| local build's lan_printer_agent.cpp | 36,698 | called directly, unguarded | absent |
+| ours (wasm-bridge/) | 42,390 | replaced by B3DCloud + guards | added |
+
+The two builds compile DIFFERENT C++. Our overlay rewrites lan_printer_agent.cpp to route
+cloud traffic through B3DCloud instead of the printer link, which changes which GL paths
+the linker keeps.
+
+This is the first measurement in this session that explains the whole split: the working
+bundle was built from the upstream agent, the CI bundle from ours. Everything else -
+upstream pinning, home-folder-sync, the strip script, glBufferSubData on its own - was
+downstream of that.
+
+Not yet done: proving the causal chain by building the CI pipeline with the UPSTREAM
+lan_printer_agent.cpp (no overlay) and seeing whether the result renders.
