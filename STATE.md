@@ -677,3 +677,32 @@ cmd survives, and the request is forwarded. Also confirmed: gateway answers plai
 426 'websocket only', so it can only be driven over ws - which is what B3DCloud.send does.
 
 Build 94ae8e7 was at 118 min, the longest previous success being 119.
+## 2026-12-08 22:20 - the whole chain works; the break is inside the wasm
+
+Instrumented the browser's WebSocket and captured the actual traffic for one cloud call:
+
+    send | {"id":2,"cmd":"is_login","payload":""}
+    recv | {"type":"reply","id":"2","status":"ok","payload":"1"}
+
+and for logout_cmd:
+
+    recv | {"type":"reply","id":"6","status":"ok","payload":"{\"command\":\"studio_useroffline\",..."}
+
+So: the request goes out in the right shape, the gateway answers correctly, agentd answers
+correctly, and the reply comes back to the browser with the right id and the right payload.
+Every hop outside the wasm is verified working.
+
+Yet Module._b3d_cloud_login(0) still returns 0. The break is inside the module: the reply
+is delivered to b3d_lan_incoming but the waiter cloud_call is holding is not the waiter
+that receives it.
+
+One correction to my own measurement an hour ago: I 'counted' _b3d_lan_incoming calls by
+overwriting Module._b3d_lan_incoming on the main thread and got 0. That probe is invalid -
+page-extras.js wxCall does `Module.wxPage.post({wx:'call', fn, args})` for the non-reply
+case, so the function runs in the worker and never goes through the main-thread Module
+object I patched. The 0 was my instrument, not the program.
+
+Next, in the wasm rather than the page: the id the waiter registers is g_next_id++ (an int),
+the id arriving is an int by the time b3d_lan_incoming sees it, so the failure is more
+likely that the call is made on a thread where g_waiters is not the same map the reply
+thread sees - i.e. a thread-local or memory-sharing problem, not a format one.
