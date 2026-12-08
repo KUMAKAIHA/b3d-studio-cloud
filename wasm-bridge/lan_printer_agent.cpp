@@ -47,7 +47,24 @@ namespace {
 // Every call runs on the main browser thread, where the socket lives; a worker thread waits for it.
 void page_send(const std::string &msg)
 {
-    MAIN_THREAD_EM_ASM({ B3DLan.send(UTF8ToString($0)); }, msg.c_str());
+    // One EM_ASM, two destinations. Cloud commands (op == "cloud") go to B3DCloud,
+    // the page-side bridge to our gateway; everything else still goes to B3DLan, the
+    // printer link, exactly as upstream does.
+    //
+    // Why inside the existing block: every main-thread-em-asm site adds an
+    // emscripten_asm_const_* signature to the module, and the number of those sites
+    // changes which GL entry points the linker keeps. The build that renders 37
+    // canvases has exactly three of these; a fourth rewrote the import table and the
+    // wasm stopped importing env.glBufferSubData, which killed the GUI at 2 canvases.
+    // So the cloud route has to share this block rather than get its own.
+    MAIN_THREAD_EM_ASM({
+        const s = UTF8ToString($0);
+        if (s.indexOf('{"op":"cloud"}') >= 0 && window.B3DCloud) {
+            B3DCloud.send({ cmd: "relay", payload: s });
+        } else if (typeof B3DLan !== "undefined" && B3DLan) {
+            B3DLan.send(s);
+        }
+    }, msg.c_str());
 }
 
 // ── Answers the helper sends back for a request id (calls made on worker threads wait here) ─────────────────
