@@ -744,3 +744,32 @@ Next: instrument the C++ side. Add one emscripten_log in b3d_lan_incoming printi
 received id and g_waiters.size(), and one in open_waiter. That distinguishes 'never
 entered' from 'entered with no matching waiter' with a single build instead of more
 probing from the page. Page-side instrumentation is exhausted.
+## 2026-12-09 00:10 - the deadlock hypothesis, and why the polling fix may not help
+
+Read page-bridge.js and found which thread the reply runs on:
+
+    wxPage.tid = the pthread running main()
+    wxCall -> wxPage.post -> PThread.pthreads[wxPage.tid].postMessage
+
+so b3d_lan_incoming executes ON THE MAIN THREAD. If cloud_call is called from the main
+thread - and is_user_login is, because GUI_App::get_login_info polls it - then the wait
+holds the very thread that must run the delivery. That is a deadlock, and no amount of
+polling escapes it: the message cannot be processed while the thread that would process
+it is inside the wait.
+
+That fits every measurement better than the notify theory: the reply is on the wire within
+milliseconds, the call sits for its full timeout, and no worker error ever appears because
+nothing is wrong - the delivery is simply queued behind the caller.
+
+Why send_file survives despite waiting the same way: it is not called from the main thread.
+Bambu Studio runs a print job on a worker thread, so that thread blocks while the main
+thread stays free to run b3d_lan_incoming. Same wait, different caller, opposite outcome.
+
+Consequence: the polling change in 612e2cd addresses notification latency, not this. It may
+still help if the delivery thread is only briefly busy, but it cannot fix a self-deadlock.
+The real fix is to stop blocking the GUI thread - return the cached value immediately and
+let a worker or the reply itself update it, which is what the previous agent's g_cloud
+mirror was doing (and why it worked, and why it also carried state across threads).
+
+Waiting for the 612e2cd build rather than guessing again: it carries the b3d-wait
+diagnostics, so its output says whether register and reply both fire and on which map.
