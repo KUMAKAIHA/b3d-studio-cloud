@@ -316,3 +316,30 @@ mechanism is the same on both sides too.
 
 State: source is aligned by 3aaf1eb and 7a1efce. Build 47979469248 (7a1efce) is in the
 Build step. Nothing further to fix until it reports.
+
+## 2026-12-08 12:45 - why the working bundle never crashed: it predates our overlay
+
+The bundle that renders 37 canvases was built 2026-12-07 02:40. The commit that first
+made CI apply our overlay is
+
+    2d2fd67  2026-12-07 03:40  fix(ci): wasm.yml must overlay our network-stub patch and
+                                page bridge, otherwise the bundle has no cloud path
+
+- one hour AFTER that bundle was built. So the working artifact contains none of our
+source changes: no lan_printer_agent.cpp rewrite, no CMakeList pre-js edit, no bridge.
+It is the upstream port as it ships.
+
+That is consistent with everything measured:
+- its js has B3DLan and helper-downloads, and no B3DCloud          (upstream only)
+- it exports _glBufferSubData that our builds do not              (different C++ kept)
+- no CI artifact after 03:40 has ever reached 37 canvases          (overlay is the delta)
+
+It also means the diagnostic that replaced the agent with the working tree's copy is
+testing the right thing, but not in its pure form: the working tree's file had already
+been edited at 04:49 today, so what got compiled is close to upstream, not identical.
+
+Also checked and set aside: /w is a symlink to /opt/bswasm/wxsdk, which does not exist,
+so /opt/b3dwork/bgui can no longer be rebuilt in place (its CMakeCache points at /w
+paths). /opt/bswasm itself is an empty rebuild skeleton (empty dist-live, empty scripts)
+committed as 'chore: 重建骨架 + STATUS.md', with no wasm in it - not the source of the
+working bundle.
