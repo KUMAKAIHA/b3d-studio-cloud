@@ -827,3 +827,38 @@ That is why the fix has to bound the wait to tens of milliseconds rather than po
 any wait long enough to be useful is long enough to get the page killed. The 1f74875 build
 (60 ms + cache written from b3d_lan_incoming) is the right shape, and this experiment is
 what says so.
+
+## 2026-12-09 03:45 - the probe crashes the page; the app does not
+
+Read the b3d-wait diagnostics from a 45 s run with NO intervention:
+
+    b3d-wait: register 1 (outstanding 1, map 0x193c874)
+    b3d-wait: register 2 (outstanding 1, map 0x193c874)
+    ... register 3..8 ...
+    b3d-wait: reply id=2 outstanding=0 found=0 map=0x193c874
+    b3d-wait: reply id=3 outstanding=0 found=0 map=0x193c874
+
+135 lines total, page alive, 37 canvases the whole time. Three things this settles:
+
+1. The app really does call the cloud functions - register and reply both fire.
+2. Same map pointer on both sides (0x193c874), so this was never a thread-local or
+   per-thread-map problem. That hypothesis is dead.
+3. found=0 with outstanding=0 means the reply arrives after the waiter was closed -
+   exactly what the 60 ms design does. The reply is then picked up by g_pending_cmd and
+   written to the cache, which is the path the previous cycle added.
+
+And the earlier 'a cloud call kills the page' conclusion was my probe, not the program:
+
+- Module._b3d_cloud_user_id(0)          -> page dies (std::string return)
+- Module._b3d_cloud_login(0)            -> page dies too (bool return)
+
+The second one has no std::string at all, so the return type was not the cause either. What
+is left is the calling convention: the app reaches these through the dlsym table from C++
+and gets 135 successful round trips, while a direct call from page JS - on the browser main
+thread, outside that dispatch - crashes the page. The functions were never designed to be
+called from JS; they are dlsym entries. Exporting them was my addition, and it made them
+look callable from the page when they are not.
+
+Consequence for verification: I cannot use Module._b3d_cloud_* as a probe. The honest check
+for the cloud path is the UI - whether the account appears - plus the b3d-wait lines, both
+of which the app produces on its own.
