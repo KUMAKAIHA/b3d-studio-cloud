@@ -993,3 +993,30 @@ in every 2 s (GUI_App::get_login_info). That is what makes the cache-first chang
 Nothing else to change before the build lands. The verification sequence for next cycle is
 fixed: after deploy, is_login must stay 1 through the whole run, sidebar must flip to true,
 and UserName must read KUMAKAIHA.
+## 2026-12-09 07:10 - why no login_info ever appears: it is gated on is_user_login
+
+Counted the keys in the b3d-cache log from a full run (11 lines): is_login x8, logout,
+logout_cmd. login_info never appears once. That rules out the theory that the sidebar's
+get_login_info reaches the network agent and merely gets a stale answer.
+
+Read the call sites to see why: homepage3/js/left.js calls SendMsg_GetLoginInfo() exactly
+once, from its init block, and there is no setInterval or setTimeout anywhere in the file. So
+the sidebar asks once and never again - a cache-first answer would be useless to it even if
+it worked.
+
+Combined with the missing login_info, the actual chain is:
+
+1. app asks is_user_login -> 1            (seed alive)
+2. app calls user_logout -> session ends  (the bug from 1f40d48)
+3. is_user_login -> 0, forever
+4. the GUI's get_login_info handler sees false and answers studio_useroffline
+5. sidebar renders 登录/注册
+
+So bambu_network_build_login_info is never called at all while is_user_login is false - it
+is the false answer at step 3 that suppresses the whole identity path, not a timing problem in
+the reply. That is why cache tweaks changed nothing: they were optimising step 4, which never
+runs.
+
+Consequence: 00e9f01 (block the logout) is the right and sufficient fix. Nothing about the
+cache needs further work; if the session survives startup, is_user_login stays 1, the handler
+takes the signed-in branch, and login_info finally gets called.
