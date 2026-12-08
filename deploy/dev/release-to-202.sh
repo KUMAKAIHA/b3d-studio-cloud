@@ -46,8 +46,16 @@ REMOTE 'set -e
   docker restart b3d-adm >/dev/null
   c=000; for i in $(seq 1 45); do sleep 2; c=$(curl -sk -o /dev/null -w "%{http_code}" https://127.0.0.1:8098/healthz || true); [ "$c" = 200 ] && break; done
   echo "  healthz=$c"
-  docker exec b3d-adm sh -c "sed -i s#rate=30r/s#rate=300r/s# /etc/nginx/sites-available/b3d" 2>/dev/null || true
-  docker exec b3d-adm nginx -s reload 2>/dev/null || true'
+  # The rate limit and the connection limit are separate settings, and only the first was
+  # being raised here. limit_conn 32 is what actually broke a load: the slicer opens far
+  # more than 32 parallel requests for its wasm, data and 3160 resource files, the excess
+  # came back 429, and the app stopped booting (measured: 0 canvases, 429 on homepage3
+  # images). Both are set here so a deploy cannot quietly put the old cap back.
+  docker exec b3d-adm sh -c "sed -i -e s#rate=30r/s#rate=300r/s# -e s#limit_conn b3d_conn 32#limit_conn b3d_conn 200#g /etc/nginx/sites-available/b3d" 2>/dev/null || true
+  docker exec b3d-adm nginx -s reload 2>/dev/null || true
+  # Keep exactly one rollback bundle. Each is ~706 MB; leaving them to accumulate took
+  # the disk to 95% once already.
+  rm -rf /opt/b3d/adm/www.prev2 /opt/b3d/adm/www.prev3 /opt/b3d/adm/www.prev4 /opt/b3d/adm/www.failed 2>/dev/null || true'
 
 echo "== 4. real-browser acceptance =="
 if REMOTE "cd /opt/b3d/pw && B3D_TARGET=https://$HOST:8098/ timeout 100 node accept-web.mjs"; then
