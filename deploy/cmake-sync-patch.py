@@ -26,7 +26,19 @@ NEW_JS_TAIL  = "printer-link/b3d-cloud.js"
 # That is the cleanest fix for the same symptom here, and it does not require patching
 # upstream files: drop the printer link from the pre-js list entirely. The cloud bridge
 # is injected separately and does not depend on it.
-DROP_LINK = True
+# KEEP the printer link and ADD the cloud bridge after it. This is what the tree that
+# produced the only bundle known to render 37 canvases does (/opt/b3dwork/browser-build/
+# CMakeLists.txt line 612):
+#
+#   "...lan-printer-link.js "SHELL:--pre-js .../b3d-cloud.js"" "SHELL:--pre-js .../script-door.js"
+#
+# The earlier setting here was True ("replace the link"), which produced
+#
+#   "...lan-printer-link.js" "SHELL:--pre-js .../script-door.js"
+#
+# a different em++ argument list - and every bundle built that way stops at 2 canvases
+# with a runtime signature mismatch. The two CMakeLists differ by exactly this line.
+DROP_LINK = False
 
 def report(name, ok, detail=""):
     print(("PASS  " if ok else "FAIL  ") + name + ((" :: " + detail) if detail else ""))
