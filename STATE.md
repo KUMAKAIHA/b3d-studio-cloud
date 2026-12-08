@@ -558,3 +558,46 @@ was counting; 833 is what is on this machine, and the number does not affect any
 right now.
 
 resources: 3160 files, 274 MB, both matching what the packaging step reports.
+
+## 2026-12-08 19:40 - 37 canvases AND 12 cloud exports, but the calls return nothing
+
+The build from ad1e70a (wasm-20261208-110847) is the first artifact that satisfies both
+halves at once:
+
+| check | result |
+| --- | --- |
+| canvas count | **37** |
+| b3d_cloud_* in wasm | **12** (all of them) |
+| Module._b3d_cloud_* callable | **12 functions** |
+| B3DCloud on the page | present, send is a function |
+| gateway wss handshake | connected |
+| helper-downloads | 0 |
+| acceptance | ALL PASS |
+
+So EXPORTED_FUNCTIONS was the right fix, and it did not cost the rendering - the two
+things I had been unable to get at the same time now hold together.
+
+Where it stops: calling the exported functions returns nothing useful.
+
+    Module._b3d_cloud_login(0)        -> 0
+    Module._b3d_cloud_user_id(0)      -> 'undefined'
+    Module._b3d_cloud_srv_connected(0)-> 0
+
+while agentd, asked directly over its socket, answers correctly:
+
+    is_login -> 1, user_id -> 682368263, host -> https://bambulab.cn
+
+so the session and the plugin are fine; the break is inside the chain
+cloud_call -> page_send -> B3DCloud.send -> gateway -> agentd.
+
+Two candidates, in order of likelihood:
+1. page_send posts {op:cloud,...} to B3DCloud.send, but nothing feeds the reply back into
+   b3d_lan_incoming, so the waiter times out and cloud_call returns an empty string.
+   The page bridge was written for a different calling convention (cloud_call with its
+   own reply path), not for this one.
+2. The std::string return across the wasm boundary: emscripten s2wasm returns a pointer
+   for by-value std::string, and my test read it with UTF8ToString - but 0/'undefined'
+   also matches 'cloud_call returned empty and the wrapper returned nullptr'.
+
+Next cycle: read b3d-cloud.js around its reply path and confirm whether an incoming
+message with {id:...} ever reaches b3d_lan_incoming. That distinguishes the two.
