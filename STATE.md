@@ -186,3 +186,29 @@ Also disproven this round, each by direct experiment rather than reasoning:
   reference, and the seam keeps the only outside reference guarded
 - exported symbol tables: 129 vs 129, zero difference
 - get_user_nickname re-export: absent from both
+
+## 2026-12-08 08:45 - ROOT CAUSE: one missing wasm import (glBufferSubData)
+
+Diffing the two wasm import tables settled it:
+
+| wasm | imports | glBufferSubData |
+| --- | --- | --- |
+| 64009438 (renders 37 canvases) | 252 | present |
+| 64466998 (every CI build) | 251 | ABSENT |
+
+The js glue defines webglBufferSubData and the wasm needs the browser to supply
+`env.glBufferSubData`; the CI wasm never imports it, so the link fails inside the
+pthread worker at start-up. That is the 'null function or function signature mismatch'
+and the 2-canvas stop. Everything else investigated this session was noise around it.
+
+CMakeLists pins `-sMIN_WEBGL_VERSION=2`, which drops the WebGL1 entry points including
+glBufferSubData. Checked all 12 upstream revisions of that file (back to 2026-10-25):
+every one says MIN=2. Therefore no build from this pipeline can supply glBufferSubData,
+and the working bundle on 202 did not come from this pipeline.
+
+Independent bug fixed at the same time: the Build step passed the upstream tag as
+BAMBU_TAG, but build.sh reads SLICER_TAG (`SRC_TAG=${SLICER_TAG:-v02.09.02.62}`). The
+workflow_dispatch input never reached the build. Renamed.
+
+Next: either raise MIN_WEBGL_VERSION for the GUI build, or make the page-side glue
+provide env.glBufferSubData. Both are untested; the measurement above is not.
