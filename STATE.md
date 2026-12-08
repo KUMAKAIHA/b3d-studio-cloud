@@ -964,3 +964,32 @@ Whether it asks once or repeatedly decides whether the cache-first change is suf
 sidebar's own code calls SendMsg_GetLoginInfo on load; the 2 s poll is inside the GUI. That
 is the thing to measure on the next build, and the b3d-cache lines will say whether the
 cache fills at all.
+
+## 2026-12-09 06:10 - the logout sequence reproduces; the fix is statically sound
+
+Re-ran the probe against 7aef609 after restarting the box so the seed was fresh. Same
+sequence, unchanged:
+
+    id=2  is_login 1
+    id=3  is_login 1
+    (id=4 logout, id=5 logout_cmd -> the app signing itself out)
+    id=6+ is_login 0        for the rest of the run
+    sidebar m_IsUserLogin false, UserName empty
+
+So with the seed demonstrably alive before the load (is_login=1 over the socket after a
+restart), the app still ends the session during startup. That is exactly what f55fcd0 is
+meant to stop, and it has not been deployed yet - the build is still running.
+
+Checked the fix statically instead of assuming: cloud_call("logout") is called from exactly
+one place, b3d_cloud_user_logout, and that function is no longer in the dlsym table (count
+0). The GUI has no other way to reach it, and bambu_network_build_logout_cmd now returns the
+static studio_useroffline string rather than going through the plugin, whose segfault is what
+produced LOGOUT_CMD_CRASHED.
+
+One thing confirmed in passing: upstream's own comment says the home page asks who is signed
+in every 2 s (GUI_App::get_login_info). That is what makes the cache-first change meaningful
+- the second poll and every one after it can answer from what the first round learned.
+
+Nothing else to change before the build lands. The verification sequence for next cycle is
+fixed: after deploy, is_login must stay 1 through the whole run, sidebar must flip to true,
+and UserName must read KUMAKAIHA.
