@@ -888,3 +888,45 @@ reads back comes from that cache on the next poll.
 
 Next: click 开始 and walk the wizard, then look for the account - that is the only check that
 matters now, since Module._b3d_cloud_* is not callable from page JS (see previous entry).
+## 2026-12-09 04:15 - read the app's own login flag: false, after asking too
+
+Found the real state variable. homepage3/left.html exposes:
+
+    m_IsUserLogin : boolean        // drives the sidebar UI
+    SetLoginInfo  : function       // host process calls this
+    SendMsg_GetLoginInfo : function // sidebar asks the host
+    Login1 (登录/注册) display:flex   Login2 (退出登录) display:none
+
+Measured on the deployed 1f74875 bundle, 37 canvases settled, app fully loaded:
+
+    m_IsUserLogin            false
+    Login1 style             display: flex   (shown)
+    Login2 style             display: none   (hidden)
+    after SendMsg_GetLoginInfo()  still false
+
+So the application genuinely believes nobody is signed in, and asking again does not change
+that. Meanwhile agentd asked directly over its socket answers is_login=1 / user_id=682368263.
+
+Two things follow.
+
+First, my earlier note that the sidebar had both a 登录/注册 and a 退出登录 button was a
+layout read, not a state read - the two elements exist and only one is ever displayed. I
+should have checked display style at the time instead of inferring from presence.
+
+Second, and this is the actual finding: b3d-wait shows 47+ replies arriving with found=0
+and the same map pointer, which is the designed handoff to g_pending_cmd -> g_cloud_cache.
+The reply is therefore being cached, but the sidebar still reads false. So the gap is
+between the cache and what SetLoginInfo/m_IsUserLogin receive - not in the transport, not in
+the id matching, and not in agentd.
+
+Two candidates for the next cycle, and they are distinguishable:
+1. b3d_cloud_login reads the cache only on a miss, and each call first sends a fresh request
+   that is guaranteed to miss within 60 ms - so the empty first answer may be returning even
+   though a good value is cached from the previous round. The fix would be to answer from
+   the cache first and refresh in the background.
+2. SetLoginInfo is only invoked on a user_login event from the agent, not polled - so the UI
+   never re-reads even though the cache is good.
+
+Telling them apart needs one measurement: log what b3d_cloud_login returns and whether
+g_cloud_cache has an entry for is_login at that moment. That is a cheap diagnostic on the
+existing code path, not a new theory.
