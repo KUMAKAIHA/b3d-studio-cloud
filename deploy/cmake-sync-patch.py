@@ -107,11 +107,16 @@ else:
 #    present in the source shipped a wasm containing none of them, and the packager still
 #    went green because nothing checks for them.
 if "--sEXPORTED_FUNCTIONS" in s or "-sEXPORTED_FUNCTIONS=" in s:
+    # Only the entry points that are actually in the dlsym table. _b3d_cloud_user_logout is
+    # deliberately absent on both sides: exporting it kept the symbol reachable from the
+    # page even after it was removed from the table, and the whole reason it was removed is
+    # that letting the app reach it ends the seeded session at startup (is_login 1 -> 0).
+    # An exported symbol that nothing should call is not harmless, it is a live handle.
     CLOUD_EXPORTS = [
         "_b3d_cloud_login", "_b3d_cloud_user_id", "_b3d_cloud_host",
         "_b3d_cloud_version", "_b3d_cloud_srv_connected", "_b3d_cloud_connect_server",
         "_b3d_cloud_refresh", "_b3d_cloud_login_cmd", "_b3d_cloud_login_info",
-        "_b3d_cloud_logout_cmd", "_b3d_cloud_change_user", "_b3d_cloud_user_logout",
+        "_b3d_cloud_change_user",
     ]
     missing = [e for e in CLOUD_EXPORTS if e not in s]
     if not missing:

@@ -254,10 +254,15 @@ jobs:
           # deletes it and the bundle ships without any way to talk to agentd - while
           # every step still reports success. Measured once: a green build whose wasm
           # contained zero of the twelve.
+          # Threshold is 10, not 12: _b3d_cloud_user_logout is now absent from BOTH the
+          # dlsym table and this export list on purpose. It ended the seeded session at
+          # startup (is_login 1 -> 0 measured over agentd) once the app could reach it, and
+          # an exported symbol that must never be called is a live handle rather than
+          # harmless dead weight, so both sides were closed.
           n_cloud=$(strings site/bambustudio.wasm 2>/dev/null | grep -c "^b3d_cloud_" || true)
           echo "  cloud symbols in wasm: $n_cloud"
-          [ "$n_cloud" -ge 12 ] || {
-            echo "ERROR: the wasm exports $n_cloud cloud symbols, expected >= 12." >&2
+          [ "$n_cloud" -ge 10 ] || {
+            echo "ERROR: the wasm exports $n_cloud cloud symbols, expected >= 10." >&2
             echo "       EXPORTED_FUNCTIONS is missing entries; the app will have no" >&2
             echo "       cloud path even though the build succeeded." >&2
             exit 1;
