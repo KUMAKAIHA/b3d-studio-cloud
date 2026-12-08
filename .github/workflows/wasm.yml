@@ -138,7 +138,11 @@ jobs:
 
       - name: Build
         env:
-          BAMBU_TAG: ${{ inputs.upstream_tag }}
+          # build.sh selects the slicer source with SLICER_TAG, not BAMBU_TAG:
+          #     bambu) SRC_URL=.../BambuStudio.git; SRC_TAG=${SLICER_TAG:-v02.09.02.62}
+          # The old name was never read by anything, so this input silently did
+          # nothing and every build compiled the default tag.
+          SLICER_TAG: ${{ inputs.upstream_tag }}
         run: |
           cd slicers
           # The build script fetches every upstream itself; no submodules.
