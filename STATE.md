@@ -477,3 +477,36 @@ agent routes cloud commands to the printer link and the deployment has no printe
 agent that keeps upstream's link behaviour while still exposing the cloud entry points.
 
 202 is left on this bundle because it is the only CI artifact that renders correctly.
+
+## 2026-12-08 16:10 - CORRECTION: glBufferSubData and EM_ASM counts were both red herrings
+
+Measured the three bundles side by side instead of reasoning from memory:
+
+| bundle | canvases | wasm has glBufferSubData | js has _glBufferSubData | imports |
+| --- | --- | --- | --- | --- |
+| www (3dc868b) | 37 | **no** | **no** | 251 |
+| www.prev2 (local build) | 37 | yes | yes | - |
+| www.failed (7a1efce) | 2 | **no** | **no** | 251 |
+
+Two corrections to what I wrote earlier today:
+
+1. 'The 37-canvas wasm imports env.glBufferSubData' is FALSE. The 37-canvas CI bundle
+   does not import it and does not define its js export either. Only the old LOCAL build
+   (/opt/b3dwork) had it. I had compared the wrong pair and drawn a rule from it.
+
+2. 'Each MAIN_THREAD_EM_ASM site changes the import set' is unproven. Both the 37-canvas
+   and 2-canvas CI bundles have the same four emscripten_asm_const variants and the same
+   251 imports, item for item - zero differences in the import table.
+
+So neither the GL symbol nor the asm_const signature count distinguishes a working bundle
+from a broken one. What does distinguish them is not in the import table at all: the two
+were compiled from different agent sources, and the difference has to be inside the code
+section or in how the worker executes it.
+
+Practical consequence: the 'keep EM_ASM at 3' rule I committed an hour ago is not
+supported by evidence and should not be cited. The routing change in 0dbdda9 is
+harmless in itself but was justified by a wrong reason.
+
+The only solid fact remains the controlled experiment: upstream agent -> 37 canvases,
+both rewritten agents -> 2 canvases. That is measured, replicated across three builds,
+and does not depend on any of the above.
