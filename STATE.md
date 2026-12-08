@@ -862,3 +862,29 @@ look callable from the page when they are not.
 Consequence for verification: I cannot use Module._b3d_cloud_* as a probe. The honest check
 for the cloud path is the UI - whether the account appears - plus the b3d-wait lines, both
 of which the app produces on its own.
+
+## 2026-12-09 03:50 - first clean screenshot of the web GUI rendering natively
+
+Build 1f74875 (wasm 64456430) deployed to 202, acceptance ALL PASS - 37 canvases,
+9 frames, 0 failed requests, 0 http>=400, 0 page errors.
+
+Screenshot (1600x1000, /opt/b3d/shots/final-1796758826821.png) shows the real Chinese GUI,
+not a shell: menu bar with 文件/校准, the 准备/预览/设备 tab strip, the 模型库 / 最近打开文件
+sidebar, the 欢迎使用Bambu Studio setup dialog with 配置向导 / 开始, 打开项目 and 创建一个新项目
+buttons top-right, and 使用引导 bottom-left.
+
+That answers the rendering question: the wx GUI paints natively in the browser, in Chinese,
+at the layout the desktop shows. It is not a stub and not a grey block.
+
+An account is not visible yet because the app is sitting on the first step of the
+configuration wizard - that is a state question, not a cloud question. The wizard has to be
+walked through before the user menu exists to show anything in.
+
+Cloud path status from the same run, measured from the app's own calls (135 b3d-wait lines):
+request registered, reply received, same map pointer both sides, and found=0 because the
+60 ms waiter has already closed - which is the designed handoff to g_pending_cmd and the
+cache. So the wiring works end to end; what remains unproven is whether the value the UI
+reads back comes from that cache on the next poll.
+
+Next: click 开始 and walk the wizard, then look for the account - that is the only check that
+matters now, since Module._b3d_cloud_* is not callable from page JS (see previous entry).
