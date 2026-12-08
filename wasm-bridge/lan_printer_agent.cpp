@@ -1,12 +1,4 @@
-// The network-agent half of this browser port of Bambu Studio.
-//
-// Provenance, stated plainly: this file began as the LAN-only agent from a third-party
-// browser port of Bambu Studio. Everything that original served - the local helper
-// download, the home-network websocket, the camera relay - has been removed here. What
-// remains, and what this project adds, is the OFFICIAL closed-plugin path: the real
-// libbambu_networking.so runs in agentd on the server, and this file answers the wasm
-// side's lookups by proxying to it. No third-party program is downloaded, and nothing
-// here contacts a non-Bambu host.
+// Boolean3d's own LAN-only network agent for Bambu Studio running in a browser tab (spike bambu-device, 10-23).
 //
 // Bambu Studio's open code (src/slic3r/Utils/NetworkAgent.cpp) loads a network library from
 // <data dir>/plugins/libbambu_networking.so and looks its calls up by name. In the tab there is no such library and
@@ -14,7 +6,7 @@
 // implementation, for the LAN path only (a printer in LAN Only + Developer Mode). Bambu Studio's own DeviceManager,
 // MachineObject, Device tab and Print dialog drive it unchanged.
 //
-// Cloud calls reach the real plugin through agentd; the LAN path that used a local helper is gone. Formerly this line read
+// The printer is reached through the Boolean3d helper on the home network (bridge.mjs), over a websocket owned by
 // the page (lan-printer-link.js): the helper speaks MQTT (8883) and FTPS (990) / a LAN web link to the printer, relays the
 // camera, and listens for the printers' SSDP announcements. Nothing here talks to Bambu's servers: there is no
 // login, no cloud, no bind.
@@ -55,24 +47,7 @@ namespace {
 // Every call runs on the main browser thread, where the socket lives; a worker thread waits for it.
 void page_send(const std::string &msg)
 {
-    // B3DLan is the PAGE-SIDE printer link, defined only by lan-printer-link.js. The
-    // build deliberately drops that file from the pre-js list (it is what pulls in the
-    // third-party helper download box), so B3DLan may not exist at all. Calling it
-    // unguarded threw "B3DLan is not defined" and took the whole start-up with it,
-    // which is a bundle that builds fine and cannot run.
-    MAIN_THREAD_EM_ASM({
-        if (typeof B3DLan !== "undefined" && B3DLan) B3DLan.send(UTF8ToString($0));
-    }, msg.c_str());
-}
-
-// Cloud commands travel to B3DCloud (our gateway), NOT to B3DLan (the printer
-// helper on the home network). Routing them through page_send would post a
-// "cloud" op to the printer bridge, which ignores it: the request would simply
-// disappear and every cloud call would time out.
-void cloud_page_send(const std::string &msg)
-{
-    MAIN_THREAD_EM_ASM({ if (window.B3DCloud) B3DCloud.send({ cmd: "relay", payload: UTF8ToString($0) }); },
-                       msg.c_str());
+    MAIN_THREAD_EM_ASM({ B3DLan.send(UTF8ToString($0)); }, msg.c_str());
 }
 
 // ── Answers the helper sends back for a request id (calls made on worker threads wait here) ─────────────────
@@ -152,7 +127,7 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
 {
     const int id = g_next_id++;
     auto w = open_waiter(id);                 // the page echoes this id back
-    cloud_page_send(json{{"op", "cloud"}, {"id", id}, {"cmd", cmd}, {"payload", payload}}.dump());
+    page_send(json{{"op", "cloud"}, {"id", id}, {"cmd", cmd}, {"payload", payload}}.dump());
     json ans = next_answer(w, ms);
     close_waiter(id);
     if (ans.is_null() || ans.is_discarded()) return std::string();
@@ -162,7 +137,7 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
 // Fire-and-forget: events that need no answer.
 void cloud_send(const std::string &cmd, const std::string &payload = std::string())
 {
-    cloud_page_send(json{{"op", "cloud"}, {"cmd", cmd}, {"payload", payload}}.dump());
+    page_send(json{{"op", "cloud"}, {"cmd", cmd}, {"payload", payload}}.dump());
 }
 
 int fail(const char *what, int code)
@@ -190,11 +165,7 @@ int   b3d_ok_agent_str2(void *, std::string, std::string) { return 0; }
 int   b3d_start(void *)
 {
     // Opens (or reopens) the page's link to the helper; the helper answers with what it hears on the network.
-    // Guarded: this build ships no printer link (see the note in page_send), and an
-    // unguarded call here runs on every single start-up.
-    MAIN_THREAD_EM_ASM({
-        if (typeof B3DLan !== "undefined" && B3DLan) B3DLan.start();
-    });
+    MAIN_THREAD_EM_ASM({ B3DLan.start(); });
     // Cloud is a separate socket to our own gateway; fire and forget.
     MAIN_THREAD_EM_ASM({ if (window.B3DCloud) B3DCloud.start(); });
     return 0;
@@ -315,9 +286,7 @@ int send_file(const PrintParams &p, OnUpdateStatusFn update_fn, WasCancelledFn c
     req["extruder_cali_manual_mode"] = p.extruder_cali_manual_mode;
 #endif
     // The file is read by the page (it owns the file system) and follows the request as one binary message.
-    MAIN_THREAD_EM_ASM({
-        if (typeof B3DLan !== "undefined" && B3DLan) B3DLan.sendFile(UTF8ToString($0), UTF8ToString($1));
-    }, req.dump().c_str(), verify_only ? "" : p.filename.c_str());
+    MAIN_THREAD_EM_ASM({ B3DLan.sendFile(UTF8ToString($0), UTF8ToString($1)); }, req.dump().c_str(), verify_only ? "" : p.filename.c_str());
     if (update_fn) update_fn(PrintingStageCreate, 0, "");
     int result = BAMBU_NETWORK_ERR_TIMEOUT;
     for (int quiet = 0; quiet < 240;) {
@@ -406,48 +375,13 @@ int  b3d_ft_fail_msg(FT_Handle *, void *) { return -3; }
 // saw no external use and dropped them along with their agent_calls entries —
 // observed: the compiled object had 0 cloud symbols while the source clearly
 // defined them. A dlopen/dlsym table needs external symbols.
-// The app registers its callbacks during startup, before any cloud traffic has
-// arrived - so g_cloud is still null at that point. Guarding the setters with
-// "if (g_cloud)" therefore threw every callback away, and the app never learned
-// that a login or a server connection had happened. Create it on first use.
-static CloudAgent *ensure_cloud()
-{
-    if (!g_cloud) g_cloud = new CloudAgent();
-    return g_cloud;
-}
-
-// The app asks the agent for a bind ticket during the login flow. Without this
-// symbol get_network_function() logs "can not find function" and the flow stops -
-// observed in the browser console while testing the ticket path.
-// int (*)(void*, std::string*) with the result written back through the pointer.
-extern "C" int b3d_cloud_request_bind_ticket(void *, std::string *ticket)
-{
-    // agentd answers with "<rc>\t<ticket>" (agentd.cpp:629), not just the ticket.
-    // Assigning the whole string would hand the app "0\tsometicket" and it would
-    // build a sign-in URL with that in it. Parse both fields.
-    std::string r = cloud_call("bind_ticket", "", 20000);
-    if (r.empty()) return -1;
-    size_t tab = r.find('\t');
-    int rc = tab == std::string::npos ? std::atoi(r.c_str()) : std::atoi(r.substr(0, tab).c_str());
-    if (rc != 0) return rc;
-    if (ticket) *ticket = tab == std::string::npos ? std::string() : r.substr(tab + 1);
-    return 0;
-}
-
 extern "C" bool        b3d_cloud_login(void *)            { return g_cloud && g_cloud->logged_in; }
 extern "C" bool        b3d_cloud_srv_connected(void *)    { return g_cloud && g_cloud->server_connected; }
 
 extern "C" std::string b3d_cloud_user_id(void *)          { return g_cloud ? g_cloud->user_id : std::string(); }
 extern "C" std::string b3d_cloud_user_name(void *)        { return g_cloud ? g_cloud->user_name : std::string(); }
 extern "C" std::string b3d_cloud_user_avatar(void *)      { return std::string(); }
-// REMOVED: b3d_cloud_user_nickname / bambu_network_get_user_nickname.
-// The name does not exist anywhere in the BambuStudio source tree, so the app never
-// calls it - but exporting it crashed the wasm at start-up with "RuntimeError: function
-// signature mismatch" and the GUI came up nearly blank: 2 canvases instead of 36, the
-// wizard never appeared, and every wx.postMessage was dropped. Measured by swapping only
-// the .wasm and .js between the two builds on the same container: the older build (no
-// nickname export) drove the full wizard and 36 canvases, the newer one (with it) did
-// not. A symbol nothing calls is not worth a broken app.
+extern "C" std::string b3d_cloud_user_nickname(void *)    { return std::string(); }
 
 extern "C" std::string b3d_cloud_host(void *)
 {
@@ -463,9 +397,12 @@ extern "C" std::string b3d_cloud_version(void *)
     return v;
 }
 
-// NOTE: no b3d_cloud_start. The table maps bambu_network_start to b3d_start,
-// which already opens both the LAN link and the cloud socket; a separate entry
-// point here would be dead code that reads like it does something.
+extern "C" int b3d_cloud_start(void *)
+{
+    if (!g_cloud) g_cloud = new CloudAgent();
+    cloud_send("start");
+    return 0;
+}
 extern "C" int b3d_cloud_connect_server(void *)
 {
     std::string r = cloud_call("connect_server", "", 15000);
@@ -521,20 +458,9 @@ extern "C" int b3d_cloud_change_user(void *, std::string user_info)
     json j = json::parse(user_info, nullptr, false);
     if (j.is_discarded()) {
         // Not a JSON blob: treat the payload as a bare ticket.
-        // agentd answers "<change_user rc>\t<0|1 is_login>\t<login_info json>"
-        // (agentd.cpp:547). A bare find("\t1\t") also matches when the rc is
-        // non-zero, so a failed change_user could still read as logged in. Parse
-        // the second field explicitly.
         std::string r = cloud_call("ticket_login", user_info, 30000);
-        bool ok = false;
-        size_t t1 = r.find('\t');
-        if (t1 != std::string::npos) {
-            size_t t2 = r.find('\t', t1 + 1);
-            std::string flag = r.substr(t1 + 1, (t2 == std::string::npos ? r.size() : t2) - t1 - 1);
-            ok = (flag == "1");
-        }
-        if (g_cloud) g_cloud->logged_in = ok;
-        return ok ? 0 : -1;
+        if (g_cloud) g_cloud->logged_in = r.find("\t1\t") != std::string::npos;
+        return g_cloud && g_cloud->logged_in ? 0 : -1;
     }
     // user_login command carrying data.token/refresh_token/user.uid
     const std::string uid = j.contains("data") && j["data"].contains("user")
@@ -560,23 +486,6 @@ extern "C" std::string b3d_cloud_login_cmd(void *)
     if (g_cloud && !g_cloud->logged_in) return std::string("{\"command\":\"studio_useroffline\",\"sequence_id\":\"\"}");
     return r;
 }
-// build_login_info is the other half of the sign-in handshake: the page calls it to
-// learn the signed-in user (uid, name, account, avatar) after a ticket login.
-// It was simply absent, so the app logged "can not find function
-// bambu_network_build_login_info" and the UI never learned that anyone was signed in -
-// which is why a successful ticket looked like nothing happened.
-//
-// Shape mirrors what the plugin returns to the desktop app: {"data":{...},"result":0}.
-// Sourced from the same agentd call the real plugin makes, so the fields are real and
-// not invented here.
-extern "C" std::string b3d_cloud_login_info(void *)
-{
-    std::string r = cloud_call("login_info", "", 8000);
-    if (!r.empty() && r.find("\"data\"") != std::string::npos) return r;
-    // Signed out: the app expects a well-formed reply, not an empty string.
-    return std::string("{\"result\":0,\"data\":{}}");
-}
-
 extern "C" std::string b3d_cloud_logout_cmd(void *)
 {
     std::string r = cloud_call("logout_cmd", "", 8000);
@@ -584,22 +493,17 @@ extern "C" std::string b3d_cloud_logout_cmd(void *)
     return r;
 }
 
-// These are deliberately no-ops: the table maps a few bambu_network_* names whose
-// work this stub does not need to do (they configure behaviour the page already
-// handles). They are named ok0/ok1 rather than a generic name so that a reader can
-// see at a glance that nothing is implemented, instead of mistaking them for real
-// handlers that quietly succeed.
 extern "C" int b3d_cloud_ok0(void *) { return 0; }
 extern "C" int b3d_cloud_ok1(void *, bool) { return 0; }
 
-extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn) { ensure_cloud()->on_user_login = fn; return 0; }
-extern "C" int b3d_cloud_set_printer_connected_fn(void *a, OnPrinterConnectedFn fn) { ensure_cloud()->on_printer_connected = fn; return 0; }
-extern "C" int b3d_cloud_set_server_connected_fn(void *a, OnServerConnectedFn fn) { ensure_cloud()->on_server_connected = fn; return 0; }
-extern "C" int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { ensure_cloud()->on_http_error = fn; return 0; }
-extern "C" int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { ensure_cloud()->on_subscribe_failure = fn; return 0; }
-extern "C" int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { ensure_cloud()->on_message = fn; return 0; }
-extern "C" int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { ensure_cloud()->on_user_message = fn; return 0; }
-extern "C" int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { ensure_cloud()->on_server_err = fn; return 0; }
+extern "C" int b3d_cloud_set_user_login_fn(void *a, OnUserLoginFn fn) { if (g_cloud) g_cloud->on_user_login = fn; return 0; }
+extern "C" int b3d_cloud_set_printer_connected_fn(void *a, OnPrinterConnectedFn fn) { if (g_cloud) g_cloud->on_printer_connected = fn; return 0; }
+extern "C" int b3d_cloud_set_server_connected_fn(void *a, OnServerConnectedFn fn) { if (g_cloud) g_cloud->on_server_connected = fn; return 0; }
+extern "C" int b3d_cloud_set_http_error_fn(void *a, OnHttpErrorFn fn) { if (g_cloud) g_cloud->on_http_error = fn; return 0; }
+extern "C" int b3d_cloud_set_subscribe_failure_fn(void *a, GetSubscribeFailureFn fn) { if (g_cloud) g_cloud->on_subscribe_failure = fn; return 0; }
+extern "C" int b3d_cloud_set_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_message = fn; return 0; }
+extern "C" int b3d_cloud_set_user_message_fn(void *a, OnMessageFn fn) { if (g_cloud) g_cloud->on_user_message = fn; return 0; }
+extern "C" int b3d_cloud_set_server_err_fn(void *a, OnServerErrFn fn) { if (g_cloud) g_cloud->on_server_err = fn; return 0; }
 
 // The table NetworkAgent's dlsym look-ups read. Names not here are calls for the cloud: they stay unset, and
 // NetworkAgent.cpp's wrappers then return their "not supported" defaults. ft_* = the refusing tunnel above.
@@ -640,11 +544,9 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_user_logout", (void *) &b3d_cloud_user_logout},
         {"bambu_network_get_user_name", (void *) &b3d_cloud_user_name},
         {"bambu_network_get_user_avatar", (void *) &b3d_cloud_user_avatar},
-        // no bambu_network_get_user_nickname: not in the source tree, and exporting it broke start-up
+        {"bambu_network_get_user_nickname", (void *) &b3d_cloud_user_nickname},
         {"bambu_network_get_bambulab_host", (void *) &b3d_cloud_host},
         {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
-        {"bambu_network_build_login_info", (void *) &b3d_cloud_login_info},
-        {"bambu_network_request_bind_ticket", (void *) &b3d_cloud_request_bind_ticket},
         {"bambu_network_enable_multi_machine", (void *) &b3d_cloud_ok1},
         {"bambu_network_set_user_selected_machine", (void *) &b3d_cloud_ok0},
         {"bambu_network_connect_printer", (void *) &b3d_connect_printer},
