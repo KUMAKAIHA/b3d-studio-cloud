@@ -131,6 +131,18 @@ std::map<int, std::string>    g_pending_cmd;
 
 std::string cloud_call(const std::string &cmd, const std::string &payload, int ms = 20000)
 {
+    // Answer from the cache when we already know the value, and refresh in the
+    // background. This is the difference between a UI that shows an account and one that
+    // shows 登录/注册: the caller is on pthread-1, which is also the thread that has to
+    // process the reply, so it can never wait for one. Reading the cache first means the
+    // second and every later poll returns what the previous round learned.
+    bool have = false;
+    std::string cached;
+    {
+        std::lock_guard<std::mutex> cl(g_cache_m);
+        auto it = g_cloud_cache.find(cmd);
+        if (it != g_cloud_cache.end()) { have = true; cached = it->second; }
+    }
     const int id = g_next_id++;
     auto w = open_waiter(id, cmd);
     {
@@ -171,9 +183,12 @@ std::string cloud_call(const std::string &cmd, const std::string &payload, int m
     // enough that pthread-1 gets back to draining its message queue. 60 ms was chosen
     // because the measured round trip on this box is single-digit milliseconds; anything
     // that has not arrived by then is not going to arrive before we must return.
-    json ans = next_answer(w, 60);
+    // With a cached value in hand, return it now and let the reply refresh it. Without
+    // one, wait the short slice in case this is the very first call for this command.
+    json ans = next_answer(w, have ? 5 : 60);
     close_waiter(id);
     if (ans.is_null() || ans.is_discarded()) {
+        if (have) return cached;
         std::lock_guard<std::mutex> l(g_cache_m);
         auto it = g_cloud_cache.find(cmd);
         return it == g_cloud_cache.end() ? std::string() : it->second;
@@ -646,6 +661,14 @@ EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
         if (m.contains("payload") && m["payload"].is_string()) {
             std::lock_guard<std::mutex> cl(g_cache_m);
             auto it = g_pending_cmd.find(rid);
+            // Diagnostic: whether the id was still known, and what the cache now holds.
+            // Without this, "the reply arrived but the UI still says logged out" cannot be
+            // told apart from "the reply never made it into the cache".
+            emscripten_log(EM_LOG_CONSOLE, "b3d-cache: id=%d pending_hit=%d key=%s value=%s size=%zu",
+                           rid, it != g_pending_cmd.end() ? 1 : 0,
+                           it != g_pending_cmd.end() ? it->second.c_str() : "-",
+                           m["payload"].get<std::string>().substr(0, 24).c_str(),
+                           g_cloud_cache.size());
             if (it != g_pending_cmd.end()) {
                 g_cloud_cache[it->second] = m["payload"].get<std::string>();
                 g_pending_cmd.erase(it);
