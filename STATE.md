@@ -2066,3 +2066,31 @@ is not a fair simulation of a network blip.
 Also worth recording as a real (if minor) operational gap: agentd does not self-restart. Nothing
 supervises it, so if it dies the deployment stays up-looking (container healthy per its own
 check) but with no cloud path until something restarts the container.
+## 2026-12-10 03:10 - agentd is supervised now, and it self-heals in 2 s
+
+The operational gap from last cycle is closed. Root cause: entrypoint.sh started agentd once
+with '&' and never collected its pid - the 'wait -n' set at the bottom covers admin, gateway,
+login and nginx only - so agentd could die without the container noticing. Measured consequence:
+0 agentd processes, healthz still 200 from nginx, every cloud call hanging until a manual
+restart.
+
+Now a restart loop with capped exponential backoff (1s doubling to 30s), with two details that
+are easy to get wrong:
+
+    rm -f /run/b3d/agentd.sock      before every start, or bind() hits EADDRINUSE on the stale
+                                    socket and the supervisor spins in a crash loop
+    APID=$!                         now the loop's subshell, not the daemon, so the existing
+                                    teardown still works and nothing is orphaned
+
+Verified by signalling only the agentd parent (the fair version of last cycle's too-blunt pkill):
+
+    before       agentd procs 1
+    kill -TERM   03:01:09
+    t=2s         agentd procs 1, healthz 200
+    log          agentd exited (rc=143); restarting in 1s
+    new pid      109, elapsed 10s
+    exit events  1 total (mine) - no crash loop
+    acceptance   ALL PASS, 37 canvases, httpErr empty
+
+In the same pass, last cycle's open question resolves: reconnection was never broken, it was
+never reachable. The socket retry was always there; the backend was simply gone.
