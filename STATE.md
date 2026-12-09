@@ -1466,3 +1466,43 @@ Two practical notes:
 Also re-restarted the container to clear the 10-session cap, and confirmed with a script file that
 the nginx settings survive it: limit_conn 200 x4, avatar route x1, rate 300r/s x1. The 'x0' I saw
 first was the nested-quoting mistake again, not a lost config - fourth time today.
+## 2026-12-09 14:40 - finished the wizard; found the real gap behind 未检测到Bambu网络插件
+
+Walked the wizard to the end with trusted mouse events and recorded each frame transition:
+
+    click 开始        guide/1  -> guide/11   (请选择登录区域)
+    click 中国内地   -> (selection marked)
+    click 下一步      guide/11 -> guide/12/index.html?region=China
+    click 下一步      guide/12 -> guide/21
+    click 下一步      guide/21 -> guide/23/index.html?wizard=1
+    click 结束        wizard closes, canvases 37 -> 38
+
+Step 21 was 选择材料 and is worth recording because it proves the profile data is really there:
+103 matching filaments, filters 材料类型 20/20, 打印机 16/16, 供应商 6/6, and PLA alone lists 34
+entries (Bambu PLA Basic/Pure/Tough/Silk/CF/Metal, Generic PLA, ...) with the correct tick states.
+
+Then the app put up a dialog: 未检测到Bambu网络插件. Traced it - the string is not in the wasm,
+it comes from the HMS dictionary, so the app is reporting a real detection result. The console
+says exactly which lookups failed:
+
+    can not find function bambu_network_start_subscribe
+    can not find function bambu_network_stop_subscribe
+    can not find function bambu_network_add_subscribe
+    can not find function bambu_network_del_subscribe
+    can not find function bambu_network_enable_multi_machine
+    can not find function bambu_network_send_message
+    can not find function bambu_network_user_logout
+    can not find function bambu_network_get_user_name
+
+Six of those are cloud subscription calls the device page needs; agentd already implements all of
+them (handlers at agentd.cpp:632-648, plugin bindings at :333-342). What is missing is the wasm
+side - the dlsym table simply does not map them, so the app concludes the plugin is not there.
+
+So this is a genuine functional gap, not a cosmetic warning: without start_subscribe the device
+page cannot show printers.
+
+It is also not a five-minute fix. bambu_networking.hpp defines GetSubscribeFailureFn but no
+typedef for start_subscribe/stop_subscribe/add_subscribe/del_subscribe/send_message, so their
+exact signatures are not available here - and guessing an ABI is precisely what has broken this
+build before. The next step is to read NetworkAgent.hpp's typedefs for those six, then map them
+to cloud_send/cloud_call. user_logout stays deliberately unmapped (it ended the seeded session).
