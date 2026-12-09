@@ -1506,3 +1506,30 @@ typedef for start_subscribe/stop_subscribe/add_subscribe/del_subscribe/send_mess
 exact signatures are not available here - and guessing an ABI is precisely what has broken this
 build before. The next step is to read NetworkAgent.hpp's typedefs for those six, then map them
 to cloud_send/cloud_call. user_logout stays deliberately unmapped (it ended the seeded session).
+## 2026-12-09 15:40 - the subscription mappings needed one more piece in agentd
+
+While the wasm build for b0216fe was running, checked the new mappings for consistency, and found
+that bambu_network_get_user_name pointed at a command agentd did not serve:
+
+    AgentApi had   FnRetStr get_user_name = nullptr;        (declared)
+    BIND list      did not bind it
+    dispatch       had no 'user_name' command
+
+so b3d_cloud_user_name would have reached agentd and come back an error. Two lines fixed it, both
+copied from their neighbours: BIND(get_user_name, "bambu_network_get_user_name") beside get_user_id
+at :327, and a user_name handler beside the existing user_id one at :513.
+
+That is 49f9a1a. docker.yml noticed agentd/** changed and started its own run, so two builds are in
+flight:
+
+    wasm   b0216fe   the seven subscription mappings
+    docker 49f9a1a   the get_user_name binding
+
+Both are needed before the device page can work, and they will have to be deployed together - the
+wasm without the agentd change would still fail at user_name, and the agentd change without the
+wasm mapping would never be called.
+
+Also re-checked the std::string exports: user_id, host, version, login_cmd, login_info and user_name
+all return std::string and all are in EXPORTED_FUNCTIONS, which is fine as long as nothing calls
+them from page JS - and nothing does, they are dlsym entries. That was established earlier: calling
+them from Module._b3d_cloud_* kills the page, while the app calling them through the table works.
