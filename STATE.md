@@ -1230,3 +1230,34 @@ stubbed, which would prove less than it appears to.
 
 Confirmed present and wired: wxpage_fd_pick appears once in bambustudio.js and once in the
 wasm, and wxFileDialog::ShowModal is implemented in filedlg.cpp (with wxDirDialog alongside).
+
+## 2026-12-09 11:10 - correcting yesterday's conclusion: no extra gesture is needed
+
+Yesterday I wrote that opening a model 'requires a real gesture from a real input device' and
+called it the browser's security model. That conclusion was wrong, and the runtime says so:
+
+    hasActivationOk : function
+    userActivation  : object
+    isActive        : true      <- live user activation right now
+    hasBeenActive   : true
+    customClick     : false     <- upstream did not replace input.click
+    activationOk()  : true      <- returns true at runtime
+
+page-bridge-web.js opens the picker immediately when `customClick || wxPageWeb.activationOk()`;
+only when activation is missing does it defer to the next pointerdown/keydown. With
+activationOk() true the click happens at once. So the behaviour a user sees is the same as the
+desktop's: press 打开项目, the dialog opens. The R16 deferral is a fallback, not the normal path.
+
+What is actually true, and narrower: the picker cannot be *driven from a test*. Two reasons,
+both confirmed:
+- the <input type=file> is created and removed inside one call, so it is never queryable
+- wxpage_fd_pick is an internal emscripten library function; Module.wxpage_fd_pick is undefined,
+  so it cannot be invoked from page JS either
+
+A test can replace HTMLInputElement.prototype.click (the port documents that case as valid and
+activation-free), but that only helps if something in the page calls click - and the only caller
+is inside the wasm.
+
+So the honest statement is: the feature is correct for users, and not automatable from outside.
+That is a testing limit, not a product limit. Worth separating, because the earlier phrasing made
+a working feature sound broken.
