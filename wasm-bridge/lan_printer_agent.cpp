@@ -269,6 +269,25 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Identity strings ──
+// NetworkAgent.hpp:51-52,63 - all three return a bare std::string, so these are thinner than the
+// out-parameter calls: the whole reply IS the value.
+extern "C" std::string b3d_cloud_user_avatar(void *a)
+{
+    (void) a;
+    return cloud_call("user_avatar", "", 15000);
+}
+extern "C" std::string b3d_cloud_user_nickname(void *a)
+{
+    (void) a;
+    return cloud_call("user_nickname", "", 15000);
+}
+extern "C" std::string b3d_cloud_user_selected_machine(void *a)
+{
+    (void) a;
+    return cloud_call("selected_machine", "", 15000);
+}
+
 // ── Device pairing and account identity ──
 // agentd owns these commands; the wasm side just marshals. Signatures from NetworkAgent.hpp
 // (:60 bind, :61 unbind, :103 get_user_info) - the same header the agentd side was written from.
@@ -726,6 +745,9 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_user_avatar", (void *) &b3d_cloud_user_avatar},
+        {"bambu_network_get_user_nickanme", (void *) &b3d_cloud_user_nickname},
+        {"bambu_network_get_user_selected_machine", (void *) &b3d_cloud_user_selected_machine},
         {"bambu_network_bind", (void *) &b3d_cloud_bind},
         {"bambu_network_unbind", (void *) &b3d_cloud_unbind},
         {"bambu_network_get_user_info", (void *) &b3d_cloud_get_user_info},
