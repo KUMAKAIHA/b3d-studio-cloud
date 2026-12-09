@@ -1335,3 +1335,26 @@ Two things worth stating plainly:
   the box with ~14 GB spare, so memory is not a constraint here at all.
 - the number is flat after load (133.1 -> 133.2), which is the more useful half of the result:
   it means loading a GUI does not start a slow climb that would matter after many sessions.
+
+## 2026-12-09 12:20 - correcting the memory number: 110 MB real, 451 MB reclaimable cache
+
+Docker stats reported 561 MB a few minutes after the 133 MB reading, which looked like a leak.
+It is not. The cgroup breakdown:
+
+    anon           115,970,048   = 110.6 MB   actual process memory
+    file           473,538,560   = 451.6 MB   page cache, reclaimable
+    kernel           7,200,768   =   6.9 MB
+    kernel_stack       770,048
+    pagetables       2,494,464
+
+docker stats adds anon and file, so the 56x jump is the page cache from reading the 369 MB
+bambustudio.data off disk - it is reclaimable and is not pressure. `anon` is 110.6 MB, which
+matches the 117.8 idle / 133 with a GUI measured earlier.
+
+Also confirmed the process list is flat: one agentd parent, one node each for admin/gateway/
+login, nginx master plus six workers - no accumulation of children after dozens of browser
+sessions.
+
+So the earlier conclusion stands and the scary number was a reporting artefact. The right figure
+to quote for the low-memory requirement is anon ~110 MB idle, ~125 MB with a GUI loaded, plus up
+to ~450 MB of page cache that the kernel will drop under pressure.
