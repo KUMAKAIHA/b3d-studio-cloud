@@ -1690,3 +1690,36 @@ show what kind of work each needs:
 start_print being absent is worth stating plainly: cloud printing from the web build is not wired
 yet. Everything up to it (login, profiles, device listing, print info, tasks) is what these two
 cycles built.
+
+## 2026-12-09 22:10 - the seed's token has expired; local login state outlives it
+
+The 23-export build is deployed and all six new functions resolve, but querying the cloud through
+them exposes a distinction that matters:
+
+    server_connected : 0                    not connected to the cloud
+    login_info       : returns KUMAKAIHA     local, from the seed
+                     : and the avatar path
+    print_info       : rc=-11 401 {"code":4,"error":"请登录账号!"}
+    user_tasks       : rc=-1, empty
+
+connect_server returns 0 and server_connected stays 0 - so the plugin cannot re-establish the
+session by itself. The seed file is the reason:
+
+    /var/lib/b3d/preseed/BambuNetworkEngine.conf   768 bytes, encrypted
+    mtime 2026-12-07 18:19 - two days old
+
+agentd's log also shows the seeding itself is unreliable: 'session 68 seeded ... (rc=-1)' next to
+'session 69 seeded ... (rc=0)'.
+
+So the picture is consistent: is_login and login_info read what the seed recorded locally and keep
+answering, while anything that actually calls Bambu's cloud API gets 401 because the access token
+in that seed has expired. Nothing in the bridge can fix that - the token has to be refreshed with a
+real sign-in.
+
+This also answers a question two cycles of mapping could not: the functions were reachable but
+returned empty or error, and the reason was never the mapping - it was that the credential behind
+them was stale. A fresh seed export from a signed-in desktop install, or a ticket login, is what
+unblocks print_info / user_tasks / the device list.
+
+For the record: this does not invalidate the mapping work. The six functions are proven reachable
+(console no longer lists them); what they return depends on a live session.
