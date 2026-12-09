@@ -593,10 +593,22 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                     from_plugin = crash_isolated([&] { return api.build_login_info(agent); }, &ok);
                     if (!ok) from_plugin.clear();
                 }
+                // The payload carries an avatar URL on public-cdn.bblmw.cn. Rewrite it to
+                // the same path on this host: the browser's request to the CDN comes back
+                // 404 (referer checking, measured) and a third-party fetch is not something
+                // this deployment should make anyway. nginx serves /b3d-avatar/ by proxying
+                // the CDN server-side, so the picture stays real and the page stays local.
+                auto localise_avatar = [](std::string s) {
+                    static const std::string kCdn  = "https://public-cdn.bblmw.cn/";
+                    static const std::string kLocal = "/b3d-avatar/";
+                    for (size_t p = s.find(kCdn); p != std::string::npos; p = s.find(kCdn, p + kLocal.size()))
+                        s.replace(p, kCdn.size(), kLocal);
+                    return s;
+                };
                 if (!from_plugin.empty() && from_plugin.find("\"data\"") != std::string::npos) {
-                    send_ok(id, from_plugin);
+                    send_ok(id, localise_avatar(from_plugin));
                 } else if (!g_login_info.empty()) {
-                    send_ok(id, g_login_info);
+                    send_ok(id, localise_avatar(g_login_info));
                 } else {
                     // Signed out: a well-formed reply, never an error - the page treats a
                     // malformed reply as "no user" and shows the sign-in screen.
