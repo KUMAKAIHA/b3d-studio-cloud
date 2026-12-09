@@ -324,6 +324,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(build_login_cmd,         "bambu_network_build_login_cmd");
     BIND(build_logout_cmd,        "bambu_network_build_logout_cmd");
     BIND(get_user_id,             "bambu_network_get_user_id");
+    BIND(get_user_name,           "bambu_network_get_user_name");
     BIND(get_bambulab_host,       "bambu_network_get_bambulab_host");
     BIND(change_user,             "bambu_network_change_user");
     BIND(user_logout,             "bambu_network_user_logout");
@@ -509,6 +510,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
             else if (cmd == "is_login")     send_ok(id, api.is_user_login ? (api.is_user_login(agent) ? "1" : "0") : "0");
             else if (cmd == "host")         send_ok(id, api.get_bambulab_host ? api.get_bambulab_host(agent) : "");
             else if (cmd == "user_id")      send_ok(id, api.get_user_id ? api.get_user_id(agent) : "");
+            else if (cmd == "user_name")    send_ok(id, api.get_user_name ? api.get_user_name(agent) : "");
             else if (cmd == "server_connected")
                 send_ok(id, api.is_server_connected ? (api.is_server_connected(agent) ? "1" : "0") : "0");
             else if (cmd == "connect_server")
