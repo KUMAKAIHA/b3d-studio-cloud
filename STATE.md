@@ -2094,3 +2094,29 @@ Verified by signalling only the agentd parent (the fair version of last cycle's 
 
 In the same pass, last cycle's open question resolves: reconnection was never broken, it was
 never reachable. The socket retry was always there; the backend was simply gone.
+
+## 2026-12-10 03:40 - the image itself now carries both fixes, which is what 211 needs
+
+Checked whether the supervision and the agentd work were baked into the image or only living on
+this host's bind mounts. The distinction decides whether a fresh machine works out of the box:
+
+    old images on 202 (2 days old)
+      b3d-admin-test:latest                    supervision 0
+      ghcr.io/.../b3d-studio-cloud:latest      supervision 0
+
+    after pulling the image built from ec320d7
+      supervision 1
+      /usr/local/bin/b3d-agentd  265,280 bytes  (seeding fix + login_cmd avatar localisation)
+
+So the current deployment only worked because /root/b3d-entrypoint and /opt/b3d/adm/b3d-agentd-new
+are mounted over the image's own copies. That is fine for 202, where I keep them patched by hand,
+but a fresh host that pulls latest gets everything on its own now - which is exactly the property
+211 needs.
+
+Dockerfile:76 already did 'COPY deploy/entrypoint.sh /usr/local/bin/b3d-entrypoint', so the
+mechanism was there; the images on disk were simply older than the commit. Pulling refreshed them.
+
+Worth stating for the 211 step: pull the tag, do not reuse a stale local image, and verify the two
+strings before starting the container - 'grep -c Supervision /usr/local/bin/b3d-entrypoint' and
+the agentd size. Both are one-liners and both catch the failure mode where the container looks
+healthy while running code from two days ago.
