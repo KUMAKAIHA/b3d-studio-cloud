@@ -269,6 +269,32 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Bind status and printer rename ──
+// agentd names these commands differently from the plugin symbols: query_bind / rename_printer.
+// Protocols read from the handlers (agentd.cpp:734-744), signatures from the typedefs at :90-91.
+extern "C" int b3d_cloud_query_bind_status(void *a, std::vector<std::string> dev_ids,
+                                            unsigned *http_code, std::string *body)
+{
+    (void) a;
+    std::string joined;
+    for (size_t i = 0; i < dev_ids.size(); i++) { if (i) joined += ','; joined += dev_ids[i]; }
+    // agentd wraps the list as a single payload element: {payload}
+    std::string r = cloud_call("query_bind", joined, 20000);
+    if (r.empty()) return -1;
+    size_t t1 = r.find('\t');
+    if (t1 == std::string::npos) return atoi(r.c_str());
+    size_t t2 = r.find('\t', t1 + 1);
+    int rc = atoi(r.substr(0, t1).c_str());
+    if (http_code) *http_code = (unsigned) atoi(r.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1).c_str());
+    if (body && t2 != std::string::npos) *body = r.substr(t2 + 1);
+    return rc;
+}
+extern "C" int b3d_cloud_modify_printer_name(void *a, std::string dev_id, std::string name)
+{
+    (void) a;
+    return atoi(cloud_call("rename_printer", dev_id + "\t" + name, 20000).c_str());
+}
+
 // ── Cloud data the device page reads back ──
 // These three have out-parameters, and agentd already answers all of them: print_info returns
 // rc \t code \t body, user_tasks returns rc \t code \t body, ping_bind returns rc. Signatures
@@ -299,6 +325,16 @@ extern "C" int b3d_cloud_user_tasks(void *a, TaskQueryParams q, std::string *bod
     size_t t2 = r.find('\t', t1 + 1);
     if (body && t2 != std::string::npos) *body = r.substr(t2 + 1);
     return atoi(r.substr(0, t1).c_str());
+}
+extern "C" int b3d_cloud_task_plate_index(void *a, std::string task_id, int *index)
+{
+    (void) a;
+    std::string r = cloud_call("task_plate_index", task_id, 15000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (index) *index = atoi(r.substr(t + 1).c_str());
+    return atoi(r.substr(0, t).c_str());
 }
 extern "C" int b3d_cloud_ping_bind(void *a, std::string dev_id)
 {
@@ -652,6 +688,9 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_query_bind_status", (void *) &b3d_cloud_query_bind_status},
+        {"bambu_network_modify_printer_name", (void *) &b3d_cloud_modify_printer_name},
+        {"bambu_network_get_task_plate_index", (void *) &b3d_cloud_task_plate_index},
         // bambu_network_user_logout is deliberately NOT listed.
         //
         // Nothing in the app source calls it; it is reached only through this dlsym table.

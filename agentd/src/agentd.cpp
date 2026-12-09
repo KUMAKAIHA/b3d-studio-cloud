@@ -737,6 +737,11 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                        ? api.query_bind_status(agent, {payload}, &code, &body) : -1;
                 send_ok(id, std::to_string(rc) + "\t" + std::to_string(code) + "\t" + body);
             }
+            else if (cmd == "task_plate_index") {
+                int idx = -1;
+                int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
+                send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
             else if (cmd == "rename_printer") {
                 auto p = proto::split(payload, '\t', 2);
                 int rc = (p.size() == 2 && api.modify_printer_name)
