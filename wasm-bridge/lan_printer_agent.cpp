@@ -576,6 +576,14 @@ int send_file(const PrintParams &p, OnUpdateStatusFn update_fn, WasCancelledFn c
     close_waiter(id);
     return result;
 }
+// Cloud print. Same shape as start_local_print_with_record - NetworkAgent.hpp:65 and :68 are
+// byte-identical parameter lists - so this reuses send_file exactly as the local path does.
+// The plugin exports bambu_network_start_print (verified with dlopen/dlsym: FOUND; nm shows
+// nothing because the symbols are hidden), so the target exists.
+int b3d_start_print(void *, PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn)
+{
+    return send_file(params, update_fn, cancel_fn, true, false);
+}
 int b3d_start_local_print(void *, PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     return send_file(params, update_fn, cancel_fn, true, false);
@@ -705,6 +713,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_is_server_connected", (void *) &b3d_cloud_srv_connected},
         {"bambu_network_get_bambulab_host", (void *) &b3d_cloud_host},
         {"bambu_network_bind_detect", (void *) &b3d_bind_detect},
+        {"bambu_network_start_print", (void *) &b3d_start_print},
         {"bambu_network_start_local_print", (void *) &b3d_start_local_print},
         {"bambu_network_start_local_print_with_record", (void *) &b3d_start_local_print_with_record},
         {"bambu_network_start_send_gcode_to_sdcard", (void *) &b3d_start_send_gcode_to_sdcard},
