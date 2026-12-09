@@ -2263,3 +2263,34 @@ and the commands answered immediately.
 Consequence for the supervisor added yesterday: it restarts the process, but the process re-execs
 the same stale inode. An agentd swap needs a container restart, not just a supervisor cycle. And
 the verification has to be md5, not stat or ls.
+## 2026-12-10 06:40 - the wasm mount does not have the inode trap, and the image is in sync
+
+Checked whether yesterday's file-mount trap also affects the site bundle. It does not, and the
+reason is structural rather than lucky:
+
+    /usr/local/bin/b3d-agentd   FILE mount   -> mv on the host leaves the container on the old inode
+    /opt/b3d/www                DIR mount    -> contents are re-read, so a swap is visible at once
+
+Confirmed by comparing checksums across the boundary:
+
+    host      /opt/b3d/adm/www/bambustudio.wasm  b39ec69e7934a2ab
+    container /opt/b3d/www/bambustudio.wasm      b39ec69e7934a2ab   identical
+
+live bundle: 64,467,365 bytes, 23 b3d_cloud_ symbols, start_print present. So the www swap
+procedure was never at risk - only the single-file agentd mount was.
+
+Then verified the delivery chain end to end for the newest agentd. docker 34bb8fc built successfully
+and the pulled image contains:
+
+    agentd md5    60d4b61ac7cb4b73    - identical to what 202 runs
+    unbind        1
+    user_info     1
+    wasm          23 cloud symbols
+
+So repository, image and the live host agree on all three artefacts. That is the first time all
+three have lined up since the cloud work started, and it is the state a 211 deploy should be cut
+from.
+
+Standing question for 211 remains unchanged and not mine to answer: its bundle arrives from
+172.16.0.1:8903, so upgrading it means changing what that host serves, plus a decision about
+touching a live 8-container box.
