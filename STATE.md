@@ -1195,3 +1195,38 @@ not been exercised is an actual slice, and that needs a model: there is no .3mf 
 box, and making one would not prove anything the desktop would not also prove.
 
 Also checked and not a problem: 5.4 GB free on /, enough for slicing temp files.
+## 2026-12-09 10:40 - how files are opened: a gesture-gated picker, not a DOM input
+
+Tried to load a model automatically and found no <input type=file> in the DOM. That is not a
+missing feature - it is the design, and it is worth writing down because it decides what a
+test can and cannot do.
+
+owx/src/wasm/filedlg.cpp:
+
+    char *wxWasmPickFiles(const char *accept, int multiple, const char *dir)
+        __asm__("wxpage_fd_pick");
+
+    // The browser's file picker; picked files are copied into dir.
+    // awaits the picker while this thread blocks: only call it from main's chain
+
+And the page side, browser-port/shared/js/page-bridge-web.js:511-518:
+
+    wxpage_fd_pick__async: 'auto', wxpage_fd_pick__proxy: 'sync',
+    wxpage_fd_pick: async function (acceptPtr, multiple, dirPtr) {
+        var input = document.createElement('input'); ...
+
+Two consequences:
+1. The input element is created at pick time and discarded after, so a DOM query will never
+   find it - which is why setInputFiles on 'input[type=file]' had nothing to attach to.
+2. R16: the picker waits for a TRUSTED gesture. wxPageWeb.ensure() records
+   pointerdown/mousedown/keydown in the capture phase and only runs the waiter when
+   e.isTrusted. A synthetic click cannot satisfy that.
+
+So opening a model in this build requires a real gesture from a real input device. That is the
+browser's security model working as intended, not a defect in the port. It also means an
+automated end-to-end load-and-slice is out of reach for Playwright by construction - the
+honest check is the manual one, or a test that drives the same code path with the picker
+stubbed, which would prove less than it appears to.
+
+Confirmed present and wired: wxpage_fd_pick appears once in bambustudio.js and once in the
+wasm, and wxFileDialog::ShowModal is implemented in filedlg.cpp (with wxDirDialog alongside).
