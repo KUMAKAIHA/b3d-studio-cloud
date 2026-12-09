@@ -2372,3 +2372,37 @@ side is whether the device page stops reporting bind/unbind/get_user_info as mis
 State of the bridge now: 26 exports covering identity, subscription, print info/tasks, bind/unbind,
 plate index, printer rename and user_info. Still unmapped: avatar, the report_consent family, the
 print-queue family and the model mall - all of which need agentd work first.
+## 2026-12-10 07:45 - identity strings added on both sides; 29 exports now
+
+agentd gained avatar, nickname and selected-machine (NetworkAgent.hpp:51-52,63 - all bare
+std::string(void*)), and the wasm side followed in the same cycle so the page can actually call them:
+
+    user_avatar      /b3d-avatar/avatar/b56a3160-...jpg     already localised in the handler
+    user_nickname    KUMAKAIHA
+    selected_machine 03919D542107920                       a real printer serial
+
+Putting the CDN rewrite inside the avatar handler means this path cannot reintroduce the
+third-party fetch that took two cycles to chase - every identity surface now rewrites in one place
+instead of depending on which command the UI happens to use.
+
+Two caught-before-build items:
+
+    get_user_avatar was already declared as FnRetStr (line 130 / typedef line 70, same signature)
+    so the first attempt was a duplicate redeclaration. The '1 declaration, 1 BIND' check per
+    function is what surfaced it.
+
+    the brace counter reported depth 1 after the wasm edit. It was wrong: a '//' comment contains
+    an unbalanced brace. Re-ran comment-aware -> depth 0. Worth remembering because I raised this
+    same false alarm two cycles ago.
+
+The nickname mapping is the one place a typo is load-bearing:
+
+    {"bambu_network_get_user_nickanme", (void*) &b3d_cloud_user_nickname}
+
+key spelled as the app spells it, function spelled correctly. With 'nickname' as the key the dlsym
+lookup would never match, and the symptom would look like a missing plugin function.
+
+Counts: exports 29, dlsym->b3d_cloud_* 28, CI threshold 29, asm sites 3, depth 0.
+
+Build 48426843876 (a6661bc, 26 exports) was cancelled once bc80ed7 existed - the newer commit
+contains its work plus these three. Build 48431410713 (bc80ed7) dispatched.
