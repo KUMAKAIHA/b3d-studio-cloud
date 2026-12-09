@@ -95,6 +95,13 @@ typedef int         (*FnQueryBindStatus)(void*, std::vector<std::string>, unsign
 // and the local print path does not need one either, so it is passed as nullptr. If the plugin
 // rejects a null callback this returns an error code and the caller sees it - which is a better
 // outcome than inventing a callback that cannot report anywhere.
+// NetworkAgent.hpp:51-52 and :63. Note the spelling of "nickanme" is the app's own - it is
+// spelled that way in the header, so the dlsym name must match that misspelling or the lookup
+// can never succeed.
+// get_user_avatar already exists as FnRetStr (line 70), which is the same std::string(void*)
+// signature - so it is only the other two that need declaring here.
+typedef std::string (*FnGetUserNickanme)(void*);
+typedef std::string (*FnGetUserSelectedMachine)(void*);
 typedef int         (*FnBind)(void*, std::string, std::string, std::string, std::string,
                               std::string, bool, OnUpdateStatusFn);
 typedef int         (*FnUnbind)(void*, std::string);
@@ -145,6 +152,8 @@ struct AgentApi {
     FnGetUserTasks            get_user_tasks = nullptr;
     FnGetTaskPlateIndex       get_task_plate_index = nullptr;
     FnQueryBindStatus         query_bind_status = nullptr;
+    FnGetUserNickanme         get_user_nickanme = nullptr;
+    FnGetUserSelectedMachine  get_user_selected_machine = nullptr;
     FnBind                    bind = nullptr;
     FnUnbind                  unbind = nullptr;
     FnGetUserInfo             get_user_info = nullptr;
@@ -362,6 +371,9 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_user_tasks,          "bambu_network_get_user_tasks");
     BIND(get_task_plate_index,    "bambu_network_get_task_plate_index");
     BIND(query_bind_status,       "bambu_network_query_bind_status");
+    BIND(get_user_avatar,           "bambu_network_get_user_avatar");
+    BIND(get_user_nickanme,         "bambu_network_get_user_nickanme");
+    BIND(get_user_selected_machine, "bambu_network_get_user_selected_machine");
     BIND(bind,                    "bambu_network_bind");
     BIND(unbind,                  "bambu_network_unbind");
     BIND(get_user_info,           "bambu_network_get_user_info");
@@ -791,6 +803,26 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "user_avatar") {
+                // NetworkAgent.hpp:51: std::string(void*). The plugin returns a URL; localise it
+                // for the same reason login_info and login_cmd do - the CDN is unreachable from
+                // this deployment and a third-party fetch is not wanted.
+                std::string s = api.get_user_avatar ? api.get_user_avatar(agent) : std::string();
+                static const std::string kCdn   = "https://public-cdn.bblmw.cn/";
+                static const std::string kLocal = "/b3d-avatar/";
+                for (size_t p = s.find(kCdn); p != std::string::npos; p = s.find(kCdn, p + kLocal.size()))
+                    s.replace(p, kCdn.size(), kLocal);
+                send_ok(id, s);
+            }
+            else if (cmd == "user_nickname") {
+                // NetworkAgent.hpp:52, which spells the symbol "nickanme". Command name here uses
+                // the correct spelling; only the dlsym target has to match the app's typo.
+                send_ok(id, api.get_user_nickanme ? api.get_user_nickanme(agent) : std::string());
+            }
+            else if (cmd == "selected_machine") {
+                // NetworkAgent.hpp:63.
+                send_ok(id, api.get_user_selected_machine ? api.get_user_selected_machine(agent) : std::string());
             }
             else if (cmd == "bind") {
                 // payload = dev_ip 	 dev_id 	 dev_model 	 sec_link 	 timezone [	 improved]
