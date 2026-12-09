@@ -52,7 +52,34 @@ REMOTE 'set -e
   # came back 429, and the app stopped booting (measured: 0 canvases, 429 on homepage3
   # images). Both are set here so a deploy cannot quietly put the old cap back.
   docker exec b3d-adm sh -c "sed -i -e s#rate=30r/s#rate=300r/s# -e s#limit_conn b3d_conn 32#limit_conn b3d_conn 200#g /etc/nginx/sites-available/b3d" 2>/dev/null || true
-  docker exec b3d-adm nginx -s reload 2>/dev/null || true
+  # The profile avatar is on public-cdn.bblmw.cn. agentd already rewrites it to
+  # /b3d-avatar/, but the running image's nginx predates that route, so the request
+  # lands on the login page and comes back as text/html. Add the proxy block if it is
+  # missing, before the bambu-api location, and reload.
+  docker exec b3d-adm sh -c '
+    F=/etc/nginx/sites-available/b3d
+    if ! grep -q b3d-avatar "$F"; then
+      cat > /tmp/avblock.txt <<"EOF"
+    location ^~ /b3d-avatar/ {
+        proxy_pass https://public-cdn.bblmw.cn/;
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_ssl_name public-cdn.bblmw.cn;
+        proxy_set_header Host public-cdn.bblmw.cn;
+        proxy_set_header Referer "";
+        proxy_buffering off;
+        add_header Cross-Origin-Resource-Policy "cross-origin" always;
+    }
+EOF
+      L=$(grep -n "location \^~ /bambu-api/" "$F" | head -1 | cut -d: -f1)
+      if [ -n "$L" ]; then
+        head -n $((L-1)) "$F" > /tmp/n.conf
+        cat /tmp/avblock.txt >> /tmp/n.conf
+        tail -n +$L "$F" >> /tmp/n.conf
+        mv /tmp/n.conf "$F"
+      fi
+    fi
+    nginx -t >/dev/null 2>&1 && nginx -s reload' 2>/dev/null || true
   # Keep exactly one rollback bundle. Each is ~706 MB; leaving them to accumulate took
   # the disk to 95% once already.
   rm -rf /opt/b3d/adm/www.prev2 /opt/b3d/adm/www.prev3 /opt/b3d/adm/www.prev4 /opt/b3d/adm/www.failed 2>/dev/null || true'

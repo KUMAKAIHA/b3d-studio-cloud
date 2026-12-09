@@ -1105,3 +1105,35 @@ the CDN server-side with the referer cleared, so the real picture is kept and th
 on this host.
 
 docker.yml auto-triggered on c9614cb (it watches agentd/**).
+## 2026-12-09 09:10 - 202 is fully clean: 37 canvases, account visible, zero third-party
+
+The avatar fix landed and the full acceptance is now ALL PASS with an empty httpErr:
+
+    PASS canvas count 37
+    PASS app shell painted = 37 canvas / 9 frames
+    PASS login bridge loaded
+    PASS helper-downloads in DOM = 0
+    PASS failed requests = 0
+    PASS http >= 400 = 0
+    PASS page errors = 0
+    === ALL PASS ===   httpErr: []
+
+Getting there took three things beyond the wasm:
+
+1. agentd rewritten avatar. login_info now returns
+       {"avatar":"/b3d-avatar/avatar/b56a3160-...jpg","name":"KUMAKAIHA"}
+   Verified over the socket after replacing the binary - the host was serving
+   https://public-cdn.bblmw.cn/... which the browser 404s (referer check; curl gets 200).
+
+2. agentd is not baked into the image. The container mounts /opt/b3d/adm/b3d-agentd-new
+   over /usr/local/bin/b3d-agentd, so the fix went in by compiling in the container's own
+   build tree (/opt/b3d/build/agentd/build.sh, BUILD-OK) and swapping that file atomically
+   (mv, not overwrite - Text file busy). No image rebuild needed for this.
+
+3. nginx had no /b3d-avatar/ route, so the fetch fell through to the login page and came
+   back as text/html 1439 bytes. Added the proxy block before the bambu-api location and
+   reloaded: now 123116 bytes of image/jpeg. The route is in deploy/nginx-docker.conf and
+   release-to-202.sh now re-adds it, because the running image's config predates it.
+
+docker.yml for c9614cb had completed successfully as well, so the repo and the box agree
+again.
