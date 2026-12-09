@@ -1533,3 +1533,25 @@ Also re-checked the std::string exports: user_id, host, version, login_cmd, logi
 all return std::string and all are in EXPORTED_FUNCTIONS, which is fine as long as nothing calls
 them from page JS - and nothing does, they are dlsym entries. That was established earlier: calling
 them from Module._b3d_cloud_* kills the page, while the app calling them through the table works.
+
+## 2026-12-09 16:10 - agentd half deployed and answering
+
+Compiled the 49f9a1a agentd in the container's own tree (BUILD-OK), swapped it onto the mount
+point with the rename trick, restarted, and asked it directly over the socket:
+
+    is_login        -> ok  1
+    user_id         -> ok  682368263
+    user_name       -> ok  17673095233     <- the new command works
+    start_subscribe -> ok  0               <- 0 = no error
+
+So the half that lives in agentd is live and correct. The subscription call returns 0 rather than
+an error, which means the command reaches the plugin and it answers.
+
+Interesting detail from user_name: the plugin returns something that looks like an account or phone
+number (17673095233) rather than the display name KUMAKAIHA. That is what the plugin itself says, so
+whatever the app does with it, it is faithful - worth knowing before someone reads a mismatched
+name as a bug.
+
+Still waiting on the wasm build (b0216fe) to carry the seven dlsym mappings. Until both are on the
+box the app will keep reporting 未检测到Bambu网络插件, because the wasm side is what decides the
+plugin is present.
