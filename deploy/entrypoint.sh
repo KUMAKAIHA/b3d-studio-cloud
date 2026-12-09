@@ -131,8 +131,28 @@ chmod 755 /run/b3d
 
 # ── daemons ─────────────────────────────────────────────────────────────────
 echo "[b3d] starting agentd"
-B3D_LOGFILE=/opt/b3d/log/agentd.log /usr/local/bin/b3d-agentd \
-  /run/b3d/agentd.sock /opt/b3d/plugin/libbambu_networking.so /var/lib/b3d/agents &
+# Supervision, because nothing else watches it.
+#
+# agentd was started once and then never monitored: its pid was not even collected into the
+# wait set at the bottom, so if it died the container kept reporting healthy while the whole
+# cloud path was gone (measured: pkill agentd left 0 processes, healthz still 200 from nginx,
+# and every cloud call hung until someone restarted the container by hand).
+#
+# This loop restarts it if it exits. The socket is unlinked first: a stale unix socket makes
+# bind() fail with EADDRINUSE, and the supervisor would otherwise respawn into an immediate
+# crash loop. Backoff is capped so a genuinely broken plugin does not spin.
+(
+  backoff=1
+  while :; do
+    rm -f /run/b3d/agentd.sock
+    B3D_LOGFILE=/opt/b3d/log/agentd.log /usr/local/bin/b3d-agentd \
+      /run/b3d/agentd.sock /opt/b3d/plugin/libbambu_networking.so /var/lib/b3d/agents
+    rc=$?
+    echo "[b3d] agentd exited (rc=$rc); restarting in ${backoff}s"
+    sleep "$backoff"
+    [ "$backoff" -lt 30 ] && backoff=$((backoff * 2))
+  done
+) &
 APID=$!
 
 for i in $(seq 1 100); do [ -S /run/b3d/agentd.sock ] && break; sleep 0.2; done
