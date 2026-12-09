@@ -91,6 +91,12 @@ typedef int         (*FnGetSubtaskInfo3)(void*, std::string, int*, bool*);
 typedef int         (*FnQueryBindStatus)(void*, std::vector<std::string>, unsigned*, std::string*);
 // Both signatures taken from NetworkAgent.hpp, which is the authoritative ABI header (110
 // typedefs there): func_unbind at :61, func_get_user_info at :103.
+// func_bind needs an OnUpdateStatusFn. agentd has no status-callback plumbing at all (0 uses),
+// and the local print path does not need one either, so it is passed as nullptr. If the plugin
+// rejects a null callback this returns an error code and the caller sees it - which is a better
+// outcome than inventing a callback that cannot report anywhere.
+typedef int         (*FnBind)(void*, std::string, std::string, std::string, std::string,
+                              std::string, bool, OnUpdateStatusFn);
 typedef int         (*FnUnbind)(void*, std::string);
 typedef int         (*FnGetUserInfo)(void*, int*);
 typedef int         (*FnModifyPrinterName)(void*, std::string, std::string);
@@ -139,6 +145,7 @@ struct AgentApi {
     FnGetUserTasks            get_user_tasks = nullptr;
     FnGetTaskPlateIndex       get_task_plate_index = nullptr;
     FnQueryBindStatus         query_bind_status = nullptr;
+    FnBind                    bind = nullptr;
     FnUnbind                  unbind = nullptr;
     FnGetUserInfo             get_user_info = nullptr;
     FnModifyPrinterName       modify_printer_name = nullptr;
@@ -355,6 +362,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_user_tasks,          "bambu_network_get_user_tasks");
     BIND(get_task_plate_index,    "bambu_network_get_task_plate_index");
     BIND(query_bind_status,       "bambu_network_query_bind_status");
+    BIND(bind,                    "bambu_network_bind");
     BIND(unbind,                  "bambu_network_unbind");
     BIND(get_user_info,           "bambu_network_get_user_info");
     BIND(modify_printer_name,     "bambu_network_modify_printer_name");
@@ -783,6 +791,24 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "bind") {
+                // payload = dev_ip 	 dev_id 	 dev_model 	 sec_link 	 timezone [	 improved]
+                // Signature from NetworkAgent.hpp:60. timezone defaults to UTC because the
+                // protocol field is optional and the plugin only uses it for display.
+                auto p = proto::split(payload, '\t', 6);
+                int rc = -1;
+                if (p.size() >= 2) {
+                    std::string dev_ip    = p[0];
+                    std::string dev_id    = p[1];
+                    std::string dev_model = p.size() > 2 ? p[2] : std::string();
+                    std::string sec_link  = p.size() > 3 ? p[3] : std::string();
+                    std::string timezone  = p.size() > 4 && !p[4].empty() ? p[4] : std::string("UTC");
+                    bool improved = p.size() > 5 && p[5] == "1";
+                    rc = api.bind ? api.bind(agent, dev_ip, dev_id, dev_model, sec_link,
+                                             timezone, improved, nullptr) : -1;
+                }
+                send_ok(id, std::to_string(rc));
             }
             else if (cmd == "unbind") {
                 // payload = dev_id. Signature from NetworkAgent.hpp:61.
