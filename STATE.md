@@ -1358,3 +1358,22 @@ sessions.
 So the earlier conclusion stands and the scary number was a reporting artefact. The right figure
 to quote for the low-memory requirement is anon ~110 MB idle, ~125 MB with a GUI loaded, plus up
 to ~450 MB of page cache that the kernel will drop under pressure.
+## 2026-12-09 12:40 - reload keeps the session, and the 10-session cap bit again
+
+Tested the most common thing a user does - reload the page - with a real signed-in session:
+
+    load 1   canvases 37, sidebar {login: true, name: KUMAKAIHA}
+    reload   canvases 37, sidebar {login: true, name: KUMAKAIHA}
+    url      / (still the app, not bounced to /login)
+
+So the signed-in state and the whole GUI come back after a reload. Nothing to fix.
+
+Before that test could run, `/` answered 302 to /login and the page died during load - the
+admin's in-memory session cap (maxSessions 10) had been reached by earlier probe runs. A
+container restart cleared it and the seed came back with is_login=1 / user_id=682368263.
+
+That cap has now blocked testing twice in one day. It is correct behaviour for a panel that
+should not spawn unbounded sessions, but it means every probe run consumes a slot until the
+process restarts. The practical note for the next session: if a Playwright run dies during load
+with no canvases and no console output, restart the container before investigating anything
+else - it is almost always this, not the bundle.
