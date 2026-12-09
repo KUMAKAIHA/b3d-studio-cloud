@@ -1593,3 +1593,28 @@ with each batch verified the same way this one was: does the console stop naming
 Status meanwhile: canvases 37 -> 38 after the wizard, page alive, and the three long-standing wx
 noise lines (HandleStudio TypeError, missing ) after argument list, GetPalette) are unchanged and
 belong to upstream, not to this work.
+## 2026-12-09 16:40 - the seventy shrank to eight once the two sets were compared
+
+Yesterday's note said '70+ functions missing' and planned three batches. That was working from the
+console list, which names every function the APP looks up - not every function the bridge could
+serve. Comparing the two sets is what matters:
+
+    agentd BINDs (plugin functions it can call)   55
+    wasm dlsym table maps                        57
+    agentd has, wasm does not                    9
+      get_my_profile, get_my_token, get_task_plate_index, get_user_print_info,
+      get_user_tasks, modify_printer_name, ping_bind, query_bind_status,
+      user_logout  <- must stay out (ends the seed)
+
+So there are eight useful candidates, not seventy. The rest of the console list is functions
+neither side implements - they would need agentd work first, and they belong to the model mall,
+print queue and settings families.
+
+This cycle took the three that already have a working agentd command AND return usable data:
+get_user_print_info, get_user_tasks, ping_bind. The first two have out-parameters (unsigned*,
+std::string*) and agentd answers them as rc/tab/code/tab/body, so the bridge splits the reply and
+fills them. user_tasks builds its payload as dev_id/tab/status/tab/offset/tab/limit, matching the
+split in agentd's handler, with TaskQueryParams verified against bambu_networking.hpp:285.
+
+Exports 17 -> 20; CI threshold 20. Five candidates remain for the next cycle: get_my_profile,
+get_my_token, get_task_plate_index, modify_printer_name, query_bind_status.
