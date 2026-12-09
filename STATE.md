@@ -1285,3 +1285,21 @@ One thing the numbers show plainly: all three report the same user_id because th
 the same BambuNetworkEngine.conf. That is correct for a single-account box, and it is the exact
 place to change if per-user accounts are ever wanted - each session would need its own preseed
 rather than the shared one.
+
+## 2026-12-09 11:50 - the 45 session directories are normal, and tiny
+
+Saw 45 entries under /var/lib/b3d/agents and checked whether that is the accumulation problem the
+project has hit before. It is not:
+
+    total        1.3 MB for 45 sessions  (28 KB each)
+    contents     BambuNetworkEngine.conf + one encrypted debug log
+    oldest       Dec 8 11:34   (16 h old)
+    newest       Dec 9 03:30
+    policy       agentDirHours: 24, setInterval(reap, 300000).unref()
+
+Every directory is inside the 24 h window, so the reaper is correct to leave them. The growth is
+real but the cost is ~28 KB per browser session, and they age out on their own.
+
+Worth recording so it is not re-investigated as a defect: 45 is the count of sessions opened
+since yesterday, not a leak. If the number ever grows while the oldest mtime stays old, that is
+when to look at the reaper - not before.
