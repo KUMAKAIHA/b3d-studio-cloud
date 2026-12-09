@@ -1811,3 +1811,32 @@ Four lines plus one table entry. asm sites still 3, braces balanced, build 48331
 Note this does not make cloud printing work end-to-end by itself: the credential is still the
 expired seed (is_login=1 locally but every real API call returns 401), so start_print would reach
 the plugin and be refused. The wiring is now correct; the session behind it is not.
+## 2026-12-09 23:40 - start_print routes through the LAN link, not the cloud
+
+Wired start_print to send_file last cycle on the strength of matching parameter lists. Verified
+what that actually does at runtime before claiming anything:
+
+    window.B3DLan        object
+    window.B3DLan === null   false
+    window.B3DHelper     object
+    B3DLan.sendFile      function
+
+and the definitions line up - lan-printer-link.js:9 is
+
+    var B3DLan = typeof B3DHelper === 'undefined' || !B3DHelper ? null : (function () { ...
+
+with B3DHelper itself defined inside the shipped bambustudio.js ('B3DHelper=function(){"use strict"').
+So the LAN path is fully present, and send_file's MAIN_THREAD_EM_ASM B3DLan.sendFile call reaches
+a real object.
+
+Which means start_print presently goes out over the printer link rather than the cloud. That is
+honest to state: the ABI is right and the call is real, but the transport is the LAN one, because
+send_file was written for the local print path and start_print reuses it.
+
+Is that wrong? For a printer reachable on the LAN it may work. For cloud printing over the network
+it is the wrong channel - the cloud path would need B3DCloud and the /cloud-print surface, not
+B3DLan. Deciding that is the next real design question, and it is worth naming rather than letting
+a passing smoke test imply cloud printing works.
+
+Also confirmed this cycle: the deployed 23-symbol bundle passes acceptance cleanly (ALL PASS,
+httpErr empty, zero page errors), so adding start_print did not disturb anything that was working.
