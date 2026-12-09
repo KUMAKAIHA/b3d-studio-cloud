@@ -612,6 +612,27 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                     send_ok(id, localise_avatar(from_plugin));
                 } else if (!g_login_info.empty()) {
                     send_ok(id, localise_avatar(g_login_info));
+                } else if (api.is_user_login && api.is_user_login(agent) && api.get_user_id) {
+                    // The plugin answered is_user_login=1 but build_login_info came back
+                    // empty or crashed - measured intermittently under concurrent sessions
+                    // (1 in 8, with is_login=1 in the very same session). Falling through to
+                    // "signed out" there is wrong: the user IS signed in, so the UI would
+                    // show a sign-in screen for a live session and then fetch the avatar
+                    // from whatever stale URL it had.
+                    //
+                    // Build a minimal truthful payload from what the plugin does answer
+                    // reliably, rather than claiming nobody is signed in.
+                    std::string uid = api.get_user_id(agent);
+                    std::string nm  = api.get_user_name ? api.get_user_name(agent) : std::string();
+                    if (!uid.empty() || !nm.empty()) {
+                        std::string s = std::string("{\"command\":\"studio_userlogin\",\"data\":{\"avatar\":\"\",\"name\":\"")
+                                      + (nm.empty() ? uid : nm)
+                                      + std::string("\"},\"sequence_id\":\"0\"}");
+                        LOG("login_info: build_login_info empty (is_login=1), answered from user_id/name");
+                        send_ok(id, s);
+                    } else {
+                        send_ok(id, "{\"result\":0,\"data\":{}}");
+                    }
                 } else {
                     // Signed out: a well-formed reply, never an error - the page treats a
                     // malformed reply as "no user" and shows the sign-in screen.
@@ -622,8 +643,20 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 if (!api.build_login_cmd) { send_ok(id, ""); continue; }
                 bool ok = false;
                 std::string s = crash_isolated([&] { return api.build_login_cmd(agent); }, &ok);
-                if (!ok) send_err(id, "LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)");
-                else send_ok(id, s);
+                if (!ok) { send_err(id, "LOGIN_CMD_CRASHED:plugin segfaulted (not signed in)"); continue; }
+                // This reply is the identity payload the sidebar shows, and it is what
+                // b3d-login-bridge.js answers get_login_info with - not the login_info
+                // command. Its avatar field therefore has to be localised here as well,
+                // or the page fetches public-cdn.bblmw.cn directly (measured: a 404, and a
+                // third-party request the deployment must not make). Keeping the rewrite
+                // inline rather than sharing a lambda avoids a second copy going stale.
+                {
+                    static const std::string kCdn   = "https://public-cdn.bblmw.cn/";
+                    static const std::string kLocal = "/b3d-avatar/";
+                    for (size_t p = s.find(kCdn); p != std::string::npos; p = s.find(kCdn, p + kLocal.size()))
+                        s.replace(p, kCdn.size(), kLocal);
+                }
+                send_ok(id, s);
             }
             else if (cmd == "logout_cmd") {
                 if (!api.build_logout_cmd) { send_ok(id, ""); continue; }

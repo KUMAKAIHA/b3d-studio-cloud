@@ -1975,3 +1975,40 @@ After the change:
 
 Two things caught at compile time rather than after a 60-minute build: dir is char[512] (needed
 std::string(dir)) and <fstream> had to be added.
+## 2026-12-10 01:40 - the avatar 404 was login_cmd, not login_info
+
+Two independent causes were hiding behind one symptom, and both are now fixed.
+
+Cause 1 (fixed earlier this cycle): 38% of sessions failed to seed
+    system("cp -a ... 2>/dev/null") returned -1 when it could not fork a shell, which happens
+    under concurrent session creation. Sessions that failed came up without credentials and
+    answered from stale state. Replaced with a direct byte copy.
+
+Cause 2 (this fix): the sidebar never reads login_info at all
+
+    deploy/b3d-login-bridge.js:274
+      if (payload.command === 'get_login_info' || payload.command === 'login_user') {
+          call('login_cmd', '', 8000).then(cmd => sendToApp(JSON.parse(cmd)));
+      }
+
+    So the identity payload the UI displays comes from the login_cmd command, and agentd's
+    login_cmd handler forwarded the plugin's build_login_cmd reply untouched - no avatar
+    localisation. Measured side by side:
+
+        login_info -> /b3d-avatar/...   public-cdn: false
+        login_cmd  -> https://public-cdn.bblmw.cn/...   public-cdn: true
+
+    That is why the socket disagreed with the browser: I was querying login_info, the page was
+    using login_cmd. Both answers were correct for their own command.
+
+Fix: apply the same host rewrite inside the login_cmd handler. Kept it inline rather than
+sharing the lambda with login_info - a second copy is easier to read than a helper threaded
+through two branches, and both are three lines.
+
+After the fix:
+    login_cmd  has public-cdn: false, has /b3d-avatar/: true
+    acceptance ALL PASS, httpErr empty, no CDN request
+
+Lesson worth keeping: when two observations of "the same thing" disagree, check whether they
+are actually the same thing. I spent a cycle assuming the page used login_info because that is
+what the UI should use; the bridge had been answering it with a different command all along.
