@@ -1303,3 +1303,35 @@ real but the cost is ~28 KB per browser session, and they age out on their own.
 Worth recording so it is not re-investigated as a defect: 45 is the count of sessions opened
 since yesterday, not a leak. If the number ever grows while the oldest mtime stays old, that is
 when to look at the reaper - not before.
+
+## 2026-12-09 12:10 - memory measured: 117 MB idle, +15 MB per loaded GUI
+
+The project asked for a low-memory deployment and this had never been measured. Numbers:
+
+    container, idle              117.8 MiB
+    container, one GUI loaded    133.1 MiB   (+14.8)
+    container, settled           133.2 MiB   (flat - no growth after load)
+
+    per process (idle)
+      node admin.mjs      79 MB
+      b3d-agentd          53 MB      the plugin host
+      node login.mjs      51 MB
+      node gateway.mjs    51 MB
+      nginx master+2      16 MB
+
+    browser side, 37 canvases
+      JS heap used        15.8 MB
+      JS heap total       31.5 MB
+      DOM nodes           1717
+      documents (iframes) 38
+
+    host: 16 GB, 1350 MB used, 14.6 GB available, 974 MB swap unused
+
+So a full desktop GUI costs about 15 MB on the server and under 32 MB of JS heap in the page -
+the 61 MB wasm and 369 MB data are streamed into the client and are not resident on the server.
+
+Two things worth stating plainly:
+- 133 MB for the whole deployment (admin, login, gateway, nginx, agentd plus one GUI) leaves
+  the box with ~14 GB spare, so memory is not a constraint here at all.
+- the number is flat after load (133.1 -> 133.2), which is the more useful half of the result:
+  it means loading a GUI does not start a slow climb that would matter after many sessions.
