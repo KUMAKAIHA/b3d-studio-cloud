@@ -1071,3 +1071,37 @@ is_user_login answers true - it proves the signed-in branch was taken, which can
 while the session is being ended.
 
 Build 00e9f01 was at 86 min.
+## 2026-12-09 08:40 - CLOUD LOGIN WORKS on the web build
+
+Build 00e9f01 (wasm 64457092) deployed to 202 and verified in a real browser. The four
+countable signals all moved the right way:
+
+| signal | before (7aef609) | now (00e9f01) |
+| --- | --- | --- |
+| logout calls | 8 | **0** |
+| logout_cmd calls | 8 | **0** |
+| is_login values | 1,1 then 0 forever | **all 1** |
+| sidebar m_IsUserLogin | false | **true** |
+| Login1 (登录/注册) | display: flex | **display: none** |
+| UserName text | empty | **KUMAKAIHA** |
+| canvases | 37 | **37** |
+
+And the export checks: 10 cloud symbols (not 12), _b3d_cloud_user_logout absent from the
+wasm entirely.
+
+So the root cause really was the startup logout, and closing it on both sides - the dlsym
+table and EXPORTED_FUNCTIONS - restored the seeded session. Everything built on top of the
+cache (60 ms slice, g_pending_cmd, cache-first lookup) turned out to be work on a path that
+never executed, because is_user_login answered false before it was reached.
+
+One defect left, found by the acceptance rather than the sidebar:
+
+    404 https://public-cdn.bblmw.cn/avatar/b56a3160-...jpg
+
+curl fetches that URL fine (200) but the browser gets 404 - the CDN checks the referer. It is
+also a third-party request the deployment should not make. c9614cb localises it: agentd
+rewrites the host to /b3d-avatar/ inside the login_info payload and nginx proxies that path to
+the CDN server-side with the referer cleared, so the real picture is kept and the page stays
+on this host.
+
+docker.yml auto-triggered on c9614cb (it watches agentd/**).
