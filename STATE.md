@@ -2120,3 +2120,26 @@ Worth stating for the 211 step: pull the tag, do not reuse a stale local image, 
 strings before starting the container - 'grep -c Supervision /usr/local/bin/b3d-entrypoint' and
 the agentd size. Both are one-liners and both catch the failure mode where the container looks
 healthy while running code from two days ago.
+## 2026-12-10 04:10 - proven: a container built from the image alone passes acceptance
+
+The question that mattered for 211 was whether the image is genuinely self-contained or whether 202
+only worked because of the two files I keep patched on the host. Answered by running a second
+container straight from ghcr.io/kumakaiha/b3d-studio-cloud:latest on port 8099, with ONLY the data
+mounts (www, agents, data, tls) and deliberately WITHOUT the entrypoint and agentd bind mounts:
+
+    healthz            200
+    agentd procs       1
+    acceptance         ALL PASS - 37 canvases, httpErr empty, 0 failed requests, 0 page errors
+    self-heal          killed agentd -> back at t=2s, healthz 200, 'agentd exited' x1 in log
+
+So the image carries everything: supervised entrypoint, agentd 265,280 with the seeding fix and
+the login_cmd avatar localisation, and the nginx /b3d-avatar/ route.
+
+That last one corrects something I wrote yesterday. I said the deploy script has to add the avatar
+route because the image's nginx predated it - it did, two days ago. The current image has it (grep
+b3d-avatar in /etc/nginx/sites-available/b3d returns 1), so the injection in release-to-202.sh is
+now a belt-and-braces measure rather than a requirement.
+
+Practical consequence for 211: pulling the tag and running it with the four data mounts reproduces
+exactly this result. The two host mounts on 202 exist only because I was iterating by hand; they
+are no longer load-bearing.
