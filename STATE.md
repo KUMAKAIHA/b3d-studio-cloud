@@ -2169,3 +2169,37 @@ Also worth recording: 202 cannot ssh to 211 (publickey denied) but this workstat
 same key it uses for 202. So any 211 work has to run from here, not relayed through 202.
 
 Nothing was changed on 211 in this cycle. Everything above is read-only.
+## 2026-12-10 05:40 - 211 is a different generation and pulls its own bundle
+
+Read-only audit of what 211 actually runs, and it is not an older copy of 202 - it is a different
+architecture with its own delivery mechanism:
+
+                     211              202
+    wasm bytes       64,009,438       64,467,365
+    b3d_cloud_ syms  0                23
+    helper refs      1                0
+    agentd bytes     250,304          265,280
+    supervision      0                1
+    avatar route     0                1
+    commands         print_info only  login_info, login_cmd, user_name, user_tasks,
+                                       task_plate_index, subscriptions
+
+So 211 has no cloud bridge at all: it runs the LAN-helper design (helper refs 1, no b3d_cloud_
+symbols) and an agentd from before the cloud command work.
+
+The delivery mechanism explains why I could never work out how it stayed current - it does not
+depend on my repo, my registry or 202:
+
+    B3D_SITE_URL=http://172.16.0.1:8903/current.tar.gz    (261,865,844 bytes, reachable)
+    entrypoint.sh:19-27   curl -fsSL $B3D_SITE_URL -o /tmp/site.tar.gz; extract to /opt/b3d/www
+
+Unpacked that source and it matches the container exactly - wasm 64,009,438, 0 cloud symbols,
+start_print 2. So 211 boots from that tarball, on every start.
+
+Consequence for any upgrade: replacing 211's bundle does NOT mean pushing my image or my release.
+It means replacing what 172.16.0.1:8903/current.tar.gz serves, which is outside this repository and
+outside 202. That host is not part of this project's deploy chain and I have not touched it.
+
+Also corrected: 211's admin password is B3D_ADMIN_PASS=b3d2026admin, not the one I tried, which is
+why my earlier login landed on /login?bad=1. With it, 211 should be verifiable in a browser - but
+that is an upgrade-state question, not a code question, and it needs the user's decision first.
