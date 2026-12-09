@@ -1555,3 +1555,41 @@ name as a bug.
 Still waiting on the wasm build (b0216fe) to carry the seven dlsym mappings. Until both are on the
 box the app will keep reporting 未检测到Bambu网络插件, because the wasm side is what decides the
 plugin is present.
+## 2026-12-09 16:25 - the seven are fixed; seventy-odd were hiding behind them
+
+After deploying the wasm with the subscription mappings, the wizard finishes and the console no
+longer lists start_subscribe / stop_subscribe / add_subscribe / del_subscribe / send_message /
+enable_multi_machine - those seven are resolved. What it does list now is the full remainder, and
+the earlier runs only ever showed the first few:
+
+    70+ functions, in rough groups
+      user identity/profile   get_user_avatar, get_user_nickname (note: the app spells it
+                             nickanme), get_user_info, get_my_profile, get_my_token,
+                             get_user_presets, get_my_message
+      bind/unbind            bind, unbind, ping_bind, request_bind_ticket, query_bind_status,
+                             modify_printer_name, get_user_selected_machine,
+                             set_user_selected_machine
+      print queue            start_print, start_print_queue_task, upload_print_queue_content,
+                             create/get/update/sort/delete_print_queue_project and _plate shapes,
+                             get_print_queue_model_profile, download_print_queue_config
+      settings               request_setting_id, put_setting, get_setting_list, get_setting_list2,
+                             delete_setting
+      filament/spool         get/create/update/delete_filament_spool, get_filament_config
+      firmware/media         get_printer_firmware, get_camera_url_for_golive, get_hms_snapshot
+      model mall             get_design_staffpick, start_publish, get_model_publish_url,
+                             get_model_mall_home_url / _detail_url, put_model_mall_rating
+      misc                   report_consent, get_slice_info, get_oss_config, get_mw_user_preference
+
+So the device page gap was one visible symptom of a much larger one: the dlsym table covers the LAN
+path and a dozen cloud calls, not the cloud API surface. Fixing it properly means mapping a large
+number of functions, each needing its exact signature from agentd's typedefs (the same route that
+worked for the seven) and an agentd command behind it - some of which agentd already has
+(get_user_print_info, get_user_tasks, bind_detect, get_camera_url) and some of which it does not.
+
+Not doing that blindly. The order that makes sense: the ones agentd already implements first
+(identity, bind/unbind, print info/tasks), then the queue and settings families, then the mall -
+with each batch verified the same way this one was: does the console stop naming it.
+
+Status meanwhile: canvases 37 -> 38 after the wizard, page alive, and the three long-standing wx
+noise lines (HandleStudio TypeError, missing ) after argument list, GetPalette) are unchanged and
+belong to upstream, not to this work.
