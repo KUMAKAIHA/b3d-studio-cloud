@@ -1776,3 +1776,38 @@ distinction matters because the two failure modes would need completely differen
 Worth noting the shape of the mistake, since it recurred immediately: first 'timeout 115 node' cut
 the script at 115 s, then run_code's own 120 s cap cut the retry. Both times the observable was
 'page closed', which is exactly what a real crash reports.
+## 2026-12-09 23:10 - start_print wired; nm -D lies about this plugin
+
+start_print was the entry point that mattered most and was missing completely. Two checks were
+needed before writing anything, because either could have made it impossible:
+
+1. Does the plugin export it? `nm -D --defined-only` reports ZERO bambu_network_ symbols, which
+   reads like 'the plugin has none of these'. It is wrong: the symbols are hidden from the dynamic
+   table. Probed the way agentd actually reaches them - dlopen the real .so and dlsym each name:
+
+       bambu_network_start_print                  FOUND
+       bambu_network_start_local_print            FOUND
+       bambu_network_start_send_gcode_to_sdcard   FOUND
+       bambu_network_start_sdcard_print           FOUND
+       bambu_network_start_print_queue_task       FOUND
+       bambu_network_get_slice_info               FOUND
+       bambu_network_is_user_login                FOUND
+
+   So every cloud capability check on this box has to go through dlopen/dlsym. nm is not
+   evidence of absence here, and believing it would have closed off the cloud print path entirely.
+
+2. Is the ABI knowable without guessing? Yes - from the app's own header, not from inference:
+
+       NetworkAgent.hpp:65  typedef int (*func_start_print)(void*, PrintParams, OnUpdateStatusFn,
+                                                             WasCancelledFn, OnWaitFn);
+       NetworkAgent.hpp:68  typedef int (*func_start_local_print_with_record)(same parameter list)
+
+   Identical lists, and the local variant is already implemented through send_file. So start_print
+   forwards to send_file(params, update_fn, cancel_fn, true, false) - the same call the local path
+   makes, not a new code path.
+
+Four lines plus one table entry. asm sites still 3, braces balanced, build 48331139311 dispatched.
+
+Note this does not make cloud printing work end-to-end by itself: the credential is still the
+expired seed (is_login=1 locally but every real API call returns 401), so start_print would reach
+the plugin and be refused. The wiring is now correct; the session behind it is not.
