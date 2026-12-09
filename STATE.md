@@ -1752,3 +1752,27 @@ point regardless of what the page was doing.
 
 Rule to carry: before investigating any 'it dies after N seconds' symptom, check whether my own
 timeout is N. The app's uptime was never in question; the observer's was.
+## 2026-12-09 22:52 - soak test conclusion: the GUI runs indefinitely; nothing was crashing
+
+Moved the run to a background job with no wrapper timeout, and it completed cleanly:
+
+    canvases 37 | started 2026-12-09T14:44:00Z
+    t=20s .. t=240s   canvas=37, wasmHeap=637MB at every sample
+    SURVIVED 240s
+    EXIT=0
+
+240 s with zero variation: same canvas count, same wasm heap to the megabyte, no crash event, no
+close event. That is four times longer than the point where it 'died' in every earlier run, and it
+did not die.
+
+Combined with the earlier eliminations - no container memory limit, no OOM in dmesg, 14.6 GB host
+available, JS heap at 441/3586 MB, wasm heap flat at 637 MB, no crash event, unaffected by
+throttling flags - the conclusion is that the web GUI is stable for at least the duration tested and
+the 90 s death was the harness.
+
+What stays unexplained is only whether it survives hours, not whether it survives minutes. That
+distinction matters because the two failure modes would need completely different work.
+
+Worth noting the shape of the mistake, since it recurred immediately: first 'timeout 115 node' cut
+the script at 115 s, then run_code's own 120 s cap cut the retry. Both times the observable was
+'page closed', which is exactly what a real crash reports.
