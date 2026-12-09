@@ -1261,3 +1261,27 @@ is inside the wasm.
 So the honest statement is: the feature is correct for users, and not automatable from outside.
 That is a testing limit, not a product limit. Worth separating, because the earlier phrasing made
 a working feature sound broken.
+## 2026-12-09 11:40 - multi-account isolation verified by measurement
+
+agentd's design is one fork() per connection (the parent waits, each child gets its own copy of
+the plugin's process-wide singleton state). Tested whether that isolation actually holds across
+independent sessions, using three separate sockets:
+
+    三个独立会话
+      A: user_id=682368263  version=02.09.02.50
+      B: user_id=682368263  version=02.09.02.50
+      C: user_id=682368263  version=02.09.02.50
+
+    只登出 A
+      A is_login -> 0
+      B is_login -> 1      unaffected
+      C is_login -> 1      unaffected
+
+So a sign-out in one browser session does not touch the others: the isolation is real, not
+nominal. That matters for the deployment because it was the reason for fork() in the first place
+and the acceptance has never covered it.
+
+One thing the numbers show plainly: all three report the same user_id because they all seed from
+the same BambuNetworkEngine.conf. That is correct for a single-account box, and it is the exact
+place to change if per-user accounts are ever wanted - each session would need its own preseed
+rather than the shared one.
