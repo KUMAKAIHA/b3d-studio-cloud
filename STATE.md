@@ -1406,3 +1406,37 @@ Two things from the first attempt that looked like defects and were not:
 
 Both are worth remembering: sample log State after it settles, and always measure the cgroup you
 actually mean.
+## 2026-12-09 13:40 - nginx config lives inside the container, not on a mount
+
+Verified the runtime config with a script file (nested quoting in a one-liner had made an
+earlier grep report 0, which looked like the settings had been lost):
+
+    limit_conn 200 : 4
+    limit_conn 32  : 0
+    avatar route   : 1
+    rate 300r/s    : 1
+
+So all three changes are live. The scary 0 was my quoting, not a reverted file.
+
+Then checked where that file actually lives, because it decides what survives:
+
+    mounts: /opt/b3d/adm/www -> /opt/b3d/www
+            /opt/b3d/adm/agents -> /var/lib/b3d
+            /opt/b3d/adm/data -> /var/lib/b3d-admin
+            /root/b3d-entrypoint -> /usr/local/bin/b3d-entrypoint
+            /opt/b3d/adm/b3d-agentd-new -> /usr/local/bin/b3d-agentd
+            <volume> -> /etc/nginx/b3d-tls
+
+and /etc/nginx/sites-available/b3d is NOT among them - it lives in the container's own
+filesystem. Therefore:
+
+    docker restart          keeps the container fs  -> config survives
+    docker rm + docker run  builds from the image   -> config reverts to the baked-in values
+
+That is fine as long as a recreate is followed by release-to-202.sh, which re-applies all three
+(1 sed for rate, 1 for limit_conn, the avatar block injection). Worth knowing because I restarted
+the container several times today for the session cap and each restart preserved the config -
+which is why nothing broke - but a recreate would not.
+
+Two rules for this box: to clear sessions use docker restart (not recreate); after any recreate,
+run the deploy script before testing.
