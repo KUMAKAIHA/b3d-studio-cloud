@@ -1618,3 +1618,33 @@ split in agentd's handler, with TaskQueryParams verified against bambu_networkin
 
 Exports 17 -> 20; CI threshold 20. Five candidates remain for the next cycle: get_my_profile,
 get_my_token, get_task_plate_index, modify_printer_name, query_bind_status.
+## 2026-12-09 17:10 - six of the eight done; two remain and they are a pair
+
+This cycle added three more from the eight-candidate list, and two of them turned out to be name
+translations rather than missing implementations:
+
+    query_bind_status    -> agentd 'query_bind'     (rc/tab/code/tab/body)
+    modify_printer_name  -> agentd 'rename_printer' (dev_id/tab/name -> rc)
+
+get_task_plate_index was a real gap - agentd bound the plugin symbol but exposed no command - so it
+got one (rc/tab/index).
+
+So the eight-candidate list is now:
+
+    done     start/stop/add/del_subscribe, send_message, enable_multi_machine, get_user_name,
+             get_user_print_info, get_user_tasks, ping_bind, query_bind_status,
+             modify_printer_name, get_task_plate_index
+    left     get_my_profile, get_my_token
+    excluded user_logout (ends the seeded session)
+
+The last two are not independent: the app only asks for a token and profile inside the ticket-login
+exchange (get_my_token -> accessToken -> get_my_profile -> login_info -> change_user), which agentd
+drives as a single 'ticket_login' command. Wiring them as separate bridge calls would either
+duplicate that flow or race it, so they belong in one cycle with the ticket path, not bolted on.
+
+Notable catch this cycle: an edit of mine left ping_bind's body under task_plate_index, using an
+undefined dev_id. Found by reading the block back before committing rather than by a 60-minute
+build failure.
+
+Exports 20 -> 23. Also cancelled the 57b71f4 wasm run once d7484aa existed, since the newer commit
+contains that work plus these three.
