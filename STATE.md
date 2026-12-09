@@ -1440,3 +1440,29 @@ which is why nothing broke - but a recreate would not.
 
 Two rules for this box: to clear sessions use docker restart (not recreate); after any recreate,
 run the deploy script before testing.
+## 2026-12-09 14:10 - the setup wizard works, driven by real mouse events
+
+Previously I concluded the wizard could not be driven from a test. That was wrong for the
+wizard itself (only the file picker is untouchable): the wx UI responds to trusted mouse events,
+so Playwright's mouse does move it.
+
+Walked it with coordinates read off a screenshot:
+
+    click 开始      @803,633   -> frames go guide/1  -> guide/11
+    step 11 shows 请选择登录区域 with 亚太 / 中国内地(大陆) / 欧洲 / 北美 / 其他 and 下一步
+    click 中国内地  @800,540
+    click 下一步    @1116,794  -> frames go guide/11 -> guide/12/index.html?region=China
+
+Canvas count stayed 37 throughout, and the region actually reached the frame URL, so the choice
+is being carried through the wizard rather than merely repainting.
+
+Two practical notes:
+- the wizard overlay covers the sidebar, which is why earlier sidebar reads happened after it was
+  dismissed rather than during it
+- the tab strip (准备/预览/设备) is painted into an OffscreenCanvas, so switching tabs is also a
+  coordinate click; 设备 at roughly (430,46) did not switch on the first attempt, and the wizard was
+  still up at the time, so that needs one more try once the wizard is finished
+
+Also re-restarted the container to clear the 10-session cap, and confirmed with a script file that
+the nginx settings survive it: limit_conn 200 x4, avatar route x1, rate 300r/s x1. The 'x0' I saw
+first was the nested-quoting mistake again, not a lost config - fourth time today.
