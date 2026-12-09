@@ -269,6 +269,43 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Cloud data the device page reads back ──
+// These three have out-parameters, and agentd already answers all of them: print_info returns
+// rc \t code \t body, user_tasks returns rc \t code \t body, ping_bind returns rc. Signatures
+// again come from agentd's typedefs (agentd.cpp:83-96), not from guessing.
+extern "C" int b3d_cloud_user_print_info(void *a, unsigned *http_code, std::string *body)
+{
+    (void) a;
+    std::string r = cloud_call("print_info", "", 20000);
+    if (r.empty()) return -1;
+    // rc \t code \t body
+    size_t t1 = r.find('\t');
+    if (t1 == std::string::npos) return atoi(r.c_str());
+    size_t t2 = r.find('\t', t1 + 1);
+    int rc = atoi(r.substr(0, t1).c_str());
+    if (http_code) *http_code = (unsigned) atoi(r.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1).c_str());
+    if (body && t2 != std::string::npos) *body = r.substr(t2 + 1);
+    return rc;
+}
+extern "C" int b3d_cloud_user_tasks(void *a, TaskQueryParams q, std::string *body)
+{
+    (void) a;
+    std::string payload = q.dev_id + "\t" + std::to_string(q.status) + "\t"
+                        + std::to_string(q.offset) + "\t" + std::to_string(q.limit);
+    std::string r = cloud_call("user_tasks", payload, 20000);
+    if (r.empty()) return -1;
+    size_t t1 = r.find('\t');
+    if (t1 == std::string::npos) return atoi(r.c_str());
+    size_t t2 = r.find('\t', t1 + 1);
+    if (body && t2 != std::string::npos) *body = r.substr(t2 + 1);
+    return atoi(r.substr(0, t1).c_str());
+}
+extern "C" int b3d_cloud_ping_bind(void *a, std::string dev_id)
+{
+    (void) a;
+    return atoi(cloud_call("ping_bind", dev_id, 15000).c_str());
+}
+
 // ── Cloud subscription calls the device page needs ──
 // Signatures are copied from agentd's plugin ABI typedefs (agentd.cpp:75-84), which are the
 // ones the real plugin was built against - not guessed. Without these the app logs
@@ -610,6 +647,11 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_send_message", (void *) &b3d_cloud_send_message},
         {"bambu_network_enable_multi_machine", (void *) &b3d_cloud_enable_multi_machine},
         {"bambu_network_get_user_name", (void *) &b3d_cloud_user_name},
+        // Cloud data reads. agentd already answers all three; these are the ones with
+        // out-parameters, wired with the signatures from agentd's typedefs.
+        {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
+        {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
+        {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
         // bambu_network_user_logout is deliberately NOT listed.
         //
         // Nothing in the app source calls it; it is reached only through this dlsym table.
