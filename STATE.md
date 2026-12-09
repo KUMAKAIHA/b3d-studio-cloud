@@ -2294,3 +2294,29 @@ from.
 Standing question for 211 remains unchanged and not mine to answer: its bundle arrives from
 172.16.0.1:8903, so upgrading it means changing what that host serves, plus a decision about
 touching a live 8-container box.
+## 2026-12-10 07:15 - bind added; it blocks its own session and that is fine
+
+bind is the device-pairing entry point. Signature from NetworkAgent.hpp:60 (7 parameters plus an
+OnUpdateStatusFn). That callback type does exist - bambu_networking.hpp:168 defines it as
+std::function<void(int,int,std::string)> - but agentd uses it nowhere (0 occurrences), so nullptr is
+passed. If the plugin rejects null the caller gets an error code, which beats a callback with
+nowhere to report.
+
+Measured behaviour worth remembering:
+
+    bind to an unreachable address      no answer within 20 s
+    follow-up commands on that socket   all timeout - the session is blocked
+    a FRESH socket                     is_login, login_info, user_info answer at once
+    agentd processes                    2 (the blocked child plus the new one)
+
+So the block is per-session. Each browser connection is its own forked child, so a hung bind hangs
+only its own caller. That matches how the desktop app behaves while pairing, and it means the page
+must not run bind on a socket it still needs while pairing is in flight.
+
+Acceptance after the change: ALL PASS, 37 canvases, httpErr empty.
+
+This was also the first swap where last cycle's md5 rule was applied on purpose rather than
+discovered: host and container both af9c31cb1a20d6d0 before believing the install.
+
+Progress on the cloud bridge as a whole: 26 symbols now mapped (unbind and get_user_info added last
+cycle, bind this one), from 17 when this work started.
