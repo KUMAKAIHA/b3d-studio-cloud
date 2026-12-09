@@ -2035,3 +2035,34 @@ deploy script re-applies those).
 
 That closes the two avatar causes from this session: the 38% seeding failure and the login_cmd
 path that bypassed localisation. Both verified after a cold restart, not just in a warm process.
+## 2026-12-10 02:45 - resilience measured: the GUI survives losing the backend entirely
+
+Simulated a backend failure while a real browser session sat on the GUI, by killing agentd under
+it. Timings from the page's own view:
+
+    t=0..30s    canvases 37   cloudOpen true
+    t=60..150s  canvases 37   cloudOpen false
+    after       canvases 37   cloudOpen false
+    sidebar     {login: true, name: KUMAKAIHA}
+    ws events   OPEN, CLOSE, ERROR
+
+Three useful facts:
+
+1. Rendering is fully independent of the backend. 37 canvases held for 150 s with agentd dead.
+   The wx GUI is client-side; losing the network agent does not degrade the editor.
+2. The signed-in state also survived: the sidebar kept login=true and KUMAKAIHA, because that
+   value lives in the page after the login round trip rather than being re-fetched.
+3. The cloud socket did NOT come back. That is not a defect in b3d-cloud.js - it does schedule
+   setTimeout(start, 2000) on close - it failed because the whole backend went down: pkill -9
+   on agentd also took nginx with it (nginx procs 0, healthz 000), so every reconnect attempt had
+   nothing to connect to. Verified by the recovery: a container restart brought healthz back to
+   200 with agentd 1 and nginx 9, and acceptance immediately returned ALL PASS.
+
+So the honest statement is: the frontend is resilient to backend loss, and the reconnect path was
+never exercised because the test took out the listener too. To test reconnection properly, only
+the agentd child processes should be signalled while nginx stays up - pkill -9 was too blunt and
+is not a fair simulation of a network blip.
+
+Also worth recording as a real (if minor) operational gap: agentd does not self-restart. Nothing
+supervises it, so if it dies the deployment stays up-looking (container healthy per its own
+check) but with no cloud path until something restarts the container.
