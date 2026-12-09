@@ -1942,3 +1942,36 @@ differs.
 Left as a named open item rather than guessed at. What matters for the acceptance: this is the only
 remaining http>=400, and it is a cosmetic avatar fetch, not a functional break - canvas 37, login
 visible as KUMAKAIHA, zero failed requests, zero page errors, helper-downloads 0 all pass.
+## 2026-12-10 01:15 - root cause of the avatar 404: 38% of sessions failed to seed
+
+The third-party avatar kept coming back after each deploy. Chased it to the session seeder:
+
+    seeded rc=0  : 59
+    seeded rc=-1 : 36        (38% of 95 sessions in the log)
+
+and the code doing it was
+
+    std::string cmd = "cp -a '" + seed + "/.' '" + dir + "/' 2>/dev/null";
+    int rc = system(cmd.c_str());
+
+system() returns -1 when it cannot fork a shell, which is exactly what happens under concurrent
+session creation. So the failures were in spawning the helper, not in copying - and with
+2>/dev/null there was no trace beyond an rc nobody read. A session that failed to seed came up
+without credentials, answered login_info from stale/default state, and that is where the CDN
+avatar URL was coming from.
+
+That also explains the earlier 'two ends disagree' observation - agentd answered correctly when
+asked on a fresh socket (a good session), while the browser sat on a bad one. Both were true.
+
+Replaced with a direct byte copy: the preseed holds one 768-byte file, so the recursive shell
+copy bought nothing, and this removes the fork entirely. It also fixes a latent hazard - a
+partially written directory would count as 'not fresh' and never be re-seeded.
+
+After the change:
+
+    log      session 1..6 seeded (ok) - no rc=-1
+    6 fresh sessions   LOCAL-OK 6/6, EMPTY 0/6
+    acceptance         ALL PASS, httpErr empty; the CDN avatar 404 is gone
+
+Two things caught at compile time rather than after a 60-minute build: dir is char[512] (needed
+std::string(dir)) and <fstream> had to be added.
