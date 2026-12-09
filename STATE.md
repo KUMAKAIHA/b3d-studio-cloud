@@ -1840,3 +1840,34 @@ a passing smoke test imply cloud printing works.
 
 Also confirmed this cycle: the deployed 23-symbol bundle passes acceptance cleanly (ALL PASS,
 httpErr empty, zero page errors), so adding start_print did not disturb anything that was working.
+## 2026-12-10 00:10 - start_print is a silent no-op in this deployment
+
+Traced the transport end to end instead of assuming the call was enough, and it is not:
+
+    websockets opened    ["wss://192.168.100.202:8098/cloud"]      only the cloud gateway
+    window.B3DLan.isConnected()   false
+    window.B3DCloud.isOpen()      true
+
+and lan-printer-link.js:65-67 is
+
+    sendFile: function (req, path) {
+      send(req);
+      if (!path || !line.mayReach()) return;          <- here
+      ... send(bytes.slice().buffer);
+
+So with lanConnected false, the request goes out but the file's bytes are never sent: send_file
+then sits waiting for progress that cannot arrive and returns BAMBU_NETWORK_ERR_TIMEOUT. Nothing
+crashes, nothing logs an error at the UI level - which is the dangerous part. start_print appears
+wired and simply does nothing.
+
+That settles the open question from last cycle in the opposite direction to what I assumed. I had
+framed it as "start_print currently goes over the LAN link rather than the cloud, so it may work for
+a printer on the LAN". It cannot: this deployment has no helper line at all (B3DHelper exists as an
+object because the SDK is loaded, but line.mayReach() is false), so the local path is dead here.
+
+The cloud path is the only one this box can actually use, and it is the one start_print does not
+take. Making cloud printing work therefore is not a matter of one more dlsym entry - start_print
+has to send through B3DCloud with the cloud print payload rather than reuse send_file.
+
+Also worth recording: B3DHelper being defined and B3DLan being non-null say nothing about
+connectivity. isConnected() is the only honest check, and it is false here.
