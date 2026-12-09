@@ -2320,3 +2320,26 @@ discovered: host and container both af9c31cb1a20d6d0 before believing the instal
 
 Progress on the cloud bridge as a whole: 26 symbols now mapped (unbind and get_user_info added last
 cycle, bind this one), from 17 when this work started.
+### correction to the line above
+
+The '26 mapped symbols, up from 17' figure I wrote is wrong and I checked it instead of leaving it.
+Measured now:
+
+    CLOUD_EXPORTS in cmake-sync-patch.py   23
+    dlsym entries pointing at b3d_cloud_*  22
+    CI threshold                           23
+    deployed wasm strings                  23
+
+So the bridge has 23 exports, not 26. What changed this cycle is agentd-side only: the bind
+command exists and reaches the plugin, but wasm still does not map bambu_network_bind, so the app
+cannot call it yet. Same for unbind and get_user_info added last cycle - those are agentd commands,
+not wasm exports.
+
+The honest accounting:
+
+    agentd commands added this session   bind, unbind, user_info, task_plate_index
+    wasm exports                        23 (unchanged for several cycles)
+    wasm still not mapping               bind, unbind, get_user_info and the rest of the 66-name list
+
+So the next real step to make the device page work is the wasm side of these calls, and that needs a
+wasm build - 60+ minutes - not another agentd swap.
