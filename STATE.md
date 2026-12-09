@@ -1043,3 +1043,31 @@ only other way to send a logout is a click.
 Build 00e9f01 was at 57 min when this was written. Next cycle: deploy, then check that
 b3d-cache now contains key=login_info for the first time - that single line proves the signed-
 in branch ran, and it is a stronger signal than looking at the sidebar.
+## 2026-12-09 08:10 - baseline: the app calls logout 8 times per load
+
+Instrumented the cache log by key over a full run on 7aef609 (37 canvases):
+
+| key | count |
+| --- | --- |
+| is_login | 22 |
+| logout | **8** |
+| logout_cmd | **8** |
+| login_cmd | 1 |
+| login_info | **0** |
+
+So it is not one stray logout at startup - the app ends the session eight times, each
+paired with a logout_cmd, and login_info is never reached at all.
+
+That gives a precise, countable acceptance signal for 00e9f01, better than eyeballing the
+sidebar:
+
+    logout        must drop from 8 to 0
+    logout_cmd    must drop from 8 to 0
+    login_info    must stop being 0
+    is_login      values must stay 1 instead of turning 0
+
+login_info appearing is the strongest single signal, because the GUI only asks for it after
+is_user_login answers true - it proves the signed-in branch was taken, which cannot happen
+while the session is being ended.
+
+Build 00e9f01 was at 86 min.
