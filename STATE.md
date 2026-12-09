@@ -1648,3 +1648,45 @@ build failure.
 
 Exports 20 -> 23. Also cancelled the 57b71f4 wasm run once d7484aa existed, since the newer commit
 contains that work plus these three.
+## 2026-12-09 21:45 - 23 exports live; the six new ones verified; docker failed on a registry blob
+
+Two builds were in flight from the previous cycle. Results:
+
+    wasm   d7484aa   success
+    docker d7484aa   FAILED - but not on code
+
+The docker failure reads:
+
+    #34 pushing manifest for ghcr.io/kumakaiha/b3d-studio-cloud:d7484aa...  done
+    #36 ERROR: error writing layer blob: not_found
+    ERROR: failed to build: failed to solve: error writing layer blob: not_found
+
+so the manifest was accepted and the layer write failed on the registry side. Confirmed it is not
+our source by compiling the same agentd.cpp in the container: BUILD-OK. Retried the workflow.
+
+Deployed the wasm (64,467,335 bytes, 23 cloud symbols) and verified in a real browser:
+
+    canvases 37 -> 38 after the wizard
+    sidebar {login: true, name: KUMAKAIHA}
+    of the six added this cycle, still missing: NONE
+      query_bind_status, modify_printer_name, task_plate_index,
+      user_print_info, user_tasks, ping_bind
+
+So all 23 exports are wired and reachable. That is two cycles of work landing cleanly.
+
+What is left is 66 names, and the list is now informative rather than overwhelming. The first ten
+show what kind of work each needs:
+
+    user_logout              deliberately excluded (ends the seed)
+    get_user_avatar          agentd has get_user_avatar bound -> name translation possible
+    get_user_nickanme        the app misspells 'nickname' - a dlsym lookup will never match this,
+                             so any implementation must be registered under the misspelled name
+    report_consent           cloud endpoint this deployment does not proxy
+    bind / unbind            agentd has bind_detect, not these two
+    get/set_user_selected_machine   agentd has select_machine
+    start_print              the cloud print entry point - the one that matters most
+    start_print_queue_task   print queue family
+
+start_print being absent is worth stating plainly: cloud printing from the web build is not wired
+yet. Everything up to it (login, profiles, device listing, print info, tasks) is what these two
+cycles built.
