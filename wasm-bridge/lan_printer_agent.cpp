@@ -269,6 +269,36 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Device pairing and account identity ──
+// agentd owns these commands; the wasm side just marshals. Signatures from NetworkAgent.hpp
+// (:60 bind, :61 unbind, :103 get_user_info) - the same header the agentd side was written from.
+extern "C" int b3d_cloud_bind(void *a, std::string dev_ip, std::string dev_id, std::string dev_model,
+                               std::string sec_link, std::string timezone, bool improved,
+                               OnUpdateStatusFn)
+{
+    (void) a;
+    // bind can block for as long as the printer takes to answer, and it blocks this
+    // session only (measured), so it gets a generous ceiling rather than the default.
+    std::string payload = dev_ip + "\t" + dev_id + "\t" + dev_model + "\t" + sec_link
+                        + "\t" + timezone + "\t" + (improved ? "1" : "0");
+    return atoi(cloud_call("bind", payload, 60000).c_str());
+}
+extern "C" int b3d_cloud_unbind(void *a, std::string dev_id)
+{
+    (void) a;
+    return atoi(cloud_call("unbind", dev_id, 30000).c_str());
+}
+extern "C" int b3d_cloud_get_user_info(void *a, int *identifier)
+{
+    (void) a;
+    std::string r = cloud_call("user_info", "", 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (identifier) *identifier = atoi(r.substr(t + 1).c_str());
+    return atoi(r.substr(0, t).c_str());
+}
+
 // ── Bind status and printer rename ──
 // agentd names these commands differently from the plugin symbols: query_bind / rename_printer.
 // Protocols read from the handlers (agentd.cpp:734-744), signatures from the typedefs at :90-91.
@@ -696,6 +726,9 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_bind", (void *) &b3d_cloud_bind},
+        {"bambu_network_unbind", (void *) &b3d_cloud_unbind},
+        {"bambu_network_get_user_info", (void *) &b3d_cloud_get_user_info},
         {"bambu_network_query_bind_status", (void *) &b3d_cloud_query_bind_status},
         {"bambu_network_modify_printer_name", (void *) &b3d_cloud_modify_printer_name},
         {"bambu_network_get_task_plate_index", (void *) &b3d_cloud_task_plate_index},
