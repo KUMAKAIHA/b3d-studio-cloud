@@ -2231,3 +2231,35 @@ Which means the upgrade is worthwhile and the target state is already proven on 
 Still unchanged on 211: nothing was modified. The remaining blocker for upgrading is that its
 bundle comes from 172.16.0.1:8903, a host outside this project, plus the user's decision on whether
 to touch a live 8-container box.
+## 2026-12-10 06:10 - two new bindings, and the file-mount trap that ate the first attempt
+
+Added unbind and get_user_info, signatures taken from NetworkAgent.hpp:61 and :103 - the
+authoritative ABI header with 110 typedefs, which is the right source. (third_party/
+bambu_networking.hpp turned out to hold structs only: 2 function names, no typedefs at all.)
+
+    unbind         payload = dev_id, returns rc
+    user_info      returns rc and the int out-param (an identifier, not an error code)
+
+Measured: user_info ok -1/-1; unbind ok -6 for a made-up dev_id. -6 is the plugin's 'device not
+bound' answer, which is exactly the proof needed - the call reaches the plugin instead of falling
+through to UNKNOWN:unbind. Acceptance ALL PASS.
+
+The first install appeared to do nothing, and the reason is worth remembering:
+
+    /usr/local/bin/b3d-agentd  is a FILE bind mount (rw=false) of
+    /opt/b3d/adm/b3d-agentd-new
+
+mv-ing the host file does not change the container's view - the mount still points at the old
+inode. What made it convincing was that 'ls' inside the container showed size 265280 and a
+plausible mtime, so the file looked new:
+
+    host md5      60d4b61ac7cb4b73a5507c7d4df9c869   (the file I installed)
+    container md5 9c771b4c3eef8d0ff1a8ea18d65fb1f5   (what was actually running)
+    running exe   9c771b4c3eef8d0ff1a8ea18d65fb1f5
+
+Only md5 separated them. After 'docker restart b3d-adm' the mount re-resolved and both matched,
+and the commands answered immediately.
+
+Consequence for the supervisor added yesterday: it restarts the process, but the process re-execs
+the same stale inode. An agentd swap needs a container restart, not just a supervisor cycle. And
+the verification has to be md5, not stat or ls.
