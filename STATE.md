@@ -1905,3 +1905,40 @@ Priority call: the credential comes first. With the seed expired, every one of t
 401 no matter how well it is wired - so building the whole chain now would produce a system I cannot
 verify at all. A fresh seed export or a ticket login unblocks it, and then this work can be done
 with a real 200-vs-401 signal instead of a guess.
+## 2026-12-10 00:55 - the avatar rewrite works at agentd but the page still gets the CDN URL
+
+Deployed the start_print build and acceptance went red on exactly one line:
+
+    404 https://public-cdn.bblmw.cn/avatar/b56a3160-...jpg
+
+That is the third-party avatar again, which c9614cb had fixed. Traced it as far as the evidence
+goes, and the two ends disagree:
+
+  agentd, asked directly over its socket:
+      login_info -> {"avatar":"/b3d-avatar/avatar/b56a3160-...jpg","name":"KUMAKAIHA"}
+      has b3d-avatar: true, has public-cdn: false
+
+  the page, capturing every reply on the wss socket:
+      7 replies, all identical, all
+      {"avatar":"https://public-cdn.bblmw.cn/avatar/b56a3160-...jpg","name":"KUMAKAIHA"}
+
+  and the img it writes ends up at that CDN URL.
+
+Checked and eliminated:
+
+    running exe vs mounted binary   identical strings (task_plate_index 2, b3d-avatar 1, user_name 1)
+    gateway.mjs                     zero references to avatar/cdn/bblmw - it relays verbatim
+    lan_printer_agent.cpp           zero URL handling
+    b3d-cloud.js                    zero URL handling
+    left.html                       initial src is img/left_home_account.svg, so the CDN URL is
+                                    written at runtime by SetLoginInfo, not present in the markup
+
+So the request is rewritten correctly by one process and un-rewritten before it reaches the page,
+with no code in the transport that could do it. The remaining candidates are mundane and not yet
+excluded: the page may be receiving a cached/queued reply from before the last restart, or a second
+agentd child (there are two pids) may be serving a different session whose build_login_info answer
+differs.
+
+Left as a named open item rather than guessed at. What matters for the acceptance: this is the only
+remaining http>=400, and it is a cosmetic avatar fetch, not a functional break - canvas 37, login
+visible as KUMAKAIHA, zero failed requests, zero page errors, helper-downloads 0 all pass.
