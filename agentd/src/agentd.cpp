@@ -89,6 +89,10 @@ typedef int         (*FnGetTaskPlateIndex)(void*, std::string, int*);
 typedef int         (*FnGetSubtaskInfo)(void*, std::string, std::string*, unsigned*, std::string*);
 typedef int         (*FnGetSubtaskInfo3)(void*, std::string, int*, bool*);
 typedef int         (*FnQueryBindStatus)(void*, std::vector<std::string>, unsigned*, std::string*);
+// Both signatures taken from NetworkAgent.hpp, which is the authoritative ABI header (110
+// typedefs there): func_unbind at :61, func_get_user_info at :103.
+typedef int         (*FnUnbind)(void*, std::string);
+typedef int         (*FnGetUserInfo)(void*, int*);
 typedef int         (*FnModifyPrinterName)(void*, std::string, std::string);
 typedef int         (*FnGetCameraUrl)(void*, std::string, std::function<void(std::string)>);
 typedef void        (*FnInstallDeviceCert)(void*, std::string, bool);
@@ -135,6 +139,8 @@ struct AgentApi {
     FnGetUserTasks            get_user_tasks = nullptr;
     FnGetTaskPlateIndex       get_task_plate_index = nullptr;
     FnQueryBindStatus         query_bind_status = nullptr;
+    FnUnbind                  unbind = nullptr;
+    FnGetUserInfo             get_user_info = nullptr;
     FnModifyPrinterName       modify_printer_name = nullptr;
     FnGetCameraUrl            get_camera_url = nullptr;
     FnInstallDeviceCert       install_device_cert = nullptr;
@@ -349,6 +355,8 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_user_tasks,          "bambu_network_get_user_tasks");
     BIND(get_task_plate_index,    "bambu_network_get_task_plate_index");
     BIND(query_bind_status,       "bambu_network_query_bind_status");
+    BIND(unbind,                  "bambu_network_unbind");
+    BIND(get_user_info,           "bambu_network_get_user_info");
     BIND(modify_printer_name,     "bambu_network_modify_printer_name");
     BIND(get_camera_url,          "bambu_network_get_camera_url");
     BIND(install_device_cert,     "bambu_network_install_device_cert");
@@ -775,6 +783,18 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "unbind") {
+                // payload = dev_id. Signature from NetworkAgent.hpp:61.
+                int rc = api.unbind ? api.unbind(agent, payload) : -1;
+                send_ok(id, std::to_string(rc));
+            }
+            else if (cmd == "user_info") {
+                // payload ignored. Signature from NetworkAgent.hpp:103: int(void*, int*).
+                // The int out-parameter is an identifier, not an error code, so report both.
+                int ident = -1;
+                int rc = api.get_user_info ? api.get_user_info(agent, &ident) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(ident));
             }
             else if (cmd == "rename_printer") {
                 auto p = proto::split(payload, '\t', 2);
