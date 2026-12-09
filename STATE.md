@@ -1137,3 +1137,34 @@ Getting there took three things beyond the wasm:
 
 docker.yml for c9614cb had completed successfully as well, so the repo and the box agree
 again.
+
+## 2026-12-09 09:40 - wizard walked, and two upstream quirks identified
+
+Dismissed the setup wizard with 开始 and checked what the app looks like afterwards:
+
+    sidebar: {login: true, name: "KUMAKAIHA"}     <- signed-in state survives the wizard
+    layout:  {canvases: 37, mainWindow: true}     <- main window built
+    title:   "未命名"                             <- a document is open
+
+Console during and after the wizard, three findings:
+
+1. `[NetworkAgent.cpp:655] can not find function bambu_network_get_slice_info`
+   The wasm references it once; neither agentd nor the plugin exports it. It belongs to the
+   path that publishes slice metadata to the cloud, so it is not a blocker for local slicing
+   or printing, but it does leave a console error. Left alone deliberately: the signature is
+   not in third_party/bambu_networking.hpp, and guessing an ABI is exactly what broke the
+   build earlier in this project.
+
+2. `TypeError: Cannot read properties of undefined (reading 'command')  at HandleStudio`
+   left.js:392 does `window.postMessage = HandleStudio`, but postMessage's real signature is
+   (data, targetOrigin) and HandleStudio takes one object - so any other caller that posts a
+   non-object lands in `pVal['command']` and throws. This is upstream's own code, and its
+   effect here is a single console error: the signed-in state is correct before and after.
+   Not patched, because this file is upstream and the project rule is a 1:1 copy.
+
+3. `report consent failed http_code=0` and the academy list error - both are the app reaching
+   for cloud endpoints this deployment does not proxy. Same category as the avatar was, and
+   they are non-fatal.
+
+So after the wizard the app is in the expected state: signed in as KUMAKAIHA, main window up,
+37 canvases, document open.
