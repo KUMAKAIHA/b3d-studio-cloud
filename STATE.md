@@ -2012,3 +2012,26 @@ After the fix:
 Lesson worth keeping: when two observations of "the same thing" disagree, check whether they
 are actually the same thing. I spent a cycle assuming the page used login_info because that is
 what the UI should use; the bridge had been answering it with a different command all along.
+## 2026-12-10 02:05 - both agentd fixes survive a container restart
+
+Checked persistence explicitly, because this box has already lost runtime config once (the
+nginx tweaks only survive a restart, not a recreate):
+
+    agentd binary        265,280 bytes  unchanged after restart
+    limit_conn 200       4              in place
+    limit_conn 32        0              no old value
+    avatar route         1              in place
+    rate 300r/s          1              in place
+
+and functionally:
+
+    seeding      sessions 25..32 all (ok) - 67 ok entries total, 36 rc=-1 all historical
+    acceptance   ALL PASS, httpErr empty, 0 failed requests, 0 page errors, 37 canvases
+
+Why it holds: the agentd binary lives on the host at /opt/b3d/adm/b3d-agentd-new and is
+mounted over /usr/local/bin/b3d-agentd, so a restart keeps it; and the nginx edits are inside
+the container filesystem, which a restart preserves (only a recreate would revert them - the
+deploy script re-applies those).
+
+That closes the two avatar causes from this session: the 38% seeding failure and the login_cmd
+path that bypassed localisation. Both verified after a cold restart, not just in a warm process.
