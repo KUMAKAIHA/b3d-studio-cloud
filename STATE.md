@@ -1871,3 +1871,37 @@ has to send through B3DCloud with the cloud print payload rather than reuse send
 
 Also worth recording: B3DHelper being defined and B3DLan being non-null say nothing about
 connectivity. isConnected() is the only honest check, and it is false here.
+## 2026-12-10 00:35 - the cloud print chain exists in the plugin; the credential is the gate
+
+Probed every symbol the cloud print path needs, with dlopen/dlsym rather than nm (which shows
+nothing on this plugin):
+
+    bambu_network_start_print                  FOUND
+    bambu_network_upload_print_queue_content   FOUND
+    bambu_network_start_print_queue_task       FOUND
+    bambu_network_create_print_queue_project   FOUND
+    bambu_network_get_print_queue_projects     FOUND
+    bambu_network_download_print_queue_config  FOUND
+    bambu_network_get_slice_info               FOUND
+    bambu_network_get_my_token                 FOUND
+    bambu_network_get_my_profile               FOUND
+
+So the plugin can do cloud printing end to end. What it cannot do right now is authenticate:
+print_info returns 401 "请登录账号!" while is_login says 1, because the seeded token expired.
+
+Structure of the path, now clear:
+
+    page  ->  B3DCloud (wss /cloud)  ->  gateway.mjs  ->  agentd  ->  plugin
+
+gateway is a generic relay - it forwards msg.cmd verbatim and has no print-specific logic - so no
+gateway work is needed. agentd has no start_print command and no cloud print commands at all, so
+that is where the work is: bind the plugin's symbols and expose commands, then point start_print at
+B3DCloud instead of B3DLan.sendFile (which is a no-op here, measured last cycle).
+
+That is a sizeable piece: start_print takes PrintParams plus three callback types, and the cloud
+flow also needs upload_print_queue_content and the slice-info/print-queue calls around it.
+
+Priority call: the credential comes first. With the seed expired, every one of these symbols answers
+401 no matter how well it is wired - so building the whole chain now would produce a system I cannot
+verify at all. A fresh seed export or a ticket login unblocks it, and then this work can be done
+with a real 200-vs-401 signal instead of a guess.
