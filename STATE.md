@@ -1377,3 +1377,32 @@ should not spawn unbounded sessions, but it means every probe run consumes a slo
 process restarts. The practical note for the next session: if a Playwright run dies during load
 with no canvases and no console output, restart the container before investigating anything
 else - it is almost always this, not the bundle.
+## 2026-12-09 13:10 - three concurrent users verified; two false alarms cleared
+
+Tested the case a private deployment exists for - several people at once - with three separate
+browser processes, each its own context:
+
+    container anon before        103 MB
+    3 GUIs concurrently          canvas [37, 37, 37]
+      t+4s   s1 true/KUMAKAIHA   s2 true/KUMAKAIHA   s3 true/KUMAKAIHA
+      t+8s   same
+      t+12s  same
+      t+16s  same
+    container anon after         118 MB   (+15 MB)
+
+So three simultaneous desktop GUIs cost the server 15 MB and each renders fully and sees the
+account. Concurrency is not a problem at this scale.
+
+Two things from the first attempt that looked like defects and were not:
+
+1. 'session 1: login=false'. On the first run I sampled immediately after the canvas count
+   stabilised and one session had not yet completed its login round trip. Waiting four seconds
+   before reading made all three true, and they stayed true across four samples over 16 s. A
+   real failure would not heal itself.
+
+2. 'anon after: 5107 MB'. That was the HOST's cgroup, because the script runs on the host and
+   /sys/fs/cgroup there covers the three Chromium processes too. Reading the container's own
+   memory.stat through docker exec gives 118 MB. The measurement was wrong, not the memory.
+
+Both are worth remembering: sample log State after it settles, and always measure the cgroup you
+actually mean.
