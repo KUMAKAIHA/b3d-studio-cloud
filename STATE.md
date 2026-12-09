@@ -2143,3 +2143,29 @@ now a belt-and-braces measure rather than a requirement.
 Practical consequence for 211: pulling the tag and running it with the four data mounts reproduces
 exactly this result. The two host mounts on 202 exist only because I was iterating by hand; they
 are no longer load-bearing.
+## 2026-12-10 04:40 - 211 is not a blank machine; it is already serving a b3d-cloud
+
+Read-only inspection before any deployment, and it changes what 'deploy to 211' means:
+
+    211 hostname     printer
+    b3d ports        8100 listening on 0.0.0.0, 8200 on loopback
+    containers       printfarm, pf-bambu-slicer, stl-repair, b3d-cloud, wordpress-db,
+                     b3d-bundles, qinglong, napcat   (8 running)
+    b3d-cloud        image b3d-cloud-new, port 8100 -> host 8140, started 2026-12-07T13:16
+    https://211:8140 200 - it is serving
+    disk             11 GB free of 56 GB
+    /opt/b3d         exists
+
+So 211 already runs a working deployment of this project, two days old, on 8140. 'Deploy 211' is
+therefore an upgrade of a live service, not a fresh install - which raises the bar for doing it
+carefully and means a rollback point matters.
+
+One blocking fact for verification: the admin credentials I have do not work there - posting
+admin/test123456 lands on /login?bad=1, and the page stays at 0 canvases because it never gets
+past the login screen. So I cannot confirm what 211 currently renders without credentials. That
+is not a defect, it is a secret I do not have.
+
+Also worth recording: 202 cannot ssh to 211 (publickey denied) but this workstation can, with the
+same key it uses for 202. So any 211 work has to run from here, not relayed through 202.
+
+Nothing was changed on 211 in this cycle. Everything above is read-only.
