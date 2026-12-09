@@ -1723,3 +1723,32 @@ unblocks print_info / user_tasks / the device list.
 
 For the record: this does not invalidate the mapping work. The six functions are proven reachable
 (console no longer lists them); what they return depends on a live session.
+## 2026-12-09 22:45 - my 'page dies after ~90 s' finding was my own timeout, not the app
+
+Spent this cycle chasing a page that appeared to close itself between 80 and 100 s. Ruled out, in
+order:
+
+    container memory limit   limit=0, cgroup max - no limit at all
+    host OOM                 no 'killed process' in dmesg, 14.6 GB available
+    JS heap pressure         heap steady at 441 MB of a 3586 MB limit
+    wasm heap pressure       637 MB, flat, never grows
+    renderer crash           no crash event - the page emitted [CLOSE]
+    browser throttling       re-ran with backgrounding/timer-throttling disabled, same result
+
+None of it explained anything, which was the tell. The actual cause: every run was wrapped in
+'timeout 115 node skN.mjs'. The script asked for 240-300 s of observation; ssh killed the node
+process at 115 s; Playwright then reported the page as closed. Every single measurement was
+reading the harness's own guillotine.
+
+And it happened twice in five minutes: the retry with a 280 s budget was itself inside run_code,
+which caps at 120 s - so the same mistake at a higher layer. Fixed by moving the run to a
+background job that writes to /tmp/soak.out, which is not subject to either limit.
+
+Why this is worth writing down: the symptom 'page closes after ~90 s' looks exactly like a real
+runtime defect and would have justified days of investigation into memory, throttling and
+Chromium behaviour. What distinguished it from a real defect was that nothing I measured was ever
+near a limit - every number was comfortable, and the death was always at the same wall-clock
+point regardless of what the page was doing.
+
+Rule to carry: before investigating any 'it dies after N seconds' symptom, check whether my own
+timeout is N. The app's uptime was never in question; the observer's was.
