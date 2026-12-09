@@ -2343,3 +2343,32 @@ The honest accounting:
 
 So the next real step to make the device page work is the wasm side of these calls, and that needs a
 wasm build - 60+ minutes - not another agentd swap.
+## 2026-12-10 07:30 - closed the other half: the wasm side now maps bind/unbind/user_info
+
+Last cycle's agentd commands were unreachable from the page because the bridge did not map them.
+That is fixed, with the wasm implementations mirroring the agentd protocols field for field:
+
+    bind           dev_ip tab dev_id tab dev_model tab sec_link tab timezone tab improved -> rc
+                   60 s ceiling, because pairing blocks until the printer answers
+    unbind         dev_id -> rc, 30 s
+    get_user_info  rc tab identifier, split into the int* out-parameter
+
+Signatures from NetworkAgent.hpp:60/:61/:103 in both halves, so the two cannot drift apart by
+having been written from different guesses.
+
+Counts verified, not asserted (last cycle I wrote 26 when the truth was 23, and had to correct it):
+
+    CLOUD_EXPORTS            26
+    dlsym -> b3d_cloud_*     25    (logout_cmd stays a static implementation)
+    CI threshold             26
+    asm sites                3
+    file depth               0     (new functions read entry depth 1 - they sit in the anonymous
+                                   namespace like every other b3d_cloud_ function)
+
+Build 48426843876 dispatched on a6661bc. First change in several cycles that needs a wasm build
+rather than an agentd swap, so it is a 60+ minute round trip - and the thing to check on the other
+side is whether the device page stops reporting bind/unbind/get_user_info as missing.
+
+State of the bridge now: 26 exports covering identity, subscription, print info/tasks, bind/unbind,
+plate index, printer rename and user_info. Still unmapped: avatar, the report_consent family, the
+print-queue family and the model mall - all of which need agentd work first.
