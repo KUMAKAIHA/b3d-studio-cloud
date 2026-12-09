@@ -116,7 +116,10 @@ if "--sEXPORTED_FUNCTIONS" in s or "-sEXPORTED_FUNCTIONS=" in s:
         "_b3d_cloud_login", "_b3d_cloud_user_id", "_b3d_cloud_host",
         "_b3d_cloud_version", "_b3d_cloud_srv_connected", "_b3d_cloud_connect_server",
         "_b3d_cloud_refresh", "_b3d_cloud_login_cmd", "_b3d_cloud_login_info",
-        "_b3d_cloud_change_user",
+        "_b3d_cloud_change_user", "_b3d_cloud_user_name",
+        "_b3d_cloud_start_subscribe", "_b3d_cloud_stop_subscribe",
+        "_b3d_cloud_add_subscribe", "_b3d_cloud_del_subscribe",
+        "_b3d_cloud_send_message", "_b3d_cloud_enable_multi_machine",
     ]
     missing = [e for e in CLOUD_EXPORTS if e not in s]
     if not missing:

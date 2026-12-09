@@ -26,6 +26,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -266,6 +267,51 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
 {
     (void) request;
     return atoi(cloud_call("logout", "", 8000).c_str());
+}
+
+// ── Cloud subscription calls the device page needs ──
+// Signatures are copied from agentd's plugin ABI typedefs (agentd.cpp:75-84), which are the
+// ones the real plugin was built against - not guessed. Without these the app logs
+// 'can not find function bambu_network_*_subscribe' and then reports
+// 未检测到Bambu网络插件, which is why the device page never listed printers.
+extern "C" int b3d_cloud_start_subscribe(void *a, std::string payload)
+{
+    (void) a;
+    return atoi(cloud_call("start_subscribe", payload, 15000).c_str());
+}
+extern "C" int b3d_cloud_stop_subscribe(void *a, std::string payload)
+{
+    (void) a;
+    return atoi(cloud_call("stop_subscribe", payload, 15000).c_str());
+}
+extern "C" int b3d_cloud_add_subscribe(void *a, std::vector<std::string> list)
+{
+    (void) a;
+    std::string joined;
+    for (size_t i = 0; i < list.size(); i++) { if (i) joined += ','; joined += list[i]; }
+    return atoi(cloud_call("add_subscribe", joined, 15000).c_str());
+}
+extern "C" int b3d_cloud_del_subscribe(void *a, std::vector<std::string> list)
+{
+    (void) a;
+    std::string joined;
+    for (size_t i = 0; i < list.size(); i++) { if (i) joined += ','; joined += list[i]; }
+    return atoi(cloud_call("del_subscribe", joined, 15000).c_str());
+}
+extern "C" int b3d_cloud_send_message(void *a, std::string dev, std::string msg, int qos, int flag)
+{
+    (void) a;
+    return atoi(cloud_call("send_message", dev + "\t" + msg + "\t" + std::to_string(qos) + "\t" + std::to_string(flag), 15000).c_str());
+}
+extern "C" void b3d_cloud_enable_multi_machine(void *a, bool on)
+{
+    (void) a;
+    cloud_send("enable_multi_machine", on ? "1" : "0");
+}
+extern "C" std::string b3d_cloud_user_name(void *a)
+{
+    (void) a;
+    return cloud_call("user_name", "", 4000);
 }
 
 // ── The agent Bambu Studio holds ─────────────────────────────────────────────────────────────────────────────
@@ -553,6 +599,17 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_build_login_cmd", (void *) &b3d_cloud_login_cmd},
         {"bambu_network_build_login_info", (void *) &b3d_cloud_login_info},
         {"bambu_network_change_user", (void *) &b3d_cloud_change_user},
+        // The subscription family. The device page needs these to list printers; without
+        // them the app logs 'can not find function bambu_network_*_subscribe' and reports
+        // 未检测到Bambu网络插件 even though the plugin is loaded and signed in. Each is a thin
+        // call to agentd, which already implements the commands.
+        {"bambu_network_start_subscribe", (void *) &b3d_cloud_start_subscribe},
+        {"bambu_network_stop_subscribe", (void *) &b3d_cloud_stop_subscribe},
+        {"bambu_network_add_subscribe", (void *) &b3d_cloud_add_subscribe},
+        {"bambu_network_del_subscribe", (void *) &b3d_cloud_del_subscribe},
+        {"bambu_network_send_message", (void *) &b3d_cloud_send_message},
+        {"bambu_network_enable_multi_machine", (void *) &b3d_cloud_enable_multi_machine},
+        {"bambu_network_get_user_name", (void *) &b3d_cloud_user_name},
         // bambu_network_user_logout is deliberately NOT listed.
         //
         // Nothing in the app source calls it; it is reached only through this dlsym table.
