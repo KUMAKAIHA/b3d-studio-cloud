@@ -2203,3 +2203,31 @@ outside 202. That host is not part of this project's deploy chain and I have not
 Also corrected: 211's admin password is B3D_ADMIN_PASS=b3d2026admin, not the one I tried, which is
 why my earlier login landed on /login?bad=1. With it, 211 should be verifiable in a browser - but
 that is an upgrade-state question, not a code question, and it needs the user's decision first.
+## 2026-12-10 05:50 - 211 baseline measured in a real browser
+
+With the correct credentials (b3d2026admin) the current 211 state can finally be stated as
+measured facts rather than guesses:
+
+    login      admin / b3d2026admin -> /admin, accepted
+    canvases   37, in 9 iframes
+    sidebar    {login: false, name: ""}      not signed in to the Bambu cloud
+    httpErr    []                            zero HTTP >= 400
+    failed     0                             zero failed requests
+    pageErr    0                             zero page errors
+
+So 211's GUI is healthy and renders the full interface - 37 canvases, no broken requests - but it
+is not signed in to the cloud, which is consistent with it having 0 b3d_cloud_ symbols: there is no
+cloud bridge in that build to sign in with.
+
+That makes the comparison concrete. 202 and 211 are both 'working' but at different feature levels:
+
+                    renders   cloud bridge   signed in   supervision   avatar route
+    211             37         no             no          no            no
+    202             37         yes (23 syms)  yes         yes           yes
+
+Which means the upgrade is worthwhile and the target state is already proven on 202. It also means
+211 is not broken today - anyone using it gets a functioning editor minus cloud features.
+
+Still unchanged on 211: nothing was modified. The remaining blocker for upgrading is that its
+bundle comes from 172.16.0.1:8903, a host outside this project, plus the user's decision on whether
+to touch a live 8-container box.
