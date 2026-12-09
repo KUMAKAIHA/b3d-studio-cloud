@@ -1168,3 +1168,30 @@ Console during and after the wizard, three findings:
 
 So after the wizard the app is in the expected state: signed in as KUMAKAIHA, main window up,
 37 canvases, document open.
+## 2026-12-09 10:10 - slicing resources audit: engine and profiles are in place
+
+Checked what a slice would need before trying to run one, without inventing a test model:
+
+| item | result |
+| --- | --- |
+| Print::process in wasm | yes |
+| LayerRegion | yes |
+| PerimeterGenerator | yes (x2) |
+| perimeter/infill/support/layer_height strings | 304 |
+| profiles-BBL.bin as an HTTP request | never requested |
+| profiles-BBL.bin on disk | absent, and absent inside bambustudio.data |
+
+The last two look contradictory until you read the earlier boot log:
+
+    wxfs: bundle /bambu/resources/b3d-bundle/profiles-BBL.bin: 2896 files, 7.1 MB,
+          read into the heap by this thread
+
+so the profiles are loaded through the wxfs bundle layer into the wasm heap, not fetched as a
+file. A Playwright session watching responses saw zero b3d-bundle requests, which confirms it.
+So there is no missing asset to add - the slicing input data is already there.
+
+Engine symbols present + profiles loaded means the prerequisites for a slice are met. What has
+not been exercised is an actual slice, and that needs a model: there is no .3mf or .stl on the
+box, and making one would not prove anything the desktop would not also prove.
+
+Also checked and not a problem: 5.4 GB free on /, enough for slicing temp files.
