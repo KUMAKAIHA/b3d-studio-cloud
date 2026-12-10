@@ -2518,3 +2518,33 @@ linker may have merged. A threshold that fails a build while the compiler says e
 needs to produce evidence, and this one could not.
 
 Build 48449276598 dispatched; the next failure will name the symbol or not fail at all.
+## 2026-12-10 10:05 - what the 31-vs-32 investigation actually established
+
+Stopped chasing it, but the checks were worth doing because they eliminated the plausible causes and
+left one testable question for the next build. What is now known for certain:
+
+    counting method is sound
+        on the live 23-symbol bundle, grep -c '^b3d_cloud_' = 23 and a per-name grep -qx finds all
+        23. So the method is not the problem; at 32 names the wasm genuinely lacked one.
+
+    every exported name has a definition
+        cross-checked CLOUD_EXPORTS (32) against extern "C" definitions in the bridge (36): no
+        exported name is undefined. The extra four are b3d_cloud_logout_cmd and
+        b3d_cloud_user_logout plus their siblings, deliberately unexported because they end the
+        seeded session.
+
+    no conditional compilation is involved
+        the nine new functions sit at lines 274-352; every #ifdef/#ifndef block in the file is
+        outside that range (36-40, 501-505, 629-631, 868-871).
+
+    all nine are referenced by the dlsym table
+        so --gc-sections should not drop them - though it only keeps what is reachable, and a
+        merged string pool could still fold one name into a neighbour.
+
+The one thing still unverified is the most likely explanation: the live bundle is the 23-symbol
+build, which predates bind/unbind, so it cannot show whether b3d_cloud_bind survives linkage as a
+standalone string. Confirmed absent there, but that is expected and proves nothing.
+
+That answer now comes for free: the CI step prints 'absent: <name>' per missing symbol. Waiting for
+build 48449276598 is strictly better than another round of hypotheses, because it converts the
+question into a fact in one 88-minute cycle instead of five.
