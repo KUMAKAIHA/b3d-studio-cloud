@@ -3814,3 +3814,35 @@ The question to answer next is mechanical and local: why does cp -f not land, or
 afterwards. The comment at the top of the overlay step already warns that build.sh wipes
 /w/browser-port from its own copy on first run - that is the prime suspect and it is testable by
 printing the file size after build.sh starts.
+## 2026-12-11 07:00 - correcting the previous entry: the overlay DOES work
+
+Last entry concluded 'every successful build compiled upstream's agent, our bridge never ran'. That was
+wrong, and the correction matters more than the original claim.
+
+What the failed run's own output actually says, read from real lines rather than source echoes:
+
+    using our lan_printer_agent.cpp (cloud path)
+    stub symbols: 134
+
+134 b3d_cloud_ symbols in the file that was handed to the compiler. Upstream's file has zero - it has no
+cloud path at all, which is the entire reason this project exists. So the overlay works, the bridge is
+copied, and it IS being compiled.
+
+Where I went wrong: I grepped for 'using our lan_printer_agent.cpp' and 'DIAGNOSTIC: keeping the
+upstream' and treated the first match as the executed branch. Both strings appear in the log, because
+GitHub echoes the whole run: block first - the if, the then, the else, all of it. Picking a string out
+of that echo tells you nothing about which branch ran. The stub count does, and I had it in hand before
+drawing the wrong conclusion.
+
+So the real picture, which is simpler and worse than the theory it replaces:
+
+    the 37-canvas bundles that were released  ->  built from upstream's agent, stub symbols 0
+    every build carrying our cloud path       ->  stub symbols 134, and every one of them failed
+
+There is no 51-to-71 KB threshold and no configuration bug. Our bridge has been compiled exactly the
+times it got the chance, and it has never once produced an object file. The regression window is 'any
+version of ours', which is the window the whole night was spent narrowing from the wrong end.
+
+The bisect running at 88da8ee (54,804 bytes) should therefore fail in the same way, and that will
+confirm the compiler cannot digest this translation unit at all - not at 134 symbols, not at 100, not at
+the first version that included any cloud binding.
