@@ -3434,3 +3434,31 @@ the only way to notice it breaking would be a callback misbehaving later.
 Still deliberately not done: binding an actual callback. It needs decisions about who waits, how long,
 and what a dead session does - and the parts past the plumbing cannot be verified without a live
 credential. The infrastructure question is answered; the semantics one is not.
+## 2026-12-11 01:15 - first callback verified on agentd; wasm half written then removed
+
+get_mw_user_preference (NetworkAgent.hpp:132) is the simplest callback signature in the ABI - no input,
+one std::function<void(std::string)>. Implemented and measured:
+
+    mw_user_pref:        rc=0   accepted   req42     immediate reply
+    mw_user_preference:  req42                       event when the plugin calls back
+
+The tag appears in both, so a caller can distinguish its own answer from a late one belonging to an
+earlier request. First callback-shaped function in this project to work end to end, sitting on the
+event path proved last cycle.
+
+Then the wasm half: written, and removed. To be correct it would need to invoke the caller's
+std::function when the event lands, and events enter this process through b3d_lan_incoming - which is
+upstream's own entry point. The bridge does not define it; both occurrences in this file are comments
+describing upstream's behaviour. A waiter table here would store the callback with nothing to consume
+it.
+
+That is the same shape as the get_user_presets mistake and the one before it: a mechanism that looks
+complete, compiles, and does nothing. Recognising it before shipping rather than after is the only
+difference, and it came from asking 'who calls this' about the consume side rather than the produce
+side.
+
+Consequence for the nine callback names: agentd is ready, the channel is proven, and the open question
+is how the upstream app hands events into this bridge. That is a host design decision - not a mapping
+and not something more bindings can solve.
+
+Counts: exports 65, CI floor 65, asm 3. No export was added for the half-made binding.
