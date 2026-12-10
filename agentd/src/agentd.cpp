@@ -144,6 +144,11 @@ typedef int         (*FnGetOssConfig)(void*, std::string&, std::string, unsigned
 // signature bound so far: config& and pic_oss_path& are both strings that write back, so a swap shows
 // up as plausible data in the wrong field rather than as an error. Reported positionally so the
 // measurement can tell.
+// NetworkAgent.hpp:136. SlotMappingItem is six flat fields, so a list of them encodes as a repeating
+// group: amsSn|slotId|spoolId|rfid|amsId|amsType, items separated by ';'. The sibling
+// sync_ams_filaments is NOT bound - AmsSyncItem has 17 fields including a nested
+// std::vector<std::string> colors, which would need a two-level encoding that cannot be verified.
+typedef int         (*FnSyncSlotMappings)(void*, SlotMappingsSyncParams, std::string*);
 typedef int         (*FnPutRatingPictureOss)(void*, std::string&, std::string&, std::string,
                                              int, unsigned&, std::string&);
 typedef int         (*FnCreateFilamentSpool)(void*, std::string, std::string*);
@@ -231,6 +236,7 @@ struct AgentApi {
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
     FnGetOssConfig            get_oss_config = nullptr;
+    FnSyncSlotMappings        sync_slot_mappings = nullptr;
     FnPutRatingPictureOss     put_rating_picture_oss = nullptr;
     FnCreateFilamentSpool     create_filament_spool = nullptr;
     FnUpdateFilamentSpool     update_filament_spool = nullptr;
@@ -485,6 +491,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
     BIND(get_oss_config,            "bambu_network_get_oss_config");
+    BIND(sync_slot_mappings,        "bambu_network_sync_slot_mappings");
     BIND(put_rating_picture_oss,    "bambu_network_put_rating_picture_oss");
     BIND(create_filament_spool,     "bambu_network_create_filament_spool");
     BIND(update_filament_spool,     "bambu_network_update_filament_spool");
@@ -937,6 +944,33 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "sync_slots") {
+                // payload = devId \t item1;item2;...
+                // item    = amsSn|slotId|spoolId|rfid|amsId|amsType
+                auto p = proto::split(payload, '\t', 2);
+                SlotMappingsSyncParams q;
+                if (p.size() > 0) q.devId = p[0];
+                if (p.size() > 1) {
+                    // max_parts <= 1 returns the input unsplit, so 0 would yield one giant item.
+                    // 10000 is the ceiling the existing multi-value split uses.
+                    auto items = proto::split(p[1], ';', 10000);
+                    for (auto &it : items) {
+                        if (it.empty()) continue;
+                        auto fv = proto::split(it, '|', 6);
+                        SlotMappingItem m;
+                        if (fv.size() > 0) m.amsSn  = fv[0];
+                        if (fv.size() > 1) m.slotId = fv[1];
+                        if (fv.size() > 2) m.spoolId = atoi(fv[2].c_str());
+                        if (fv.size() > 3) m.rfid   = fv[3];
+                        if (fv.size() > 4) m.amsId  = atoi(fv[4].c_str());
+                        if (fv.size() > 5) m.amsType = atoi(fv[5].c_str());
+                        q.mappings.push_back(m);
+                    }
+                }
+                std::string body;
+                int rc = api.sync_slot_mappings ? api.sync_slot_mappings(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string((int) q.mappings.size()) + "\t" + body);
             }
             else if (cmd == "rating_picture_oss") {
                 // payload = model_id \t profile_id

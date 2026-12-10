@@ -269,6 +269,30 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Slot mappings sync ──
+// NetworkAgent.hpp:136. SlotMappingItem is six flat fields; items are joined with ';' and their
+// fields with '|'. The reply reports rc, how many items the handler decoded, and the body - the
+// count is what proves the encoding survived, since rc alone would look the same for a list of
+// one item and a list of ten.
+extern "C" int b3d_cloud_sync_slot_mappings(void *a, SlotMappingsSyncParams q, std::string *http_body)
+{
+    (void) a;
+    std::string items;
+    for (size_t i = 0; i < q.mappings.size(); i++) {
+        const SlotMappingItem &m = q.mappings[i];
+        if (i) items += ';';
+        items += m.amsSn + "|" + m.slotId + "|" + std::to_string(m.spoolId) + "|"
+               + m.rfid + "|" + std::to_string(m.amsId) + "|" + std::to_string(m.amsType);
+    }
+    std::string r = cloud_call("sync_slots", q.devId + "\t" + items, 25000);
+    if (r.empty()) return -1;
+    size_t t1 = r.find('\t');
+    if (t1 == std::string::npos) return atoi(r.c_str());
+    size_t t2 = r.find('\t', t1 + 1);
+    if (http_body && t2 != std::string::npos) *http_body = r.substr(t2 + 1);
+    return atoi(r.substr(0, t1).c_str());
+}
+
 // ── Rating picture upload ──
 // NetworkAgent.hpp:128-129. Four reference parameters; agentd reports all six positionally so a
 // swap between config and pic_oss_path would be visible rather than silent.
@@ -1190,6 +1214,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_sync_slot_mappings", (void *) &b3d_cloud_sync_slot_mappings},
         {"bambu_network_put_rating_picture_oss", (void *) &b3d_cloud_put_rating_picture_oss},
         {"bambu_network_get_oss_config", (void *) &b3d_cloud_get_oss_config},
         {"bambu_network_create_filament_spool", (void *) &b3d_cloud_create_filament_spool},

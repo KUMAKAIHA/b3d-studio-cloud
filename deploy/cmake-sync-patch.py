@@ -125,6 +125,7 @@ if "--sEXPORTED_FUNCTIONS" in s or "-sEXPORTED_FUNCTIONS=" in s:
         "_b3d_cloud_user_avatar", "_b3d_cloud_user_nickname", "_b3d_cloud_user_selected_machine",
         "_b3d_cloud_get_printer_firmware", "_b3d_cloud_get_model_mall_home_url",
         "_b3d_cloud_studio_info_url", "_b3d_cloud_get_filament_config",
+        "_b3d_cloud_sync_slot_mappings",
         "_b3d_cloud_put_rating_picture_oss", "_b3d_cloud_get_oss_config",
         "_b3d_cloud_create_filament_spool", "_b3d_cloud_update_filament_spool",
         "_b3d_cloud_get_slice_info",
