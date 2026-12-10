@@ -269,6 +269,43 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Tracking, child registration, subtasks ──
+// NetworkAgent.hpp:120 (no arguments), :141 (body out), :105 (subtask).
+extern "C" int b3d_cloud_track_remove_files(void *a)
+{
+    (void) a;
+    return atoi(cloud_call("track_remove_files", "", 15000).c_str());
+}
+extern "C" int b3d_cloud_get_child_registration_key(void *a, std::string *body)
+{
+    (void) a;
+    std::string r = cloud_call("child_reg_key", "", 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+extern "C" int b3d_cloud_get_subtask_info(void *a, std::string subtask_id,
+                                           std::string *task_json, unsigned *http_code,
+                                           std::string *body)
+{
+    (void) a;
+    std::string r = cloud_call("subtask_info", subtask_id, 25000);
+    if (r.empty()) return -1;
+    // rc tab code tab task_json tab body
+    size_t t1 = r.find('\t');
+    if (t1 == std::string::npos) return atoi(r.c_str());
+    size_t t2 = r.find('\t', t1 + 1);
+    size_t t3 = t2 == std::string::npos ? std::string::npos : r.find('\t', t2 + 1);
+    int rc = atoi(r.substr(0, t1).c_str());
+    if (http_code) *http_code = (unsigned) atoi(r.substr(t1 + 1, (t2 == std::string::npos ? std::string::npos : t2 - t1 - 1)).c_str());
+    if (task_json && t2 != std::string::npos)
+        *task_json = t3 == std::string::npos ? r.substr(t2 + 1) : r.substr(t2 + 1, t3 - t2 - 1);
+    if (body && t3 != std::string::npos) *body = r.substr(t3 + 1);
+    return rc;
+}
+
 // ── Studio info and filament config ──
 // NetworkAgent.hpp:78 (std::string out) and :100 (int with std::string* body).
 extern "C" std::string b3d_cloud_studio_info_url(void *a)
@@ -878,6 +915,9 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_track_remove_files", (void *) &b3d_cloud_track_remove_files},
+        {"bambu_network_get_child_registration_key", (void *) &b3d_cloud_get_child_registration_key},
+        {"bambu_network_get_subtask_info", (void *) &b3d_cloud_get_subtask_info},
         {"bambu_network_get_studio_info_url", (void *) &b3d_cloud_studio_info_url},
         {"bambu_network_get_filament_config", (void *) &b3d_cloud_get_filament_config},
         {"bambu_network_get_model_mall_home_url", (void *) &b3d_cloud_get_model_mall_home_url},

@@ -118,6 +118,10 @@ typedef int         (*FnGetModelMallHomeUrl)(void*, std::string*);
 // NetworkAgent.hpp:78 and :100 - neither takes a callback.
 typedef std::string (*FnGetStudioInfoUrl)(void*);
 typedef int         (*FnGetFilamentConfig)(void*, std::string*);
+// NetworkAgent.hpp:120 (no arguments), :141 (body out), :105 (subtask).
+typedef int         (*FnTrackRemoveFiles)(void*);
+typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
+typedef int         (*FnGetSubtaskInfo)(void*, std::string, std::string*, unsigned*, std::string*);
 typedef int         (*FnGetMyMessage)(void*, int, int, int, unsigned*, std::string*);
 typedef int         (*FnCheckUserTaskReport)(void*, int*, bool*);
 typedef std::string (*FnGetUserSelectedMachine)(void*);
@@ -180,6 +184,9 @@ struct AgentApi {
     FnGetModelMallHomeUrl     get_model_mall_home_url = nullptr;
     FnGetStudioInfoUrl        get_studio_info_url = nullptr;
     FnGetFilamentConfig       get_filament_config = nullptr;
+    FnTrackRemoveFiles        track_remove_files = nullptr;
+    FnGetChildRegistrationKey get_child_registration_key = nullptr;
+    FnGetSubtaskInfo          get_subtask_info = nullptr;
     FnGetMyMessage            get_my_message = nullptr;
     FnCheckUserTaskReport     check_user_task_report = nullptr;
     FnGetUserSelectedMachine  get_user_selected_machine = nullptr;
@@ -410,6 +417,9 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_model_mall_home_url,   "bambu_network_get_model_mall_home_url");
     BIND(get_studio_info_url,       "bambu_network_get_studio_info_url");
     BIND(get_filament_config,       "bambu_network_get_filament_config");
+    BIND(track_remove_files,        "bambu_network_track_remove_files");
+    BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
+    BIND(get_subtask_info,          "bambu_network_get_subtask_info");
     BIND(get_my_message,            "bambu_network_get_my_message");
     BIND(check_user_task_report,    "bambu_network_check_user_task_report");
     BIND(get_user_selected_machine, "bambu_network_get_user_selected_machine");
@@ -842,6 +852,25 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "track_remove_files") {
+                // NetworkAgent.hpp:120 - no arguments at all.
+                send_ok(id, std::to_string(api.track_remove_files ? api.track_remove_files(agent) : -1));
+            }
+            else if (cmd == "child_reg_key") {
+                // NetworkAgent.hpp:141
+                std::string body;
+                int rc = api.get_child_registration_key
+                       ? api.get_child_registration_key(agent, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "subtask_info") {
+                // NetworkAgent.hpp:105: subtask_id in, task_json + http_code + body out
+                std::string task_json, body;
+                unsigned code = 0;
+                int rc = api.get_subtask_info
+                       ? api.get_subtask_info(agent, payload, &task_json, &code, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(code) + "\t" + task_json + "\t" + body);
             }
             else if (cmd == "studio_info_url") {
                 // NetworkAgent.hpp:78: std::string(void*)
