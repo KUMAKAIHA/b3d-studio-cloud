@@ -3583,3 +3583,40 @@ the reason the failure-log artifact was added this cycle.
 
 The retry (attempt 2, started 18:03) is still in the Build step. Everything else in this cycle is
 preparation for reading its answer, not a substitute for it.
+## 2026-12-11 03:45 - two identical failures pointed at one construct
+
+The retry (attempt 2, 18:03) failed exactly like the first: same FAILED unit, same line, one warning,
+zero error lines. That rules out a one-off resource death and makes the cause deterministic.
+
+How the failure reads, now that the structure is understood:
+
+    line 567  BUILD-FAILED        <- our build.sh echoing the rc
+    line 568  1                   <- that rc
+    line 569  FAILED: ...cpp.o    <- ninja printing the command that failed
+    line 570  <the em++ command>
+    line 571  warning: extern "C" std::string b3d_cloud_user_id ...
+    line 573  ##[error] Process completed with exit code 1
+
+Ninja prints a failing command followed by that command's stderr. Here the stderr holds a warning and
+nothing else - no error:, no note:, no 'N errors generated'. A compiler that rejects code says why; one
+that prints a warning and returns nonzero without a diagnostic died on the input.
+
+Found the culprit by diffing against something already working in the same file. Ten functions take
+std::function by value and have compiled for weeks:
+
+    int b3d_set_ignored_fn_login(void *, std::function<void(int, bool)>)   C++ linkage
+    extern "C" int b3d_cloud_get_mw_user_preference(void *, std::function<...>)   C linkage
+
+That is the only construct in the file pairing a C-linkage signature with a by-value C++ class type.
+A by-value std::function crosses the call boundary as a copied object with a destructor, which a C
+linkage signature cannot describe - and the compiler's response was to fail without comment rather
+than emit a diagnostic.
+
+Removed extern "C" from that one function. Nothing depends on it: the dlsym table holds a function
+pointer, so C linkage was never doing any work for a function only ever called through that pointer.
+
+Counts unchanged: exports 66, CI floor 66, asm 3, depth 0. Build 48629236063 dispatched.
+
+Two earlier diagnoses in this thread were wrong and are worth keeping visible: 'the file outgrew the
+box' (it is 74 KB) and 'the failure is in an upstream unit' (the log has exactly one Building CXX line
+and one FAILED line, both about ours).
