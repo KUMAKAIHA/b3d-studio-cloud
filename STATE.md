@@ -3403,3 +3403,34 @@ proved.
 
 Counts: exports 65, CI floor 65, asm 3. Build 48587616387 on ced1b7b; the superseded 64-export run
 cancelled.
+## 2026-12-11 00:45 - the async path nine callbacks were waiting for already worked
+
+Nine of the remaining unbound functions are callback-shaped, and they were parked because a callback
+needs an asynchronous delivery path nobody had checked. Checked it, in a real browser:
+
+    agentd send_event -> gateway -> b3d-cloud.js (type=='event') -> deliver({ev:'cloud_event'})
+                     -> C++ b3d_lan_incoming
+
+Added an 'event_probe' command that replies and then emits an event carrying the caller's own payload,
+so both directions are testable in one call:
+
+    reply        probe-accepted
+    event        {"type":"event","name":"probe","payload":"from-the-page"}
+
+Both work. The reply-before-event ordering is exactly what a callback needs, and the payload coming
+back proves the channel is not just firing but carrying data in the right direction.
+
+The existing event traffic corroborates it independently - while the page was loading, three genuine
+events arrived over the same channel: user_login, ready, and server_connected. So this was never a
+missing mechanism; it was an unexamined one.
+
+Cost two rounds to find the calling convention: the bridge exposes B3DCloud.send({cmd,payload,timeout})
+and not a call() method. The first probe failed with 'no B3DCloud.call' while the socket log showed
+healthy traffic, which is what said 'wrong name' rather than 'broken channel'.
+
+The probe stays in as a permanent self-test. Nine bindings will depend on this path and, without it,
+the only way to notice it breaking would be a callback misbehaving later.
+
+Still deliberately not done: binding an actual callback. It needs decisions about who waits, how long,
+and what a dead session does - and the parts past the plumbing cannot be verified without a live
+credential. The infrastructure question is answered; the semantics one is not.
