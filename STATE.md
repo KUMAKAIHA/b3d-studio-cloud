@@ -3462,3 +3462,28 @@ is how the upstream app hands events into this bridge. That is a host design dec
 and not something more bindings can solve.
 
 Counts: exports 65, CI floor 65, asm 3. No export was added for the half-made binding.
+## 2026-12-11 01:45 - correcting myself: the callback consumer was one dispatch case away
+
+Last cycle I wrote that get_mw_user_preference could not be finished on the wasm side because events
+enter through b3d_lan_incoming, which I called 'upstream's own entry point, which this bridge does not
+define'. That was wrong on the central fact.
+
+    b3d_lan_incoming is defined at :1377 of this same file, EMSCRIPTEN_KEEPALIVE
+    b3d-cloud.js calls it through Module.wxCall in two places
+    it dispatches camera, ssdp, connect and msg - and had no cloud_event branch
+
+So the event shape had been arriving for weeks with no consumer. The missing piece was one dispatch
+case, not a host design change.
+
+Added that branch, a waiter map keyed by the caller's tag (erased on delivery so a duplicate event
+cannot fire a callback twice), and get_mw_user_preference registering before the call and unregistering
+on failure. Exports 66, CI floor 66, asm 3, depth 0.
+
+How the mistake happened, because it is the most useful part: I searched /opt/bswasm-src - the
+upstream tree - for b3d_lan_incoming, found nothing, and treated that as confirmation it was external.
+It should have said 'now search this repository'. The file I needed was the one I had edited twenty
+times in the same session.
+
+Effect on the nine remaining callback names: the blocker changes from 'no delivery path' to 'each needs
+its own tag convention and failure semantics'. That is ordinary work, and it is now unblocked rather
+than parked.
