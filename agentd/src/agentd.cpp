@@ -109,6 +109,8 @@ typedef int         (*FnReportConsent)(void*, std::string);
 typedef int         (*FnGetPrintQueueProjects)(void*, PrintQueueProjectsQueryParams, std::string*);
 typedef int         (*FnDeletePrintQueueProject)(void*, PrintQueueProjectDeleteParams, std::string*);
 typedef int         (*FnGetFilamentSpools)(void*, FilamentQueryParams, std::string*);
+// NetworkAgent.hpp:101 - same shape as query_bind_status, no callback.
+typedef int         (*FnGetPrinterFirmware)(void*, std::string, unsigned*, std::string*);
 typedef int         (*FnGetMyMessage)(void*, int, int, int, unsigned*, std::string*);
 typedef int         (*FnCheckUserTaskReport)(void*, int*, bool*);
 typedef std::string (*FnGetUserSelectedMachine)(void*);
@@ -167,6 +169,7 @@ struct AgentApi {
     FnGetPrintQueueProjects   get_print_queue_projects = nullptr;
     FnDeletePrintQueueProject delete_print_queue_project = nullptr;
     FnGetFilamentSpools       get_filament_spools = nullptr;
+    FnGetPrinterFirmware      get_printer_firmware = nullptr;
     FnGetMyMessage            get_my_message = nullptr;
     FnCheckUserTaskReport     check_user_task_report = nullptr;
     FnGetUserSelectedMachine  get_user_selected_machine = nullptr;
@@ -393,6 +396,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_print_queue_projects,  "bambu_network_get_print_queue_projects");
     BIND(delete_print_queue_project,"bambu_network_delete_print_queue_project");
     BIND(get_filament_spools,       "bambu_network_get_filament_spools");
+    BIND(get_printer_firmware,      "bambu_network_get_printer_firmware");
     BIND(get_my_message,            "bambu_network_get_my_message");
     BIND(check_user_task_report,    "bambu_network_check_user_task_report");
     BIND(get_user_selected_machine, "bambu_network_get_user_selected_machine");
@@ -825,6 +829,13 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "printer_firmware") {
+                // payload = dev_id. NetworkAgent.hpp:101.
+                unsigned code = 0; std::string body;
+                int rc = api.get_printer_firmware
+                       ? api.get_printer_firmware(agent, payload, &code, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(code) + "\t" + body);
             }
             else if (cmd == "queue_projects") {
                 // payload = device_id \t status \t offset \t limit (bambu_networking.hpp:315)

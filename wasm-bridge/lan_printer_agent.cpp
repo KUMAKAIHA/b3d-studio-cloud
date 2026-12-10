@@ -269,6 +269,23 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Printer firmware ──
+// NetworkAgent.hpp:101 - same reply shape as query_bind_status, so the split is identical.
+extern "C" int b3d_cloud_get_printer_firmware(void *a, std::string dev_id,
+                                              unsigned *http_code, std::string *body)
+{
+    (void) a;
+    std::string r = cloud_call("printer_firmware", dev_id, 20000);
+    if (r.empty()) return -1;
+    size_t t1 = r.find('\t');
+    if (t1 == std::string::npos) return atoi(r.c_str());
+    size_t t2 = r.find('\t', t1 + 1);
+    int rc = atoi(r.substr(0, t1).c_str());
+    if (http_code) *http_code = (unsigned) atoi(r.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1).c_str());
+    if (body && t2 != std::string::npos) *body = r.substr(t2 + 1);
+    return rc;
+}
+
 // ── Print queue and filament ──
 // NetworkAgent.hpp:85, :88, :96. Param structs are in bambu_networking.hpp (:315, :335, :389).
 extern "C" int b3d_cloud_get_print_queue_projects(void *a, PrintQueueProjectsQueryParams q,
@@ -821,6 +838,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_printer_firmware", (void *) &b3d_cloud_get_printer_firmware},
         {"bambu_network_get_print_queue_projects", (void *) &b3d_cloud_get_print_queue_projects},
         {"bambu_network_delete_print_queue_project", (void *) &b3d_cloud_delete_print_queue_project},
         {"bambu_network_get_filament_spools", (void *) &b3d_cloud_get_filament_spools},
