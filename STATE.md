@@ -2665,3 +2665,38 @@ container-launch script should make on its own.
 
 Nothing on 211 was touched. This cycle produced the missing knowledge, which is the actual blocker -
 not the approval.
+## 2026-12-10 12:45 - proved the volume shadows the image, and found a second gap behind it
+
+Reproduced the 211 situation on 202 rather than reasoning about it: a fresh volume, the published
+image, and a marker file written only into the volume.
+
+    marker in volume                    MARKER-FROM-THE-VOLUME
+    marker in image                     NONE
+    container sees /opt/b3d/www/shadow-probe.txt   VISIBLE, with the volume's content
+
+So the mount does shadow the image's /opt/b3d/www - the mechanism is real, not inferred. (The HTTP
+fetch of the marker came back as an HTML page rather than the file, because nginx routes that path
+elsewhere; the container-level check is the one that answers the question.)
+
+Then the comparison that matters for 211 exposed a second gap:
+
+    ghcr.io/kumakaiha/b3d-studio-cloud:latest   64,467,365 bytes   23 cloud symbols
+    202, served today                           64,474,546 bytes   32 cloud symbols
+
+The published image is behind the bundle 202 actually runs. 202 is updated by swapping the site
+directory from a Release tarball; the image is built by a separate workflow. So the image has been
+tracking the wasm build only as far as the last docker.yml run, and the nine symbols added this week
+are not in it.
+
+Which means refreshing 211's volume and pulling that image would still leave 211 on 23 symbols. The
+upgrade needs two artefacts to be current, and only one of them is:
+
+    the site bundle   32 symbols, published as wasm-20261210-032634-ac314a4   current
+    the image         23 symbols, ghcr latest                                  behind
+
+Both paths work; they are just not synchronised. For 211 the bundle is what the browser loads, so
+refreshing the volume from the Release is the part that changes behaviour - but anyone assuming
+'pull latest and restart' would get a container whose own www is older than the volume they just
+wrote.
+
+Simulation cleaned up: container and volume removed, temp dirs deleted. Nothing on 211 was touched.
