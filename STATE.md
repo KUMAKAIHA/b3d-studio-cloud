@@ -2548,3 +2548,30 @@ standalone string. Confirmed absent there, but that is expected and proves nothi
 That answer now comes for free: the CI step prints 'absent: <name>' per missing symbol. Waiting for
 build 48449276598 is strictly better than another round of hypotheses, because it converts the
 question into a fact in one 88-minute cycle instead of five.
+## 2026-12-10 10:35 - 184 scripts indexed instead of deleted
+
+deploy/dev/ has 184 scripts. release-to-202.sh declares itself the single path from a published
+release to a verified deployment and is right to - but that was only discoverable by reading its
+header, since every filename looked equally plausible.
+
+Generated INDEX.md from a reference scan rather than from memory:
+
+    8 entry points     release-to-202, deploy-202, install-211, run-container-211,
+                       accept-delivery, accept-new, drill-restart, drill-full-restart
+    3 genuinely referenced elsewhere
+                       inject-hfs.sh        <- STATE.md and .github/workflows/wasm.yml
+                       patch-login-nginx.sh <- start-login.sh
+                       patch-ws.sh          <- install-services.sh
+    173 with no inbound reference
+
+Not deleted, and the reason is concrete: nearly every one encodes a measurement that cost an hour or
+more. The 31-vs-32 hunt this week would have been shorter with two of them (check-agentd-build.sh,
+hash-check.sh). Deleting discards the reasoning, not just the code.
+
+They are grouped by what they were investigating - link experiments, rollback rehearsals,
+verification probes, asset builds, acceptance variants - so a reader can find the relevant one
+without opening all 173. The header states the rule in bold: deploying is release-to-202.sh, nothing
+else.
+
+Worth noting the scan also found something I would have guessed wrong: inject-hfs.sh is referenced by
+the WASM workflow itself. A filename-based cleanup would have deleted a build input.
