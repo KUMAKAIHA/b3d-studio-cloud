@@ -3021,3 +3021,29 @@ declaration, based on grep for 'func_get_studio_info_url(' over NetworkAgent.hpp
 there all along - my escaped-parenthesis pattern simply never matched. dlopen proved the symbols
 exist, and a corrected header read proved the signatures exist. Neither check is sound on its own;
 the previous cycle's conclusion was wrong on both counts.
+## 2026-12-10 18:45 - tracking, child-registration, subtask-info; 43 exports
+
+Three more, selected by reading the authoritative header for signatures with no callbacks and no
+containers:
+
+    track_remove_files      int(void*)                                          NetworkAgent.hpp:120
+    get_child_registration_key int(void*, std::string*)                         :141
+    get_subtask_info        int(void*, id, std::string*, unsigned*, std::string*) :105
+
+Measured:
+
+    track_remove_files     rc=0                    real success (no arguments)
+    subtask_info           rc=0, 401 not-logged-in travels to Bambu's API and back
+    child_registration_key rc=-62                  plugin declines
+
+subtask_info's answer is the most informative result of the day. rc=0 with an HTTP 401 body means the
+call went through agentd, into the plugin, out to api.bambulab.cn and returned the API's own rejection.
+Every layer in between is therefore exercised - the negative codes elsewhere were never a plumbing
+question, and now that is evidenced rather than assumed.
+
+Counts: exports 43, CI floor 43, asm 3, depth 0. Build 48525966850 dispatched on 88da8ee; the
+superseded 40-export build was cancelled since its content is a strict subset.
+
+Six candidates remain in the same 'no callback' group but take param structs (soft_match_pending,
+device_region, slot_mappings, ams_sync and two others). They are doable with the same tab-separated
+marshalling used for the print-queue batch and are the natural next batch.
