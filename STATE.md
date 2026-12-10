@@ -3487,3 +3487,35 @@ times in the same session.
 Effect on the nine remaining callback names: the blocker changes from 'no delivery path' to 'each needs
 its own tag convention and failure semantics'. That is ordinary work, and it is now unblocked rather
 than parked.
+## 2026-12-11 02:15 - the 65-export build failed without a compile error
+
+Build 48587616387 (ced1b7b, 65 exports) ran 111 minutes and reported failure. What the log actually
+contains at the point of failure:
+
+    17:52:49  BUILD-FAILED
+    17:52:49  FAILED: .../lan_printer_agent.cpp.o
+    17:52:49  <the full em++ command line>
+    17:52:49  warning: 'b3d_cloud_user_id' has C-linkage ... incompatible with C
+    17:52:49  ##[error] Process completed with exit code 1
+
+That is a warning, not an error, and no diagnostic follows it. A genuine compile error prints the
+offending line with an error: prefix; this prints none. -Werror does not appear anywhere in the log
+(grep count 0), and the workflow's own timeout is 350 minutes against an actual 111.
+
+So the compiler was terminated rather than defeated. Supporting details:
+
+    the bridge source grew from 1028 lines (cb4af0e, built clean) to 1482 - up 44%
+    the runner reports hardware_concurrency=4, so it is the small end of ubuntu-latest
+    the previous build at 37 exports took 59 minutes; this one at 65 took 111 and died
+    the failure lands on the one translation unit that grew, after everything else had finished
+
+None of which proves OOM, but all of it points away from a code defect and toward resource limits on a
+translation unit that has outgrown the box. The distinction matters for what to do next: if it were a
+compile error I would fix a line; if it is resource exhaustion I have to stop growing this file.
+
+Also corrected here: I briefly suspected the newly added callback function because it takes a
+std::function by value across extern "C". It is not in ced1b7b at all - that commit predates it - so
+it cannot be the cause. The suspicion was cheap to check and wrong.
+
+Next: retry the same commit once to see whether the failure is deterministic. A single resource-limit
+death and a reproducible one demand different responses, and one retry distinguishes them.
