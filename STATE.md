@@ -3714,3 +3714,40 @@ report rather than ninja's output alone.
 
 Verified in the committed tree that the running commit really carries both changes - set +e at line 190
 and the artifact step present - so this run is the first to exercise them.
+## 2026-12-11 06:20 - the artifact arrived, and it proves the silence is real
+
+The set +e fix worked: run 48640903238 produced build-failed-log, 24,405 lines, where every earlier
+failure produced nothing. With the whole log in hand for the first time:
+
+    lines containing ' error: '        0
+    OOM / kill / signal markers        0
+    lan_printer_agent mentions         3   (the FAILED line, the command, one warning)
+    last meaningful output             warning at lan_printer_agent.cpp:226, then BUILD-FAILED
+
+So the absence of a diagnostic was not a truncation artifact after all. The compiler was given the file,
+emitted one warning, and the process ended. That is the whole event, now read from a complete record
+rather than inferred from a tail.
+
+And a much more important fact surfaced while checking which version last built: of the last twelve
+runs, nine were cancelled by me before finishing. Only three ran to completion and all three failed.
+
+    cb4af0e   1029 lines   51,641 bytes   BUILT OK  (37 exports)
+    88da8ee   1099 lines   54,804 bytes   cancelled - never finished
+    ...seven more cancelled, every one between 54 KB and 70 KB...
+    ced1b7b   1420 lines   70,898 bytes   FAILED
+    164991f   1487 lines   74,497 bytes   FAILED
+    9da3472   1487 lines   74,497 bytes   FAILED
+
+So the honest state is narrower than I have been acting on: nothing between 37 and 66 exports has ever
+been verified to build. I have been treating the cancelled runs as 'waiting', when each cancellation
+destroyed the only evidence that would have located the regression. The practice of cancelling a
+superseded build to save minutes has cost far more than it saved - it hid the answer to 'which change
+broke it' for a whole night.
+
+That reframes the failing commit too. ced1b7b is not necessarily the culprit; it is simply the first
+version allowed to finish after a long unobserved gap.
+
+Next experiment, and it is cheap because the version already exists: run 88da8ee (54,804 bytes, one
+step past the known-good cb4af0e) to completion and do not cancel it. If it builds, the boundary is
+somewhere above it and bisection continues; if it fails, the regression is in the first ~3 KB added
+after the last success and the search space collapses to a handful of functions.
