@@ -136,6 +136,10 @@ typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // this call needs. With no live session the reply is "{}" within a second and reload_settings treats
 // it as "no cloud presets", which is the correct degradation rather than a stall.
 // NetworkAgent.hpp:98, :99, :108. String in / string out only - no callbacks, no containers.
+// NetworkAgent.hpp:127 - reference output parameters rather than pointers. At the ABI level a
+// std::string& is a pointer, so the call works; the risk is getting their order wrong, which is why
+// the wire format below names each field position explicitly.
+typedef int         (*FnGetOssConfig)(void*, std::string&, std::string, unsigned&, std::string&);
 typedef int         (*FnCreateFilamentSpool)(void*, std::string, std::string*);
 typedef int         (*FnUpdateFilamentSpool)(void*, std::string, std::string, std::string*);
 typedef int         (*FnGetSliceInfo)(void*, std::string, std::string, int, std::string*);
@@ -220,6 +224,7 @@ struct AgentApi {
     FnTrackRemoveFiles        track_remove_files = nullptr;
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
+    FnGetOssConfig            get_oss_config = nullptr;
     FnCreateFilamentSpool     create_filament_spool = nullptr;
     FnUpdateFilamentSpool     update_filament_spool = nullptr;
     FnGetSliceInfo            get_slice_info = nullptr;
@@ -472,6 +477,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(track_remove_files,        "bambu_network_track_remove_files");
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
+    BIND(get_oss_config,            "bambu_network_get_oss_config");
     BIND(create_filament_spool,     "bambu_network_create_filament_spool");
     BIND(update_filament_spool,     "bambu_network_update_filament_spool");
     BIND(get_slice_info,            "bambu_network_get_slice_info");
@@ -923,6 +929,15 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "oss_config") {
+                // payload = country_code. Reply = rc \t http_code \t config \t http_error
+                std::string config, http_error;
+                unsigned code = 0;
+                int rc = api.get_oss_config
+                       ? api.get_oss_config(agent, config, payload, code, http_error) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(code)
+                            + "\t" + config + "\t" + http_error);
             }
             else if (cmd == "filament_create") {
                 // payload = request_body (JSON). NetworkAgent.hpp:98.
