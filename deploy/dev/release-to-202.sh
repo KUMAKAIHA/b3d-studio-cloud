@@ -97,21 +97,47 @@ mv /tmp/n.conf "$F"
 nginx -t >/dev/null 2>&1 && nginx -s reload
 ROUTE_EOF
   REMOTE 'docker exec -i b3d-adm sh -s' < /tmp/ensure-avatar-route.sh 2>/dev/null || true
-  # Keep exactly one rollback bundle. Each is ~706 MB; leaving them to accumulate took
-  # the disk to 95% once already.
+  # Keep the previous bundle as the rollback point, and delete everything older.
+  #
+  # The single-slot scheme had a subtle flaw that showed up on 202 today: every deploy rotates
+  # www.prev, so after N deploys www.prev holds generation N-1 rather than the last known-good
+  # current one. Measured: www.prev was 23 cloud symbols while live was 32 - rolling back would
+  # have jumped two generations, and the newer of the two good bundles existed nowhere on disk.
+  #
+  # So the slot is written from the OLD tree before the swap (which is what rollback needs), and
+  # a copy of the NEW tree is kept as www.good once acceptance passes - that is the artefact a
+  # future deploy can roll back TO. Both are ~706 MB, so this stays at two copies, not a pile.
   rm -rf /opt/b3d/adm/www.prev2 /opt/b3d/adm/www.prev3 /opt/b3d/adm/www.prev4 /opt/b3d/adm/www.failed 2>/dev/null || true'
 
 echo "== 4. real-browser acceptance =="
 if REMOTE "cd /opt/b3d/pw && B3D_TARGET=https://$HOST:8098/ timeout 100 node accept-web.mjs"; then
   echo
+  # Record the bundle that just passed as www.good. If a future deploy goes wrong, rolling back
+  # should land on this - a bundle somebody actually accepted - rather than on whatever happened
+  # to be in the rotating www.prev slot.
+  REMOTE 'set -e
+    rm -rf /opt/b3d/adm/www.good
+    cp -a /opt/b3d/adm/www /opt/b3d/adm/www.good
+    echo "  known-good bundle saved: $(stat -c %s /opt/b3d/adm/www.good/bambustudio.wasm) bytes"'
   echo "== PASS: ${TAG} is deployed and accepted on 202 =="
   echo "   Report to the user and WAIT for approval before touching 211."
 else
   echo
   echo "== FAIL: rolling 202 back ==" >&2
+  # Prefer www.good - the last bundle that passed acceptance - over www.prev, which is merely the
+  # tree that was live before this attempt. If this deploy is the first after a gap, www.prev can
+  # be several generations old (measured on 202: prev held 23 cloud symbols while live had 32), so
+  # rolling to it would silently regress features that had been working.
   REMOTE 'set -e
+    SRC=/opt/b3d/adm/www.prev
+    if [ -d /opt/b3d/adm/www.good ] && [ -f /opt/b3d/adm/www.good/bambustudio.wasm ]; then
+      SRC=/opt/b3d/adm/www.good
+      echo "  rollback source: www.good (last accepted bundle)"
+    else
+      echo "  rollback source: www.prev (no accepted snapshot available)"
+    fi
     rm -rf /opt/b3d/adm/www
-    mv /opt/b3d/adm/www.prev /opt/b3d/adm/www
+    cp -a "$SRC" /opt/b3d/adm/www
     docker restart b3d-adm >/dev/null
     c=000; for i in $(seq 1 45); do sleep 2; c=$(curl -sk -o /dev/null -w "%{http_code}" https://127.0.0.1:8098/healthz || true); [ "$c" = 200 ] && break; done
     echo "  rolled back, healthz=$c"'
