@@ -3225,3 +3225,29 @@ true positives immediately. Two false negatives in a row, both producing a confi
 
 The genuinely behavioural gaps remain what they were: cloud reads gated behind the expired credential,
 and the callback-shaped calls. Neither is a mapping problem.
+## 2026-12-10 21:25 - the first function that had to be taken back out
+
+Wired get_user_presets (NetworkAgent.hpp:72, the only bound call whose out-parameter is a nested map),
+marshalled it as JSON, installed it, and measured:
+
+    user_presets   TIMEOUT after 85s - it never returns
+
+With the expired credential the plugin simply blocks. And the call site is GUI_App::reload_settings
+(GUI_App.cpp:7071), which runs during startup and passes the map straight to
+preset_bundle->load_user_presets. So the binding can hang the settings reload.
+
+Removed it. The reason is written where the typedef would go, so nobody redoes the work: revisit once
+a live session exists and the call has a bounded failure path.
+
+Important qualifier measured at the same time: acceptance stayed clean while the binding was live (ALL
+PASS, 37 canvases), so the app does not currently reach that path. This was a latent hazard, not an
+active regression - which is the cheapest possible moment to take it back out.
+
+Agentd reinstalled and its hash matches the pre-experiment build exactly (85af66adebadf13f), so no
+residue.
+
+Pattern worth recording, because it is the first of its kind here. Every earlier failure announced
+itself in a return code - -11, -27, -41, whatever - and could be classified from that. This one failed
+by not answering at all. The 25-second timeout in my probe looked like a slow call; only extending it
+to 85 seconds showed that it never resolves. A binding that hangs is a different category of defect
+from a binding that errors, and the usual 'check the return code' approach cannot see it.
