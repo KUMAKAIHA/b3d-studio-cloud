@@ -52,10 +52,13 @@ REMOTE 'set -e
   # came back 429, and the app stopped booting (measured: 0 canvases, 429 on homepage3
   # images). Both are set here so a deploy cannot quietly put the old cap back.
   docker exec b3d-adm sh -c "sed -i -e s#rate=30r/s#rate=300r/s# -e s#limit_conn b3d_conn 32#limit_conn b3d_conn 200#g /etc/nginx/sites-available/b3d" 2>/dev/null || true
-  # The profile avatar is on public-cdn.bblmw.cn. agentd already rewrites it to
-  # /b3d-avatar/, but the running image's nginx predates that route, so the request
-  # lands on the login page and comes back as text/html. Add the proxy block if it is
-  # missing, before the bambu-api location, and reload.
+  # The profile avatar is on public-cdn.bblmw.cn and agentd rewrites it to /b3d-avatar/.
+  # Images built after ecc... carry that proxy block themselves (verified: grep -c
+  # b3d-avatar /etc/nginx/sites-available/b3d returns 1 in ghcr latest), so this is now a
+  # fallback for older images and for a container that was recreated from one - not the
+  # load-bearing step it once was. Kept because the failure it prevents is nasty and
+  # silent: without the block the request lands on the login page and comes back as
+  # text/html, so the avatar is blank rather than an obvious error.
   docker exec b3d-adm sh -c '
     F=/etc/nginx/sites-available/b3d
     if ! grep -q b3d-avatar "$F"; then
