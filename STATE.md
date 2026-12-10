@@ -3148,3 +3148,27 @@ Progress, stated precisely:
 
 The next batch that can be done honestly without either a credential or callback plumbing is small:
 the plate variants marshal like their project counterparts, which are already wired.
+## 2026-12-10 20:30 - five plate variants; 54 exports; distinct error codes as evidence
+
+    plate_update   rc=-41      plate_extract  rc=-44
+    plate_sort     rc=-42      model_profile  rc=-46
+    plate_delete   rc=-43
+
+Five different codes rather than one shared failure is the point: each binding reaches its own plugin
+entry point and returns that function's own verdict. A single 'not found' for all five would have
+looked identical; these cannot be confused with a mapping that did not take.
+
+All five take int64/string param structs (NetworkAgent.hpp:89-94, structs at bambu_networking.hpp
+340-375), so they marshalled like the project variants already wired.
+
+Implementation note worth keeping: the five share an identical rc/tab/body reply, so the split went
+into one helper (b3d_plate_result) rather than five copies. I wrote a macro first and then removed it -
+it made the brace checker report depth 1 because of line continuations, and read worse than the calls
+it saved. A helper costs one function plus one line per call site; the macro cost a debugging detour.
+
+Also corrected the progress arithmetic this cycle: the console's 50 missing names include two that are
+truncations of longer ones (get_mw_user_, get_subtask), so the real figure was 48, and the honest curve
+for this work is 64 -> 48 rather than 66 -> 50.
+
+Counts: exports 54, CI floor 54, asm 3, depth 0. Build 48541745471 on e1387cf; the superseded
+49-export run cancelled.
