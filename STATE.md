@@ -3172,3 +3172,26 @@ for this work is 64 -> 48 rather than 66 -> 50.
 
 Counts: exports 54, CI floor 54, asm 3, depth 0. Build 48541745471 on e1387cf; the superseded
 49-export run cancelled.
+## 2026-12-10 20:45 - four more project variants; 58 exports
+
+    project_update             rc=-38
+    project_sort               rc=-39
+    unavailable_plates_delete  rc=-45
+    queue_config_download      rc=-58
+
+NetworkAgent.hpp:86, :87, :93, :95 - all int64/string param structs, so they marshal like the batch
+before and reuse b3d_plate_result for the reply split. Four distinct codes again, which is the only
+cheap way to show each binding reaches its own entry point.
+
+One sibling deliberately excluded: create_print_queue_project (:84) takes
+PrintQueueProjectCreateParams, which carries a std::vector<PrintQueuePlateCreateParams>. Encoding a
+vector of structs as tab-separated text would be invention rather than observation, and there is no way
+to verify it while the credential is expired.
+
+Counts: exports 58, CI floor 58, asm 3, depth 0. Build 48546506471 on 58b33bc; the superseded
+54-export run cancelled.
+
+Where the print-queue family now stands: projects (get/create-excluded/update/sort/delete) and plates
+(update/sort/delete/extract/model-profile) are all wired except the two calls whose params hold
+vectors. What remains of the original 64-name list is dominated by callbacks and credential-gated
+flows rather than by anything mechanical.
