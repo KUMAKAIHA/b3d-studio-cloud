@@ -3047,3 +3047,30 @@ superseded 40-export build was cancelled since its content is a strict subset.
 Six candidates remain in the same 'no callback' group but take param structs (soft_match_pending,
 device_region, slot_mappings, ams_sync and two others). They are doable with the same tab-separated
 marshalling used for the print-queue batch and are the natural next batch.
+## 2026-12-10 19:15 - device_region returns real JSON; 45 exports
+
+    device_region        rc=0   {"storeRegion":"CN","vdc":"us"}
+    soft_match_pending   rc=-34 (credential)
+
+post_device_region answers without a live session, and its body is the region configuration the
+slicer uses. That is the second function today returning real content and the first returning JSON a
+UI could consume - the transport is no longer merely 'verified by an error code reaching us'.
+
+Both functions marshal small all-string structs (SoftMatchPendingParams :445 with devId/amsSn,
+DeviceRegionParams :456 with DeviceId/ClientType/country/XClientCountry), the same pattern as the
+print-queue batch.
+
+Fixed a defect of my own making from the previous cycle: FnGetSubtaskInfo was typedef'd twice, once
+in the original block and once where the subtask batch was appended. C++ accepts an identical
+duplicate typedef silently, so it compiled and shipped - harmless to the binary, misleading to a
+reader. Removed mine and verified the count is 1.
+
+Counts: exports 45, CI floor 45, asm 3, depth 0.
+
+Deliberately skipped, with the reason recorded next to the declarations: sync_ams_filaments and
+sync_slot_mappings carry std::vector members in their params, which puts them in the
+container-crossing-ABI category rather than the string category.
+
+Builds 48525966850 (43 exports) cancelled in favour of 48531286695 (45). Three wasm builds have now
+been superseded mid-flight today; cancelling promptly keeps the queue honest rather than letting
+obsolete work finish and confuse the release list.
