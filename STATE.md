@@ -2840,3 +2840,35 @@ So of 129 declared functions, 78 names are mapped and 36 are exported as cloud e
 remaining work is bounded and mostly mechanical where a signature exists, with three known categories
 of exception: callbacks (get_camera_url_for_golive, get_setting_list), containers crossing the ABI
 (get_user_presets takes a nested std::map), and names with no declaration at all (start_publish).
+## 2026-12-10 15:45 - model-mall URL wired; the signature-reachable list is now empty
+
+get_model_mall_home_url (NetworkAgent.hpp:115, int(void*, std::string* url)) was the last remaining
+name with a signature simple enough to wire without inventing anything:
+
+    mall_home_url   rc=0, url empty
+
+rc=0 rather than a negative code, which is the interesting part. The other cloud reads come back
+negative because the credential is expired; this one reports success and returns an empty string. So
+binding and out-parameter both work, and the emptiness is the plugin's answer for a session that is
+signed-in-but-offline rather than a failure of the call.
+
+The other five from the same batch stay untouched, each for a concrete reason:
+
+    put_setting           std::map<std::string,std::string>* across the ABI
+    get_setting_list      ProgressFn + WasCancelledFn; agentd has no callback plumbing
+    get_setting_list2     three callbacks
+    get_design_staffpick  std::function<void(std::string)>
+    get_oss_config        two reference out-parameters (std::string&, unsigned&)
+
+Counts: exports 37, CI floor 37, asm 3, depth 0.
+
+That empties the reachable list. Every remaining console name now falls into one of the three
+categories from the previous cycle: callbacks, containers crossing the ABI, or names the plugin never
+declared (start_publish). Further progress needs a decision about callback plumbing rather than more
+binding work - and callback plumbing is exactly the kind of thing that should not be invented without
+a way to verify it.
+
+Also worth noting: the git push reported 'schannel: failed to receive handshake, SSL/TLS connection
+failed' and the commit had actually landed (local and remote both cb4af0e). The error came after the
+transfer. Verifying by comparing rev-parse rather than trusting the exit status is what kept a
+successful push from being retried as a failure.
