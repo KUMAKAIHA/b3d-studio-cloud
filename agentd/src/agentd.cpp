@@ -124,6 +124,13 @@ typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // FnGetSubtaskInfo is already declared at line 89; not repeated here.
 // NetworkAgent.hpp:109 (url out), :121 (ticket out), and the delete/detail pair. All take zero or
 // one string input, so none need the credential to be exercised at the binding level.
+// NetworkAgent.hpp:89-94 - the print-queue plate variants. Their param structs are int64 and string
+// only, so they marshal like the project variants that are already wired.
+typedef int         (*FnUpdatePrintQueuePlate)(void*, PrintQueuePlateUpdateParams, std::string*);
+typedef int         (*FnSortPrintQueuePlate)(void*, PrintQueuePlateSortParams, std::string*);
+typedef int         (*FnDeletePrintQueuePlate)(void*, PrintQueuePlateDeleteParams, std::string*);
+typedef int         (*FnExtractPrintQueuePlate)(void*, PrintQueuePlateExtractParams, std::string*);
+typedef int         (*FnGetPrintQueueModelProfile)(void*, PrintQueueModelProfileQueryParams, std::string*);
 typedef int         (*FnGetModelPublishUrl)(void*, std::string*);
 typedef int         (*FnRequestBindTicket)(void*, std::string*);
 typedef int         (*FnDeleteSetting)(void*, std::string);
@@ -195,6 +202,11 @@ struct AgentApi {
     FnTrackRemoveFiles        track_remove_files = nullptr;
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
+    FnUpdatePrintQueuePlate   update_print_queue_plate = nullptr;
+    FnSortPrintQueuePlate     sort_print_queue_plate = nullptr;
+    FnDeletePrintQueuePlate   delete_print_queue_plate = nullptr;
+    FnExtractPrintQueuePlate  extract_print_queue_plate = nullptr;
+    FnGetPrintQueueModelProfile get_print_queue_model_profile = nullptr;
     FnGetModelPublishUrl      get_model_publish_url = nullptr;
     FnRequestBindTicket       request_bind_ticket = nullptr;
     FnDeleteSetting           delete_setting = nullptr;
@@ -434,6 +446,11 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(track_remove_files,        "bambu_network_track_remove_files");
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
+    BIND(update_print_queue_plate,  "bambu_network_update_print_queue_plate");
+    BIND(sort_print_queue_plate,    "bambu_network_sort_print_queue_plate");
+    BIND(delete_print_queue_plate,  "bambu_network_delete_print_queue_plate");
+    BIND(extract_print_queue_plate, "bambu_network_extract_print_queue_plate");
+    BIND(get_print_queue_model_profile, "bambu_network_get_print_queue_model_profile");
     BIND(get_model_publish_url,     "bambu_network_get_model_publish_url");
     BIND(request_bind_ticket,       "bambu_network_request_bind_ticket");
     BIND(delete_setting,            "bambu_network_delete_setting");
@@ -872,6 +889,57 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "plate_update") {
+                // payload = plate_id \t title
+                auto p = proto::split(payload, '\t', 2);
+                PrintQueuePlateUpdateParams q;
+                if (p.size() > 0) q.plate_id = (int64_t) strtoll(p[0].c_str(), NULL, 10);
+                if (p.size() > 1) q.title = p[1];
+                std::string body;
+                int rc = api.update_print_queue_plate ? api.update_print_queue_plate(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "plate_sort") {
+                // payload = plate_id \t project_id \t prev_plate_id
+                auto p = proto::split(payload, '\t', 3);
+                PrintQueuePlateSortParams q;
+                if (p.size() > 0) q.plate_id = (int64_t) strtoll(p[0].c_str(), NULL, 10);
+                if (p.size() > 1) q.project_id = (int64_t) strtoll(p[1].c_str(), NULL, 10);
+                if (p.size() > 2) q.prev_plate_id = (int64_t) strtoll(p[2].c_str(), NULL, 10);
+                std::string body;
+                int rc = api.sort_print_queue_plate ? api.sort_print_queue_plate(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "plate_delete") {
+                PrintQueuePlateDeleteParams q;
+                q.plate_id = (int64_t) strtoll(payload.c_str(), NULL, 10);
+                std::string body;
+                int rc = api.delete_print_queue_plate ? api.delete_print_queue_plate(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "plate_extract") {
+                // payload = plate_id \t title \t cover \t prev_project_id
+                auto p = proto::split(payload, '\t', 4);
+                PrintQueuePlateExtractParams q;
+                if (p.size() > 0) q.plate_id = (int64_t) strtoll(p[0].c_str(), NULL, 10);
+                if (p.size() > 1) q.title = p[1];
+                if (p.size() > 2) q.cover = p[2];
+                if (p.size() > 3) q.prev_project_id = (int64_t) strtoll(p[3].c_str(), NULL, 10);
+                std::string body;
+                int rc = api.extract_print_queue_plate ? api.extract_print_queue_plate(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "model_profile") {
+                // payload = profile_id \t model_id
+                auto p = proto::split(payload, '\t', 2);
+                PrintQueueModelProfileQueryParams q;
+                if (p.size() > 0) q.profile_id = (int64_t) strtoll(p[0].c_str(), NULL, 10);
+                if (p.size() > 1) q.model_id = p[1];
+                std::string body;
+                int rc = api.get_print_queue_model_profile
+                       ? api.get_print_queue_model_profile(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
             }
             else if (cmd == "publish_url") {
                 // NetworkAgent.hpp:109

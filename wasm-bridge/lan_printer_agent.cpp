@@ -269,6 +269,50 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Print-queue plate variants ──
+// NetworkAgent.hpp:89-94. All five share the same rc/tab/body reply shape, so the split lives in
+// one helper rather than five copies of the same six lines. A macro was tried first and rejected:
+// it made the brace checker report a depth of 1 (line continuations) and read worse than the calls.
+static int b3d_plate_result(const std::string &r, std::string *body)
+{
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+
+extern "C" int b3d_cloud_update_print_queue_plate(void *a, PrintQueuePlateUpdateParams q, std::string *body)
+{
+    (void) a;
+    std::string pl = std::to_string(q.plate_id) + "\t" + q.title;
+    return b3d_plate_result(cloud_call("plate_update", pl, 25000), body);
+}
+extern "C" int b3d_cloud_sort_print_queue_plate(void *a, PrintQueuePlateSortParams q, std::string *body)
+{
+    (void) a;
+    std::string pl = std::to_string(q.plate_id) + "\t" + std::to_string(q.project_id)
+                   + "\t" + std::to_string(q.prev_plate_id);
+    return b3d_plate_result(cloud_call("plate_sort", pl, 25000), body);
+}
+extern "C" int b3d_cloud_delete_print_queue_plate(void *a, PrintQueuePlateDeleteParams q, std::string *body)
+{
+    (void) a;
+    return b3d_plate_result(cloud_call("plate_delete", std::to_string(q.plate_id), 25000), body);
+}
+extern "C" int b3d_cloud_extract_print_queue_plate(void *a, PrintQueuePlateExtractParams q, std::string *body)
+{
+    (void) a;
+    std::string pl = std::to_string(q.plate_id) + "\t" + q.title + "\t" + q.cover
+                   + "\t" + std::to_string(q.prev_project_id);
+    return b3d_plate_result(cloud_call("plate_extract", pl, 25000), body);
+}
+extern "C" int b3d_cloud_get_print_queue_model_profile(void *a, PrintQueueModelProfileQueryParams q, std::string *body)
+{
+    (void) a;
+    std::string pl = std::to_string(q.profile_id) + "\t" + q.model_id;
+    return b3d_plate_result(cloud_call("model_profile", pl, 25000), body);
+}
 // ── Publish, bind-ticket, settings, mall detail ──
 // NetworkAgent.hpp:109, :121, and the delete/detail pair. All single-string or zero-input.
 extern "C" int b3d_cloud_get_model_publish_url(void *a, std::string *url)
@@ -979,6 +1023,11 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_update_print_queue_plate", (void *) &b3d_cloud_update_print_queue_plate},
+        {"bambu_network_sort_print_queue_plate", (void *) &b3d_cloud_sort_print_queue_plate},
+        {"bambu_network_delete_print_queue_plate", (void *) &b3d_cloud_delete_print_queue_plate},
+        {"bambu_network_extract_print_queue_plate", (void *) &b3d_cloud_extract_print_queue_plate},
+        {"bambu_network_get_print_queue_model_profile", (void *) &b3d_cloud_get_print_queue_model_profile},
         {"bambu_network_get_model_publish_url", (void *) &b3d_cloud_get_model_publish_url},
         {"bambu_network_request_bind_ticket", (void *) &b3d_cloud_request_bind_ticket},
         {"bambu_network_delete_setting", (void *) &b3d_cloud_delete_setting},
