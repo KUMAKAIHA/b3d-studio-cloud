@@ -2597,3 +2597,38 @@ next reader to the wrong file with confidence. The cost of checking was ten file
 Live deployment re-accepted in a real browser while the build ran: ALL PASS, 37 canvases, httpErr
 empty, 0 failed requests, 0 page errors - the 23-symbol bundle is still healthy and unrelated to the
 pending 32-symbol build.
+## 2026-12-10 11:40 - the 31-vs-32 mystery was a leading space
+
+Two builds failed on this (88 and 117 minutes). The cause:
+
+    b3d_cloud_check_user_task_report is stored in the wasm string table as
+    " b3d_cloud_check_user_task_report" - with a leading byte attached.
+
+    grep -c "^b3d_cloud_"                          -> 31   (counts LINES)
+    grep -o 'b3d_cloud_[a-z_]*' | sort -u | wc -l  -> 32   (counts occurrences)
+
+All 32 symbols were present the whole time. Neither failing build reported a missing name because
+the per-name check used grep -qx, which also demands a whole-line match - so it silently agreed with
+the broken count.
+
+Fixed both checks to extract occurrences first. Verified on the real artifact from
+wasm-20261210-032634-ac314a4: new method 32, old method 31, symbol demonstrably present.
+
+Then deployed that bundle through release-to-202.sh, which now works end to end:
+
+    === ALL PASS ===   37 canvases, httpErr empty, 0 failed requests, 0 page errors
+    == PASS: wasm-20261210-032634-ac314a4 is deployed and accepted on 202 ==
+
+    live bundle   64,474,546 bytes, 32 cloud symbols
+    the nine added this week, all present:
+        bind, unbind, get_user_info, user_avatar, user_nickname,
+        user_selected_machine, report_consent, get_my_message, check_user_task_report
+
+This is the third instrument in this project that answered a slightly different question than the
+one asked - after 'timeout 115 node' (my timeout, not the app's) and 'per_page=1 mixes workflows'
+(the docker run, not the wasm one). Anchored grep on binary string output belongs on that list: on
+text files it counts lines, and on strings output a line is not a symbol.
+
+The general shape: when a check fails while every other check says the thing is present, suspect the
+check. The cost of not suspecting it here was 205 minutes of build time and a full cycle of wrong
+hypotheses.
