@@ -15,7 +15,18 @@ TAG="${1:-}"
 [ -n "$TAG" ] || { echo "usage: $0 <release-tag>" >&2; exit 2; }
 
 HOST=192.168.100.202
-KEY=./.secrets/forxshell
+# Resolve the key from this script's own location rather than the caller's cwd. The relative
+# form './.secrets/forxshell' only worked when invoked from one particular directory, and the
+# key actually lives one level above the repo root, so it silently failed from anywhere else.
+# Overridable for a machine that keeps it elsewhere.
+KEY="${B3D_SSH_KEY:-$(cd "$(dirname "$0")/../../.." && pwd)/.secrets/forxshell}"
+[ -f "$KEY" ] || { echo "no ssh key at $KEY (set B3D_SSH_KEY)" >&2; exit 2; }
+# On Windows the shell is MSYS, so the path above comes out as /c/Users/... - but ssh.exe is a
+# native binary and does not understand that prefix. Convert it, or ssh reports the key as
+# missing while the file is demonstrably there.
+case "$KEY" in
+  /[a-zA-Z]/*) KEY="$(cygpath -w "$KEY" 2>/dev/null || echo "$KEY")" ;;
+esac
 RURL="https://github.com/KUMAKAIHA/b3d-studio-cloud/releases/download/${TAG}/site.tar.gz"
 REMOTE() { ssh -i "$KEY" -p 22022 -o BatchMode=yes -o StrictHostKeyChecking=no root@$HOST "$@"; }
 
@@ -52,17 +63,24 @@ REMOTE 'set -e
   # came back 429, and the app stopped booting (measured: 0 canvases, 429 on homepage3
   # images). Both are set here so a deploy cannot quietly put the old cap back.
   docker exec b3d-adm sh -c "sed -i -e s#rate=30r/s#rate=300r/s# -e s#limit_conn b3d_conn 32#limit_conn b3d_conn 200#g /etc/nginx/sites-available/b3d" 2>/dev/null || true
-  # The profile avatar is on public-cdn.bblmw.cn and agentd rewrites it to /b3d-avatar/.
-  # Images built after ecc... carry that proxy block themselves (verified: grep -c
-  # b3d-avatar /etc/nginx/sites-available/b3d returns 1 in ghcr latest), so this is now a
-  # fallback for older images and for a container that was recreated from one - not the
-  # load-bearing step it once was. Kept because the failure it prevents is nasty and
-  # silent: without the block the request lands on the login page and comes back as
-  # text/html, so the avatar is blank rather than an obvious error.
-  docker exec b3d-adm sh -c '
-    F=/etc/nginx/sites-available/b3d
-    if ! grep -q b3d-avatar "$F"; then
-      cat > /tmp/avblock.txt <<"EOF"
+  # The profile avatar lives on public-cdn.bblmw.cn and agentd rewrites it to /b3d-avatar/.
+  # Images built since the avatar work carry that proxy block themselves, so this is a
+  # fallback for older images and for a container recreated from one - not the load-bearing
+  # step it once was. It stays because the failure it prevents is silent: without the block
+  # the request lands on the login page and returns text/html, so the avatar is simply blank.
+  #
+  # Written as a separate script uploaded and run, rather than a heredoc inside "sh -c"
+  # inside the ssh arguments. The inline version needed three levels of quoting and died with
+  # "sh: 0: -c requires an argument" - the deployment itself had succeeded, so the script
+  # reported failure for a cosmetic reason.
+  cat > /tmp/ensure-avatar-route.sh <<'ROUTE_EOF'
+#!/bin/sh
+F=/etc/nginx/sites-available/b3d
+grep -q b3d-avatar "$F" && exit 0
+L=$(grep -n 'location \^~ /bambu-api/' "$F" | head -1 | cut -d: -f1)
+[ -n "$L" ] || exit 0
+head -n $((L-1)) "$F" > /tmp/n.conf
+cat >> /tmp/n.conf <<'BLOCK'
     location ^~ /b3d-avatar/ {
         proxy_pass https://public-cdn.bblmw.cn/;
         proxy_http_version 1.1;
@@ -73,16 +91,12 @@ REMOTE 'set -e
         proxy_buffering off;
         add_header Cross-Origin-Resource-Policy "cross-origin" always;
     }
-EOF
-      L=$(grep -n "location \^~ /bambu-api/" "$F" | head -1 | cut -d: -f1)
-      if [ -n "$L" ]; then
-        head -n $((L-1)) "$F" > /tmp/n.conf
-        cat /tmp/avblock.txt >> /tmp/n.conf
-        tail -n +$L "$F" >> /tmp/n.conf
-        mv /tmp/n.conf "$F"
-      fi
-    fi
-    nginx -t >/dev/null 2>&1 && nginx -s reload' 2>/dev/null || true
+BLOCK
+tail -n +$L "$F" >> /tmp/n.conf
+mv /tmp/n.conf "$F"
+nginx -t >/dev/null 2>&1 && nginx -s reload
+ROUTE_EOF
+  REMOTE 'docker exec -i b3d-adm sh -s' < /tmp/ensure-avatar-route.sh 2>/dev/null || true
   # Keep exactly one rollback bundle. Each is ~706 MB; leaving them to accumulate took
   # the disk to 95% once already.
   rm -rf /opt/b3d/adm/www.prev2 /opt/b3d/adm/www.prev3 /opt/b3d/adm/www.prev4 /opt/b3d/adm/www.failed 2>/dev/null || true'
