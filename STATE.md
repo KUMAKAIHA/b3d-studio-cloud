@@ -3682,3 +3682,35 @@ been truncated by a shell flag rather than by the compiler.
 
 Counts unchanged: exports 66, CI floor 66, asm 3. Build 48640903238 dispatched - that run exists
 specifically to produce a readable failure, and if it succeeds, to produce a bundle.
+## 2026-12-11 05:45 - the set +e fix proved by a controlled experiment
+
+Last cycle I found that bash -e was killing the step before the failure branch. This cycle I reproduced
+it and then fixed it, side by side, in one script:
+
+    WITHOUT set +e (the shipped behaviour for three builds)
+        out
+        exit=3                      <- script terminated here
+        (REACHED and FULL LOG SAVED never printed)
+
+    WITH set +e
+        out
+        REACHED: rc=3
+        FULL LOG SAVED: 1 lines
+        exit=0
+
+That is the whole mechanism behind three undiagnosable failures, reproduced in two lines of shell and
+fixed in one. The old version exits with the pipeline's status before any of my diagnostics run; the new
+one captures rc, writes the log, and exits cleanly so the artifact step can pick it up.
+
+Also corrected a measurement error from the previous turn: I reported the running build as '0 min' by
+subtracting updated_at from created_at. GitHub's updated_at does not advance while a run is in progress,
+so that difference is meaningless mid-run. Using the job's started_at instead:
+
+    48640903238  9da3472  in_progress  job build started 20:31:21Z  (59 min at the time of measuring)
+
+Two things are therefore true that were not before: the build in flight is genuinely running (its Build
+step is the one in progress, not a pre-flight step), and if it fails it will now produce a readable
+report rather than ninja's output alone.
+
+Verified in the committed tree that the running commit really carries both changes - set +e at line 190
+and the artifact step present - so this run is the first to exercise them.
