@@ -269,6 +269,73 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── User presets ──
+// NetworkAgent.hpp:72. The nested map arrives as JSON (category -> {name -> value}). The agentd side
+// runs the plugin call in an isolated child with an 800 ms deadline, so this returns "{}" quickly
+// when there is no live session instead of blocking the settings reload.
+extern "C" int b3d_cloud_get_user_presets(void *a,
+                                          std::map<std::string, std::map<std::string, std::string>> *presets)
+{
+    (void) a;
+    std::string r = cloud_call("user_presets", "", 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    std::string json_part = t == std::string::npos ? std::string("{}") : r.substr(t + 1);
+    int rc = t == std::string::npos ? -1 : atoi(r.substr(0, t).c_str());
+    if (!presets || json_part.empty() || json_part[0] != '{') return rc;
+    presets->clear();
+    // Minimal parse: {"cat":{"name":"value",...},...}. Values may contain escaped quotes, so
+    // this walks the string rather than using a regex.
+    size_t i = 0;
+    auto skip_ws = [&] { while (i < json_part.size() && (json_part[i]==' '||json_part[i]=='\t'||json_part[i]=='\n'||json_part[i]=='\r')) i++; };
+    auto read_string = [&](std::string &out) -> bool {
+        skip_ws();
+        if (i >= json_part.size() || json_part[i] != '"') return false;
+        i++; out.clear();
+        while (i < json_part.size()) {
+            char c = json_part[i++];
+            if (c == '\\' && i < json_part.size()) {
+                char e = json_part[i++];
+                out.push_back(e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e);
+            } else if (c == '"') return true;
+            else out.push_back(c);
+        }
+        return false;
+    };
+    skip_ws();
+    if (i >= json_part.size() || json_part[i] != '{') return rc;
+    i++;
+    while (i < json_part.size()) {
+        skip_ws();
+        if (i < json_part.size() && json_part[i] == '}') { i++; break; }
+        std::string cat;
+        if (!read_string(cat)) break;
+        skip_ws();
+        if (i >= json_part.size() || json_part[i] != ':') break;
+        i++; skip_ws();
+        if (i >= json_part.size() || json_part[i] != '{') break;
+        i++;
+        std::map<std::string, std::string> inner;
+        while (i < json_part.size()) {
+            skip_ws();
+            if (i < json_part.size() && json_part[i] == '}') { i++; break; }
+            std::string k, v;
+            if (!read_string(k)) { i = json_part.size(); break; }
+            skip_ws();
+            if (i >= json_part.size() || json_part[i] != ':') { i = json_part.size(); break; }
+            i++;
+            if (!read_string(v)) { i = json_part.size(); break; }
+            inner[k] = v;
+            skip_ws();
+            if (i < json_part.size() && json_part[i] == ',') i++;
+        }
+        (*presets)[cat] = inner;
+        skip_ws();
+        if (i < json_part.size() && json_part[i] == ',') i++;
+    }
+    return rc;
+}
+
 // ── Print-queue project variants ──
 // NetworkAgent.hpp:86, :87, :93, :95. Structs hold int64/string only; the create call (:84) is
 // excluded upstream because its param carries a std::vector.
@@ -1049,6 +1116,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_user_presets", (void *) &b3d_cloud_get_user_presets},
         {"bambu_network_update_print_queue_project", (void *) &b3d_cloud_update_print_queue_project},
         {"bambu_network_sort_print_queue_project", (void *) &b3d_cloud_sort_print_queue_project},
         {"bambu_network_delete_unavailable_print_queue_plates", (void *) &b3d_cloud_delete_unavailable_print_queue_plates},

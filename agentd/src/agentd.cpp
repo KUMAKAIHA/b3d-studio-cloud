@@ -128,11 +128,14 @@ typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // only, so they marshal like the project variants that are already wired.
 // NetworkAgent.hpp:86-87, :93, :95. All four take a struct of int64/string only. The create call
 // (:84) is excluded because PrintQueueProjectCreateParams carries a std::vector of plates.
-// NetworkAgent.hpp:72 get_user_presets is deliberately NOT bound. Measured: with the expired
-// credential the plugin blocks for at least 85 seconds and never returns, and the function is called
-// from GUI_App::reload_settings during startup. A binding that can hang the settings reload is worse
-// than a missing one, because the console message it would silence is harmless while the hang is not.
-// Revisit once a live session exists and the call has a bounded failure path.
+// NetworkAgent.hpp:72, the only bound call whose out-parameter is a nested map.
+//
+// It blocks indefinitely when the credential is expired (measured: still running at 85 s), and its
+// caller is GUI_App::reload_settings at startup. So it is run through crash_isolated, which already
+// gives us a child process with an 800 ms read deadline and a SIGKILL after it - exactly the bound
+// this call needs. With no live session the reply is "{}" within a second and reload_settings treats
+// it as "no cloud presets", which is the correct degradation rather than a stall.
+typedef int         (*FnGetUserPresets)(void*, std::map<std::string, std::map<std::string, std::string>>*);
 typedef int         (*FnUpdatePrintQueueProject)(void*, PrintQueueProjectUpdateParams, std::string*);
 typedef int         (*FnSortPrintQueueProject)(void*, PrintQueueProjectSortParams, std::string*);
 typedef int         (*FnDeleteUnavailablePlates)(void*, PrintQueueUnavailablePlatesDeleteParams, std::string*);
@@ -213,6 +216,7 @@ struct AgentApi {
     FnTrackRemoveFiles        track_remove_files = nullptr;
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
+    FnGetUserPresets          get_user_presets = nullptr;
     FnUpdatePrintQueueProject update_print_queue_project = nullptr;
     FnSortPrintQueueProject   sort_print_queue_project = nullptr;
     FnDeleteUnavailablePlates delete_unavailable_print_queue_plates = nullptr;
@@ -461,6 +465,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(track_remove_files,        "bambu_network_track_remove_files");
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
+    BIND(get_user_presets,          "bambu_network_get_user_presets");
     BIND(update_print_queue_project,"bambu_network_update_print_queue_project");
     BIND(sort_print_queue_project,  "bambu_network_sort_print_queue_project");
     BIND(delete_unavailable_print_queue_plates, "bambu_network_delete_unavailable_print_queue_plates");
@@ -908,6 +913,24 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "user_presets") {
+                // Serialise inside the isolated child so a hang costs 800 ms and a crash costs
+                // nothing. On failure the reply is "{}" - an empty preset set, not an error.
+                bool ok = false;
+                std::string body = crash_isolated([&] {
+                    std::map<std::string, std::map<std::string, std::string>> presets;
+                    int rc = api.get_user_presets ? api.get_user_presets(agent, &presets) : -1;
+                    nlohmann::json j = nlohmann::json::object();
+                    for (auto &cat : presets) {
+                        nlohmann::json inner = nlohmann::json::object();
+                        for (auto &kv : cat.second) inner[kv.first] = kv.second;
+                        j[cat.first] = inner;
+                    }
+                    return std::to_string(rc) + "\t" + j.dump();
+                }, &ok);
+                if (!ok || body.empty()) body = "-1\t{}";
+                send_ok(id, body);
             }
             else if (cmd == "project_update") {
                 // payload = project_id \t title
