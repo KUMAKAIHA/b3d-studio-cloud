@@ -123,6 +123,8 @@ if "--sEXPORTED_FUNCTIONS" in s or "-sEXPORTED_FUNCTIONS=" in s:
         "_b3d_cloud_user_print_info", "_b3d_cloud_user_tasks", "_b3d_cloud_ping_bind",
         "_b3d_cloud_bind", "_b3d_cloud_unbind", "_b3d_cloud_get_user_info",
         "_b3d_cloud_user_avatar", "_b3d_cloud_user_nickname", "_b3d_cloud_user_selected_machine",
+        "_b3d_cloud_report_consent", "_b3d_cloud_get_my_message",
+        "_b3d_cloud_check_user_task_report",
         "_b3d_cloud_query_bind_status", "_b3d_cloud_modify_printer_name",
         "_b3d_cloud_task_plate_index",
     ]

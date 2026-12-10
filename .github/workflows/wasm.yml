@@ -261,8 +261,8 @@ jobs:
           # harmless dead weight, so both sides were closed.
           n_cloud=$(strings site/bambustudio.wasm 2>/dev/null | grep -c "^b3d_cloud_" || true)
           echo "  cloud symbols in wasm: $n_cloud"
-          [ "$n_cloud" -ge 29 ] || {
-            echo "ERROR: the wasm exports $n_cloud cloud symbols, expected >= 29." >&2
+          [ "$n_cloud" -ge 32 ] || {
+            echo "ERROR: the wasm exports $n_cloud cloud symbols, expected >= 32." >&2
             echo "       EXPORTED_FUNCTIONS is missing entries; the app will have no" >&2
             echo "       cloud path even though the build succeeded." >&2
             exit 1;
