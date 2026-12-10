@@ -2786,3 +2786,27 @@ unbalanced brace, which has now produced the same false alarm three times.
 
 Build 48484128181 dispatched. As with the previous batch, the agentd half is live and the wasm half
 needs the build before the page can call them.
+## 2026-12-10 14:25 - printer firmware bound and proven; 36 exports
+
+get_printer_firmware (NetworkAgent.hpp:101) is the same reply shape as query_bind_status - dev_id in,
+http_code and body out - so it reused rather than invented the marshalling:
+
+    printer_firmware   rc=-11  401  {"code":4,"error":"请登录账号!"}
+
+Which is exactly what print_info returns, and for the same reason: the call reaches the plugin, the
+plugin asks the cloud, the seeded credential is expired. Both out-parameters are demonstrably
+exercised; only the session is absent.
+
+Deliberately skipped from the same family: get_camera_url_for_golive (:110). Its signature carries a
+std::function<void(std::string)> callback and agentd has no callback plumbing anywhere - wiring it
+would mean inventing a delivery path that cannot be verified, which is how the startup-logout
+regression got in earlier.
+
+Counts: exports 36, CI floor 36, asm 3, depth 0 (comment-aware).
+
+The sequence mattered this cycle: compile, install with md5 check, query the socket, and only then
+wire the wasm side. The wasm half is queued behind a 60+ minute build, so proving the agentd half
+first means a later wasm failure cannot be mistaken for a broken binding.
+
+Build 48488098900 dispatched on 13f2e29; the superseded 35-export run was cancelled rather than
+racing it.
