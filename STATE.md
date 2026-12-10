@@ -3556,3 +3556,30 @@ The retry (attempt 2, started 18:03) is the cheapest experiment and is already r
 the first attempt was a resource death and there is nothing to fix in the source. If it fails at the
 same unit with the same silence, the next step is to make the workflow keep the full build log instead
 of a 200-line tail - because at that point the missing information, not the code, is the blocker.
+## 2026-12-11 03:15 - the dispatch logic verified independently of the build
+
+The build keeps failing, so the cloud_event parsing was verified the other way: a standalone simulation
+of the three-layer escape round trip, with no compiler involved.
+
+    agentd writes   "-\tmw_user_preference\tp7\\t{\"a\":1}\n"     payload tab escaped by wire()
+    gateway forwards name=mw_user_preference payload="p7\t{\"a\":1}"   unescapes, rejoins on tab
+    wasm parses      tag=p7  body={\"a\":1}
+    MATCH: true
+
+So the tag survives agentd's escaping, the gateway's unescaping and the wasm side's split. That was
+worth checking on its own because the triple escape is where a payload containing tabs or quotes would
+silently corrupt - the JSON body the plugin eventually returns is exactly such a payload.
+
+Also excluded as causes of the build failure, by reading rather than guessing:
+
+    braces balanced (final depth 0, no negative excursions)
+    every required header present: atomic, map, unordered_map, functional, mutex, string, vector
+    nlohmann/json.hpp was already included and compiling in cb4af0e, so it is not new risk
+    the file is 74 KB / 1482 lines, not a compile burden
+
+Which leaves the failure unexplained rather than diagnosed. The two live candidates are 'compiler
+process died' and 'ninja output truncated before the message' - both invisible in a 200-line tail, and
+the reason the failure-log artifact was added this cycle.
+
+The retry (attempt 2, started 18:03) is still in the Build step. Everything else in this cycle is
+preparation for reading its answer, not a substitute for it.
