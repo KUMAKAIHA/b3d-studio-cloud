@@ -125,6 +125,8 @@ if "--sEXPORTED_FUNCTIONS" in s or "-sEXPORTED_FUNCTIONS=" in s:
         "_b3d_cloud_user_avatar", "_b3d_cloud_user_nickname", "_b3d_cloud_user_selected_machine",
         "_b3d_cloud_get_printer_firmware", "_b3d_cloud_get_model_mall_home_url",
         "_b3d_cloud_studio_info_url", "_b3d_cloud_get_filament_config",
+        "_b3d_cloud_get_model_publish_url", "_b3d_cloud_request_bind_ticket",
+        "_b3d_cloud_delete_setting", "_b3d_cloud_get_model_mall_detail_url",
         "_b3d_cloud_get_soft_match_pending", "_b3d_cloud_post_device_region",
         "_b3d_cloud_track_remove_files", "_b3d_cloud_get_child_registration_key",
         "_b3d_cloud_get_subtask_info",

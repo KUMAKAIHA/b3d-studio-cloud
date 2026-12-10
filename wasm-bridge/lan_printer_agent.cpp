@@ -269,6 +269,44 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Publish, bind-ticket, settings, mall detail ──
+// NetworkAgent.hpp:109, :121, and the delete/detail pair. All single-string or zero-input.
+extern "C" int b3d_cloud_get_model_publish_url(void *a, std::string *url)
+{
+    (void) a;
+    std::string r = cloud_call("publish_url", "", 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (url) *url = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+extern "C" int b3d_cloud_request_bind_ticket(void *a, std::string *ticket)
+{
+    (void) a;
+    std::string r = cloud_call("bind_ticket", "", 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (ticket) *ticket = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+extern "C" int b3d_cloud_delete_setting(void *a, std::string setting_id)
+{
+    (void) a;
+    return atoi(cloud_call("delete_setting", setting_id, 20000).c_str());
+}
+extern "C" int b3d_cloud_get_model_mall_detail_url(void *a, std::string *url, std::string id)
+{
+    (void) a;
+    std::string r = cloud_call("mall_detail_url", id, 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (url) *url = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+
 // ── Soft-match and device region ──
 // NetworkAgent.hpp:137 and :139; param structs at bambu_networking.hpp:445 and :456.
 extern "C" int b3d_cloud_get_soft_match_pending(void *a, SoftMatchPendingParams q, std::string *body)
@@ -941,6 +979,10 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_model_publish_url", (void *) &b3d_cloud_get_model_publish_url},
+        {"bambu_network_request_bind_ticket", (void *) &b3d_cloud_request_bind_ticket},
+        {"bambu_network_delete_setting", (void *) &b3d_cloud_delete_setting},
+        {"bambu_network_get_model_mall_detail_url", (void *) &b3d_cloud_get_model_mall_detail_url},
         {"bambu_network_get_soft_match_pending", (void *) &b3d_cloud_get_soft_match_pending},
         {"bambu_network_post_device_region", (void *) &b3d_cloud_post_device_region},
         {"bambu_network_track_remove_files", (void *) &b3d_cloud_track_remove_files},

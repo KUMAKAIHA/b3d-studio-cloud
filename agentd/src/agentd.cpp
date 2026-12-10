@@ -122,6 +122,12 @@ typedef int         (*FnGetFilamentConfig)(void*, std::string*);
 typedef int         (*FnTrackRemoveFiles)(void*);
 typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // FnGetSubtaskInfo is already declared at line 89; not repeated here.
+// NetworkAgent.hpp:109 (url out), :121 (ticket out), and the delete/detail pair. All take zero or
+// one string input, so none need the credential to be exercised at the binding level.
+typedef int         (*FnGetModelPublishUrl)(void*, std::string*);
+typedef int         (*FnRequestBindTicket)(void*, std::string*);
+typedef int         (*FnDeleteSetting)(void*, std::string);
+typedef int         (*FnGetModelMallDetailUrl)(void*, std::string*, std::string);
 typedef int         (*FnGetSoftMatchPending)(void*, SoftMatchPendingParams, std::string*);
 typedef int         (*FnPostDeviceRegion)(void*, DeviceRegionParams, std::string*);
 typedef int         (*FnGetMyMessage)(void*, int, int, int, unsigned*, std::string*);
@@ -189,6 +195,10 @@ struct AgentApi {
     FnTrackRemoveFiles        track_remove_files = nullptr;
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
+    FnGetModelPublishUrl      get_model_publish_url = nullptr;
+    FnRequestBindTicket       request_bind_ticket = nullptr;
+    FnDeleteSetting           delete_setting = nullptr;
+    FnGetModelMallDetailUrl   get_model_mall_detail_url = nullptr;
     FnGetSoftMatchPending     get_soft_match_pending = nullptr;
     FnPostDeviceRegion        post_device_region = nullptr;
     FnGetMyMessage            get_my_message = nullptr;
@@ -424,6 +434,10 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(track_remove_files,        "bambu_network_track_remove_files");
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
+    BIND(get_model_publish_url,     "bambu_network_get_model_publish_url");
+    BIND(request_bind_ticket,       "bambu_network_request_bind_ticket");
+    BIND(delete_setting,            "bambu_network_delete_setting");
+    BIND(get_model_mall_detail_url, "bambu_network_get_model_mall_detail_url");
     BIND(get_soft_match_pending,    "bambu_network_get_soft_match_pending");
     BIND(post_device_region,        "bambu_network_post_device_region");
     BIND(get_my_message,            "bambu_network_get_my_message");
@@ -858,6 +872,29 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "publish_url") {
+                // NetworkAgent.hpp:109
+                std::string url;
+                int rc = api.get_model_publish_url ? api.get_model_publish_url(agent, &url) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + url);
+            }
+            else if (cmd == "bind_ticket") {
+                // NetworkAgent.hpp:121 - the ticket the pairing flow hands to the cloud.
+                std::string ticket;
+                int rc = api.request_bind_ticket ? api.request_bind_ticket(agent, &ticket) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + ticket);
+            }
+            else if (cmd == "delete_setting") {
+                // NetworkAgent.hpp: one string id, no body out.
+                send_ok(id, std::to_string(api.delete_setting ? api.delete_setting(agent, payload) : -1));
+            }
+            else if (cmd == "mall_detail_url") {
+                // NetworkAgent.hpp: url out first, then the id in.
+                std::string url;
+                int rc = api.get_model_mall_detail_url
+                       ? api.get_model_mall_detail_url(agent, &url, payload) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + url);
             }
             else if (cmd == "soft_match_pending") {
                 // payload = devId \t amsSn   (bambu_networking.hpp:445)
