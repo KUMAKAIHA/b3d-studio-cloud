@@ -2434,3 +2434,26 @@ than letting two 60-minute builds race.
 Bridge coverage now spans identity, subscription, print info/tasks, bind/unbind, plate index, printer
 rename, consent, messages and task-report. Still out: the print-queue and model-mall families, which
 need agentd work of their own.
+## 2026-12-10 08:45 - a measurement mistake worth writing down
+
+Polled /actions/runs?per_page=1 and read 'completed/success', concluded the wasm build was done.
+It was not. That endpoint returns runs across ALL workflows, so per_page=1 gave me the docker run
+which had indeed finished. The wasm run for f4322a9 was still in progress:
+
+    /actions/runs                       48440412107  docker  success   <- what I read
+    /actions/workflows/wasm.yml/runs    48436012341  wasm    in_progress  <- what I wanted
+
+Two cancelled wasm runs also sat in that list (a6661bc, bc80ed7) from superseding them earlier, so a
+casual glance at 'the recent runs' would have shown three entries and no obvious signal.
+
+The fix is to query the workflow-specific endpoint when a particular workflow matters:
+
+    /actions/workflows/wasm.yml/runs?per_page=N
+
+and to check head_sha against the commit intended, not just the status of whatever came back first.
+This is the same class of error as the earlier 'timeout 115 node' incident - the measurement
+instrument answering a slightly different question than the one asked, while looking entirely
+plausible.
+
+Correct state at this moment: docker f4322a9 succeeded, wasm f4322a9 still building, live 202 still
+on the 23-symbol bundle. Nothing has been deployed from this cycle yet.
