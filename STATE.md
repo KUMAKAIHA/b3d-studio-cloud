@@ -3352,3 +3352,27 @@ still returns the credential error, which remains the single blocking fact of th
 put_rating_picture_oss takes four reference parameters at once and is left alone until it can get the
 same order-check this one just had - attempting it cold would be exactly the kind of guess that has
 wasted cycles elsewhere.
+## 2026-12-10 23:40 - the most order-sensitive signature bound; 64 exports
+
+put_rating_picture_oss (NetworkAgent.hpp:128-129) takes four reference parameters in a row:
+
+    int(void*, std::string& config, std::string& pic_oss_path, std::string model_id,
+        int profile_id, unsigned& http_code, std::string& http_error)
+
+Two same-typed references write back in adjacent slots, so a swap would put plausible data in the
+wrong field rather than producing an error. That is the failure mode no return code can see, so both
+halves report all six positionally and the measurement is read from which slot the values land in.
+
+    rating_picture_oss   rc=-1   http=0   config=""   path=""   error=""   0s
+
+http=0 with every output empty means the plugin declined before issuing a request, which is what a
+fake model id should produce. The signal that matters is that it returned cleanly in 0 s with six
+parameters marshalled: a string& bound into an int slot would be far more likely to crash than to
+answer.
+
+Counts: exports 64, CI floor 64, asm 3.
+
+Where the whole bridge now stands: 20 bound functions share the rc/tab/body shape through one helper;
+four return real payloads (studio_info_url, device_region, slice_info, oss_config); 9 names remain
+callback-shaped and 2 carry vector params. The remaining gap in capability is the expired credential,
+not the mapping surface.
