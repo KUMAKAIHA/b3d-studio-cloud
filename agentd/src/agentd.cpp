@@ -104,6 +104,11 @@ typedef std::string (*FnGetUserNickanme)(void*);
 // NetworkAgent.hpp:58, :80, :81. The token/profile pair (:117/:118) is deliberately not bound -
 // both need a ticket as input and the seed's credential is expired, so they could not be verified.
 typedef int         (*FnReportConsent)(void*, std::string);
+// NetworkAgent.hpp:85, :88, :96 - the param structs live in bambu_networking.hpp (:315, :335, :389)
+// and are small enough to send as tab-separated fields.
+typedef int         (*FnGetPrintQueueProjects)(void*, PrintQueueProjectsQueryParams, std::string*);
+typedef int         (*FnDeletePrintQueueProject)(void*, PrintQueueProjectDeleteParams, std::string*);
+typedef int         (*FnGetFilamentSpools)(void*, FilamentQueryParams, std::string*);
 typedef int         (*FnGetMyMessage)(void*, int, int, int, unsigned*, std::string*);
 typedef int         (*FnCheckUserTaskReport)(void*, int*, bool*);
 typedef std::string (*FnGetUserSelectedMachine)(void*);
@@ -159,6 +164,9 @@ struct AgentApi {
     FnQueryBindStatus         query_bind_status = nullptr;
     FnGetUserNickanme         get_user_nickanme = nullptr;
     FnReportConsent           report_consent = nullptr;
+    FnGetPrintQueueProjects   get_print_queue_projects = nullptr;
+    FnDeletePrintQueueProject delete_print_queue_project = nullptr;
+    FnGetFilamentSpools       get_filament_spools = nullptr;
     FnGetMyMessage            get_my_message = nullptr;
     FnCheckUserTaskReport     check_user_task_report = nullptr;
     FnGetUserSelectedMachine  get_user_selected_machine = nullptr;
@@ -382,6 +390,9 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_user_avatar,           "bambu_network_get_user_avatar");
     BIND(get_user_nickanme,         "bambu_network_get_user_nickanme");
     BIND(report_consent,            "bambu_network_report_consent");
+    BIND(get_print_queue_projects,  "bambu_network_get_print_queue_projects");
+    BIND(delete_print_queue_project,"bambu_network_delete_print_queue_project");
+    BIND(get_filament_spools,       "bambu_network_get_filament_spools");
     BIND(get_my_message,            "bambu_network_get_my_message");
     BIND(check_user_task_report,    "bambu_network_check_user_task_report");
     BIND(get_user_selected_machine, "bambu_network_get_user_selected_machine");
@@ -814,6 +825,42 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "queue_projects") {
+                // payload = device_id \t status \t offset \t limit (bambu_networking.hpp:315)
+                auto p = proto::split(payload, '\t', 4);
+                PrintQueueProjectsQueryParams q;
+                if (p.size() > 0) q.device_id = p[0];
+                if (p.size() > 1) q.status = p[1];
+                if (p.size() > 2) q.offset = atoi(p[2].c_str());
+                if (p.size() > 3) q.limit  = atoi(p[3].c_str());
+                std::string body;
+                int rc = api.get_print_queue_projects
+                       ? api.get_print_queue_projects(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "queue_delete_project") {
+                // payload = project_id (:335)
+                PrintQueueProjectDeleteParams q;
+                q.project_id = (int64_t) strtoll(payload.c_str(), NULL, 10);
+                std::string body;
+                int rc = api.delete_print_queue_project
+                       ? api.delete_print_queue_project(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "filament_spools") {
+                // payload = category \t status \t spool_id \t rfid \t offset \t limit (:389)
+                auto p = proto::split(payload, '\t', 6);
+                FilamentQueryParams q;
+                if (p.size() > 0) q.category = p[0];
+                if (p.size() > 1) q.status   = p[1];
+                if (p.size() > 2) q.spool_id = p[2];
+                if (p.size() > 3) q.rfid     = p[3];
+                if (p.size() > 4) q.offset   = atoi(p[4].c_str());
+                if (p.size() > 5) q.limit    = atoi(p[5].c_str());
+                std::string body;
+                int rc = api.get_filament_spools ? api.get_filament_spools(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
             }
             else if (cmd == "report_consent") {
                 // NetworkAgent.hpp:58, payload = expand string.
