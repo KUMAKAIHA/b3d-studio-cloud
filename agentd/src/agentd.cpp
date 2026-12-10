@@ -148,6 +148,13 @@ typedef int         (*FnGetOssConfig)(void*, std::string&, std::string, unsigned
 // group: amsSn|slotId|spoolId|rfid|amsId|amsType, items separated by ';'. The sibling
 // sync_ams_filaments is NOT bound - AmsSyncItem has 17 fields including a nested
 // std::vector<std::string> colors, which would need a two-level encoding that cannot be verified.
+// NetworkAgent.hpp:132 - the first callback-shaped function actually bound. The reply to the caller is
+// immediate ("accepted"); the plugin's callback fires later and is delivered as an event named
+// "mw_user_preference", which the async path (proved by event_probe) carries to the page.
+//
+// The callback captures the id of the request that started it, so a late answer from a previous call
+// cannot be mistaken for the current one.
+typedef int         (*FnGetMwUserPreference)(void*, std::function<void(std::string)>);
 typedef int         (*FnSyncSlotMappings)(void*, SlotMappingsSyncParams, std::string*);
 typedef int         (*FnPutRatingPictureOss)(void*, std::string&, std::string&, std::string,
                                              int, unsigned&, std::string&);
@@ -236,6 +243,7 @@ struct AgentApi {
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
     FnGetOssConfig            get_oss_config = nullptr;
+    FnGetMwUserPreference     get_mw_user_preference = nullptr;
     FnSyncSlotMappings        sync_slot_mappings = nullptr;
     FnPutRatingPictureOss     put_rating_picture_oss = nullptr;
     FnCreateFilamentSpool     create_filament_spool = nullptr;
@@ -491,6 +499,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
     BIND(get_oss_config,            "bambu_network_get_oss_config");
+    BIND(get_mw_user_preference,    "bambu_network_get_mw_user_preference");
     BIND(sync_slot_mappings,        "bambu_network_sync_slot_mappings");
     BIND(put_rating_picture_oss,    "bambu_network_put_rating_picture_oss");
     BIND(create_filament_spool,     "bambu_network_create_filament_spool");
@@ -1170,6 +1179,19 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 std::string body;
                 int rc = api.post_device_region ? api.post_device_region(agent, q, &body) : -1;
                 send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "mw_user_pref") {
+                // Callback-shaped: answer immediately, deliver the payload as an event when the
+                // plugin calls back. The captured id travels with the event so the page can match
+                // it to the request it made, which the event_probe path alone could not do.
+                std::string tag = payload.empty() ? std::string("0") : payload;
+                int rc = -1;
+                if (api.get_mw_user_preference) {
+                    rc = api.get_mw_user_preference(agent, [tag](std::string body) {
+                        send_event("mw_user_preference", tag + "\t" + body);
+                    });
+                }
+                send_ok(id, std::to_string(rc) + "\taccepted\t" + tag);
             }
             else if (cmd == "event_probe") {
                 // Kept as a permanent self-test of the async path, because nine callback-shaped

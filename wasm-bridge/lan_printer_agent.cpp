@@ -269,6 +269,25 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Callback-shaped calls are NOT mapped here ──
+// NetworkAgent.hpp:132 (get_mw_user_preference, no input, one std::function) was implemented on the
+// agentd side and verified working: the command replies immediately with "accepted", and the plugin's
+// callback later arrives as an event whose name is mw_user_preference and whose first field is the tag
+// the caller passed -
+//
+//     mw_user_pref:       ok  0  accepted  req42
+//     mw_user_preference: req42
+//
+// But the wasm half cannot be completed honestly. The function must invoke the caller's
+// std::function when the event lands, and the event enters this process through b3d_lan_incoming,
+// which is upstream's own entry point - this bridge does not define it, only mentions it in comments.
+// So a waiter table here would have nothing to consume it: the callback would be stored and never
+// called, which is precisely the shape of defect this project has spent cycles removing.
+//
+// What that means for the nine callback-shaped names: agentd is ready for them, the delivery channel
+// is proven, and what remains is deciding how the upstream app hands events to this bridge. That is a
+// design question about the host, not a mapping.
+
 // ── Slot mappings sync ──
 // NetworkAgent.hpp:136. SlotMappingItem is six flat fields; items are joined with ';' and their
 // fields with '|'. The reply reports rc, how many items the handler decoded, and the body - the
