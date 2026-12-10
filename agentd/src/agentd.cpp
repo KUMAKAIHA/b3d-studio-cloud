@@ -135,6 +135,10 @@ typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // gives us a child process with an 800 ms read deadline and a SIGKILL after it - exactly the bound
 // this call needs. With no live session the reply is "{}" within a second and reload_settings treats
 // it as "no cloud presets", which is the correct degradation rather than a stall.
+// NetworkAgent.hpp:98, :99, :108. String in / string out only - no callbacks, no containers.
+typedef int         (*FnCreateFilamentSpool)(void*, std::string, std::string*);
+typedef int         (*FnUpdateFilamentSpool)(void*, std::string, std::string, std::string*);
+typedef int         (*FnGetSliceInfo)(void*, std::string, std::string, int, std::string*);
 typedef int         (*FnGetUserPresets)(void*, std::map<std::string, std::map<std::string, std::string>>*);
 typedef int         (*FnUpdatePrintQueueProject)(void*, PrintQueueProjectUpdateParams, std::string*);
 typedef int         (*FnSortPrintQueueProject)(void*, PrintQueueProjectSortParams, std::string*);
@@ -216,6 +220,9 @@ struct AgentApi {
     FnTrackRemoveFiles        track_remove_files = nullptr;
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
+    FnCreateFilamentSpool     create_filament_spool = nullptr;
+    FnUpdateFilamentSpool     update_filament_spool = nullptr;
+    FnGetSliceInfo            get_slice_info = nullptr;
     FnGetUserPresets          get_user_presets = nullptr;
     FnUpdatePrintQueueProject update_print_queue_project = nullptr;
     FnSortPrintQueueProject   sort_print_queue_project = nullptr;
@@ -465,6 +472,9 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(track_remove_files,        "bambu_network_track_remove_files");
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
+    BIND(create_filament_spool,     "bambu_network_create_filament_spool");
+    BIND(update_filament_spool,     "bambu_network_update_filament_spool");
+    BIND(get_slice_info,            "bambu_network_get_slice_info");
     BIND(get_user_presets,          "bambu_network_get_user_presets");
     BIND(update_print_queue_project,"bambu_network_update_print_queue_project");
     BIND(sort_print_queue_project,  "bambu_network_sort_print_queue_project");
@@ -913,6 +923,33 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "filament_create") {
+                // payload = request_body (JSON). NetworkAgent.hpp:98.
+                std::string body;
+                int rc = api.create_filament_spool ? api.create_filament_spool(agent, payload, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "filament_update") {
+                // payload = spool_id \t request_body. NetworkAgent.hpp:99.
+                auto p = proto::split(payload, '\t', 2);
+                std::string id_part = p.size() > 0 ? p[0] : std::string();
+                std::string body_part = p.size() > 1 ? p[1] : std::string();
+                std::string body;
+                int rc = api.update_filament_spool
+                       ? api.update_filament_spool(agent, id_part, body_part, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "slice_info") {
+                // payload = project_id \t profile_id \t plate_index. NetworkAgent.hpp:108.
+                auto p = proto::split(payload, '\t', 3);
+                std::string proj = p.size() > 0 ? p[0] : std::string();
+                std::string prof = p.size() > 1 ? p[1] : std::string();
+                int plate = p.size() > 2 ? atoi(p[2].c_str()) : 0;
+                std::string slice_json;
+                int rc = api.get_slice_info
+                       ? api.get_slice_info(agent, proj, prof, plate, &slice_json) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + slice_json);
             }
             else if (cmd == "user_presets") {
                 // Serialise inside the isolated child so a hang costs 800 ms and a crash costs

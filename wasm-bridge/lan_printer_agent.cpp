@@ -269,6 +269,28 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Filament spools and slice info ──
+// NetworkAgent.hpp:98, :99, :108. String in / string out, no callbacks. All measured to return
+// promptly (0-3 s) even with the expired credential, so no isolation needed here.
+extern "C" int b3d_cloud_create_filament_spool(void *a, std::string request_body, std::string *http_body)
+{
+    (void) a;
+    return b3d_plate_result(cloud_call("filament_create", request_body, 20000), http_body);
+}
+extern "C" int b3d_cloud_update_filament_spool(void *a, std::string spool_id, std::string request_body,
+                                               std::string *http_body)
+{
+    (void) a;
+    return b3d_plate_result(cloud_call("filament_update", spool_id + "\t" + request_body, 20000), http_body);
+}
+extern "C" int b3d_cloud_get_slice_info(void *a, std::string project_id, std::string profile_id,
+                                         int plate_index, std::string *slice_json)
+{
+    (void) a;
+    std::string pl = project_id + "\t" + profile_id + "\t" + std::to_string(plate_index);
+    return b3d_plate_result(cloud_call("slice_info", pl, 25000), slice_json);
+}
+
 // ── User presets ──
 // NetworkAgent.hpp:72. The nested map arrives as JSON (category -> {name -> value}). The agentd side
 // runs the plugin call in an isolated child with an 800 ms deadline, so this returns "{}" quickly
@@ -1119,6 +1141,9 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_create_filament_spool", (void *) &b3d_cloud_create_filament_spool},
+        {"bambu_network_update_filament_spool", (void *) &b3d_cloud_update_filament_spool},
+        {"bambu_network_get_slice_info", (void *) &b3d_cloud_get_slice_info},
         {"bambu_network_get_user_presets", (void *) &b3d_cloud_get_user_presets},
         {"bambu_network_update_print_queue_project", (void *) &b3d_cloud_update_print_queue_project},
         {"bambu_network_sort_print_queue_project", (void *) &b3d_cloud_sort_print_queue_project},
