@@ -2700,3 +2700,35 @@ refreshing the volume from the Release is the part that changes behaviour - but 
 wrote.
 
 Simulation cleaned up: container and volume removed, temp dirs deleted. Nothing on 211 was touched.
+## 2026-12-10 13:15 - correction: the image is NOT behind - my local copy was stale
+
+Last cycle I reported the published image as 23 cloud symbols against 202's 32, and drew a conclusion
+about two artefacts being out of sync. That was wrong, and the error was mine:
+
+    docker run --rm --entrypoint sh ghcr.io/...:latest   ->  wasm 64,467,365 / 23 symbols
+
+but that reading came from a locally cached image. A plain 'docker pull' this cycle brought down a
+different one:
+
+    created     2026-12-10T04:01:46Z
+    wasm        64,474,546 bytes
+    cloud syms  32
+    the nine added this week: bind, unbind, get_user_info, user_avatar, user_nickname,
+                               user_selected_machine, report_consent, get_my_message,
+                               check_user_task_report - all present
+
+So the image published from commit 6594347 does carry the 32-symbol bundle, exactly as the
+timeline suggested it should (release 03:26:46Z, image built 04:01:09Z). The pipeline is in sync;
+what was out of sync was the image sitting in this host's cache.
+
+Worth being precise about the mistake because it is the fourth of its kind in this project: I treated
+'what docker run on this host reports for a tag' as 'what the registry serves for that tag'. Those
+differ whenever the local cache is older, and there is no warning - the tag matches, so it looks
+authoritative.
+
+The check that would have caught it: compare .Created or the image digest against the build I expect,
+or pull explicitly before measuring. Both are one line.
+
+Standing facts for 211, which are unaffected: its /opt/b3d/www is a volume holding a 64,009,438-byte
+bundle from 2026-12-07, the mount shadows whatever the image carries, and upgrading means refreshing
+that volume plus swapping the container. The image half of that is now known to be current.
