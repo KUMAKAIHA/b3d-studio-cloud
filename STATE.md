@@ -2632,3 +2632,36 @@ text files it counts lines, and on strings output a line is not a symbol.
 The general shape: when a check fails while every other check says the thing is present, suspect the
 check. The cost of not suspecting it here was 205 minutes of build time and a full cycle of wrong
 hypotheses.
+## 2026-12-10 12:10 - why 211 never updated: the site volume shadows the image
+
+The question that has been open since the audit - 211 has not moved since 2026-12-07 despite images
+being published - has a mechanical answer, and it is not the image.
+
+    /opt/b3d/www on 211 is a Docker volume
+    that volume held bambustudio.wasm = 64,009,438 bytes (the 7th's bundle)
+    the image had advanced twice since, and 202 runs 64,474,546 bytes / 32 cloud symbols
+
+So swapping the image on 211 changes nothing the browser loads: the mount shadows it. An upgrade is
+two operations - refresh the volume from a release, then swap the container - and run-container-211.sh
+only ever did the second. That is the entire explanation for a deployment that appeared stuck while
+everything upstream looked healthy.
+
+Two other defects in the same script, all found by reading it against reality rather than assuming:
+
+    the image was hardcoded as 'b3d-studio-cloud:test', which matched nothing:
+        container runs       b3d-cloud-new
+        local image on 211   b3d-cloud-new:latest
+        repo publishes       ghcr.io/kumakaiha/b3d-studio-cloud:latest
+    install-211.sh is a pre-container design (systemctl, /opt/nginx-b3d.conf) and no longer
+    describes this host at all - 211 runs the container, not a bare nginx vhost
+
+Fixed the script to take an image reference, pull when remote-looking, reuse the current image when
+none is given (so a re-run cannot silently change versions), print the previous image for rollback,
+and compare the volume's wasm against the image's before starting - warning plainly when the volume
+shadows the image, with the commands to refresh it.
+
+Deliberately a warning, not an automatic refresh: replacing a live site's files is not a decision a
+container-launch script should make on its own.
+
+Nothing on 211 was touched. This cycle produced the missing knowledge, which is the actual blocker -
+not the approval.
