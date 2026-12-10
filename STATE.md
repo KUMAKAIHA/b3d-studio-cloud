@@ -2457,3 +2457,35 @@ plausible.
 
 Correct state at this moment: docker f4322a9 succeeded, wasm f4322a9 still building, live 202 still
 on the 23-symbol bundle. Nothing has been deployed from this cycle yet.
+## 2026-12-10 09:10 - ran the deploy script instead of reading it
+
+The unified path deploy/dev/release-to-202.sh looked correct and had never been run from a clean
+shell. Two defects, both invisible on reading:
+
+1. KEY=./.secrets/forxshell was relative, so it only worked from one directory - and the key lives
+   one level ABOVE the repo root. Now derived from the script's own location, B3D_SSH_KEY overrides.
+
+   On Windows that still failed: the shell is MSYS so the path is /c/Users/..., and ssh.exe is a
+   native binary that does not understand the prefix. It reported the key missing while the file was
+   plainly there. Added a cygpath conversion guarded on path shape - a no-op on Linux.
+
+2. The nginx avatar-route injection was a heredoc inside 'sh -c' inside the ssh argument string.
+   Three levels of quoting, and it died with 'sh: 0: -c requires an argument'. The deployment had
+   already succeeded by then, so the script announced failure for a cosmetic reason - the worst
+   outcome, because it teaches the next person to retry a deployment that did not need it.
+
+   Now a script written to /tmp and piped via 'docker exec -i b3d-adm sh -s'. One level of quoting,
+   and it exits immediately when the route already exists, which is the normal case now.
+
+Verified by running it: 1 fetch -> 2 verify staged -> 3 swap+nginx -> 4 browser acceptance,
+
+    === ALL PASS ===  37 canvases, httpErr empty
+    == PASS: ... is deployed and accepted on 202 ==
+
+Two rules from this. A deploy script that has never been run from a clean shell is not known to
+work. And a script that reports failure after succeeding is worse than one that fails loudly.
+
+Side note: while checking the live nginx I got limit_conn 200 = 0 and briefly thought the script had
+damaged the config. It was the nested-quote grep problem again; the file has 6 limit_conn entries,
+including the 200s, rate=300r/s, and nginx -t passes. Verify config values with a script file, not a
+one-liner - this has now cost time three times.
