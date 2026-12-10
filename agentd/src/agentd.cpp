@@ -128,6 +128,11 @@ typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // only, so they marshal like the project variants that are already wired.
 // NetworkAgent.hpp:86-87, :93, :95. All four take a struct of int64/string only. The create call
 // (:84) is excluded because PrintQueueProjectCreateParams carries a std::vector of plates.
+// NetworkAgent.hpp:72 get_user_presets is deliberately NOT bound. Measured: with the expired
+// credential the plugin blocks for at least 85 seconds and never returns, and the function is called
+// from GUI_App::reload_settings during startup. A binding that can hang the settings reload is worse
+// than a missing one, because the console message it would silence is harmless while the hang is not.
+// Revisit once a live session exists and the call has a bounded failure path.
 typedef int         (*FnUpdatePrintQueueProject)(void*, PrintQueueProjectUpdateParams, std::string*);
 typedef int         (*FnSortPrintQueueProject)(void*, PrintQueueProjectSortParams, std::string*);
 typedef int         (*FnDeleteUnavailablePlates)(void*, PrintQueueUnavailablePlatesDeleteParams, std::string*);
