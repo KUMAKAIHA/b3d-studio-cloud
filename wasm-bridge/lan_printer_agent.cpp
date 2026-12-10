@@ -282,7 +282,11 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
 //
 // The tag travels in both directions so a late answer cannot be delivered to the wrong request, and the
 // waiter is erased on delivery so a duplicate event cannot fire one twice.
-extern "C" int b3d_cloud_get_mw_user_preference(void *a, std::function<void(std::string)> callback)
+// No extern "C" here on purpose. The ten b3d_set_ignored_fn_* functions above take std::function by
+// value and compile fine precisely because they use C++ linkage; declaring this one extern "C" makes
+// the by-value std::function part of a C-linkage signature, which is the one difference from them.
+// The dlsym table only stores a function pointer, so C linkage buys nothing.
+int b3d_cloud_get_mw_user_preference(void *a, std::function<void(std::string)> callback)
 {
     (void) a;
     static unsigned long long seq = 0;
