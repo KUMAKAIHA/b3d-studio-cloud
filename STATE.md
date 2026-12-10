@@ -3519,3 +3519,40 @@ it cannot be the cause. The suspicion was cheap to check and wrong.
 
 Next: retry the same commit once to see whether the failure is deterministic. A single resource-limit
 death and a reproducible one demand different responses, and one retry distinguishes them.
+## 2026-12-11 02:40 - corrected twice: the failing unit IS ours, but there is no error message
+
+Two corrections to the previous entry, both from reading the log more carefully.
+
+Correction 1 - I said the file had outgrown the box (1028 -> 1482 lines, +44%). That reasoning was
+wrong: the file is 74 KB, which is nothing for a compiler. Size was never the mechanism.
+
+Correction 2 - I then said the failure was on an upstream unit. Also wrong. The log contains exactly
+one 'Building CXX' line and one FAILED line:
+
+    [1/2] Building CXX object CMakeFiles/smoke.dir/smoke.cpp.o
+    FAILED: slic3r/.../lan_printer_agent.cpp.o
+
+so out of everything the build had left to do, this unit was the one that failed. The 110 minutes had
+gone into dependency libraries (tbb, opencv, ffmpeg, OCCT, wx, zlib), not into our file.
+
+What the failure block actually contains, read line by line:
+
+    FAILED: .../lan_printer_agent.cpp.o
+    <the full em++ command line>
+    warning: 'b3d_cloud_user_id' has C-linkage specified, but returns std::string
+      224 | extern "C" std::string b3d_cloud_user_id(void *a)
+    ##[error]Process completed with exit code 1
+
+No error: line, no note:, no 'N errors generated'. The ##[error] marker is GitHub closing the job, not
+a compiler diagnostic. A genuine type error would name the expression and the expected type; this names
+nothing.
+
+So: our unit failed, and it failed without the compiler saying why. The plausible remaining explanations
+are that the compiler process died (memory, signal) or that ninja reported a failure whose output was
+truncated by the 200-line tail the workflow keeps. The second is testable from the artifact: the
+workflow writes /tmp/build.log and tails it, so a full log would settle it.
+
+The retry (attempt 2, started 18:03) is the cheapest experiment and is already running. If it passes,
+the first attempt was a resource death and there is nothing to fix in the source. If it fails at the
+same unit with the same silence, the next step is to make the workflow keep the full build log instead
+of a 200-line tail - because at that point the missing information, not the code, is the blocker.
