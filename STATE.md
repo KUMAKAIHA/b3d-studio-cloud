@@ -2872,3 +2872,33 @@ Also worth noting: the git push reported 'schannel: failed to receive handshake,
 failed' and the commit had actually landed (local and remote both cb4af0e). The error came after the
 transfer. Verifying by comparing rev-parse rather than trusting the exit status is what kept a
 successful push from being retried as a failure.
+## 2026-12-10 16:10 - the credential problem is a missing ticket, not missing code
+
+Spent this cycle reading the login path instead of guessing at it, and the conclusion is precise:
+
+    agentd already implements the full official ticket exchange
+        ticket -> get_my_token -> accessToken + refreshToken + expiresIn
+              -> get_my_profile -> uid/name/account/avatar
+              -> change_user(info with token, refresh_token, expires_in, user) -> is_user_login
+
+so the command 'ticket_login' exists, is wired to the right five plugin symbols, and stores the
+resulting identity in g_login_info so the sidebar reports it afterwards.
+
+Everything needed to turn an expired session into a working one is therefore present except the one
+thing that cannot be synthesised: a fresh ticket from a real sign-in. Bambu's flow does not expose a
+refresh path that works without it - the plugin exports start, refresh_connection, connect_server,
+change_user and user_logout, and refresh_connection plus connect_server were both tried against the
+seeded session with no effect (server_connected stayed 0, every API call 401).
+
+So the wall is information, not implementation:
+
+    option A   export a fresh BambuNetworkEngine.conf from a signed-in desktop install and drop it
+               at /var/lib/b3d/preseed/ (what the seed mechanism expects)
+    option B   hand over one ticket, at which point `ticket_login` does the rest and writes a new
+               session without anyone touching a file
+
+Neither is something I can produce from inside this deployment, and both are one step for whoever
+owns the account.
+
+Worth recording because for several cycles the expired credential has been described as a blocker
+without saying what would unblock it. It is one ticket or one seed file.
