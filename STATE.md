@@ -2996,3 +2996,28 @@ actually exposes. That ordering costs one dlopen run and prevents writing off a 
 
 Also measured this cycle: agentd answers 53 commands and the bridge calls 38 of them; the single
 command never called is camera_url, which is the callback one and is excluded on purpose.
+## 2026-12-10 18:15 - first real cloud data, and a mapping omission found
+
+This batch returned actual data for the first time in this entire effort:
+
+    studio_info_url   https://api.bambulab.cn/v1/iot-service/api/slicer/resource
+    select_machine    rc=0
+    filament_config   rc=-31 (credential)
+
+get_studio_info_url is a pure string getter and answers with the endpoint the slicer actually talks
+to. set_user_selected_machine returns 0 because it does not need a live session. So after weeks of
+negative error codes, two functions now return what they should - which also proves the transport is
+sound end to end and the negative codes really were the credential, not the plumbing.
+
+Found a genuine omission while doing it: the console still listed
+bambu_network_set_user_selected_machine as missing even though agentd had bound it as 'select_machine'
+since early on. The getter had been mapped weeks ago; the setter never was. That is the kind of gap
+the console list catches and a code review would not.
+
+Counts: exports 40, CI floor 40, asm 3, depth 0. Build 48521046865 dispatched on d95d4cc.
+
+Method correction carried forward: last cycle I wrote off several of these names as having no
+declaration, based on grep for 'func_get_studio_info_url(' over NetworkAgent.hpp. The typedefs were
+there all along - my escaped-parenthesis pattern simply never matched. dlopen proved the symbols
+exist, and a corrected header read proved the signatures exist. Neither check is sound on its own;
+the previous cycle's conclusion was wrong on both counts.
