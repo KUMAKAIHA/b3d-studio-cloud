@@ -28,7 +28,17 @@ failure.
 
 ## Historical probes (run by hand, kept as measurements)
 
-Grouped by what they were investigating:
+Grouped by what they were investigating. The grouping comes from filename prefixes, so two
+per category were spot-checked against each script's own header comment - all five matched:
+
+    link experiments   final-link.sh       "Build the atomics libpng and relink bambustudio.html"
+    deploy/rollback    confirm-good.sh     "Confirm the running container is actually healthy..."
+    verify/probes      catch-console.sh    "The page stays on Downloading data... with 0 canvases"
+    assets/png         build-png-mt.sh     "Build libpng WITH pthreads/atomics, then relink"
+    acceptance         concurrent-load.sh  "Eight simultaneous sessions..."
+
+Filename-derived, verified against intent. If you add a script here, give it a header comment
+that says what question it answered - that comment is the only real documentation these have.
 
 ### contract / link experiments (21)
 
