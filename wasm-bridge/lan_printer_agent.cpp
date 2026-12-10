@@ -277,7 +277,10 @@ extern "C" int b3d_cloud_get_user_presets(void *a,
                                           std::map<std::string, std::map<std::string, std::string>> *presets)
 {
     (void) a;
-    std::string r = cloud_call("user_presets", "", 20000);
+    // 5 s, not the 20 s the other calls use: agentd answers this one through crash_isolated,
+    // which caps the plugin at an 800 ms read deadline and then kills the child. Waiting 20 s
+    // would only wait for a reply that is already guaranteed within one.
+    std::string r = cloud_call("user_presets", "", 5000);
     if (r.empty()) return -1;
     size_t t = r.find('\t');
     std::string json_part = t == std::string::npos ? std::string("{}") : r.substr(t + 1);
