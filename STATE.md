@@ -3751,3 +3751,28 @@ Next experiment, and it is cheap because the version already exists: run 88da8ee
 step past the known-good cb4af0e) to completion and do not cancel it. If it builds, the boundary is
 somewhere above it and bisection continues; if it fails, the regression is in the first ~3 KB added
 after the last success and the search space collapses to a handful of functions.
+## 2026-12-11 06:30 - bisect started, and the rule that makes it meaningful
+
+Dispatching an old commit needed a branch: workflow_dispatch rejects a bare SHA (422 'No ref found',
+both short and full form). So refs/heads/bisect-88da8ee was created at 88da8ee2d and the run was
+dispatched against it. That branch exists only to make the run possible and should be deleted once the
+answer is in.
+
+    run 48657968943   88da8ee   54,804 bytes   in progress
+
+Why this specific commit: it is one step past cb4af0e, the last version that built (51,641 bytes). The
+gap between them is about 3 KB of source, and nothing in that range has ever been compiled to
+completion. If it builds, everything below 55 KB is fine and the boundary lies higher; if it fails, the
+regression is inside those 3 KB and the search collapses to a few functions.
+
+The discipline this run needs, stated because I broke it nine times tonight: do not cancel it to start a
+newer build. Every cancellation so far traded a few minutes of feedback latency for the loss of the one
+data point that would have localised the regression. If a newer commit feels more urgent, the correct
+move is to let this finish and queue the other - a finished run at an old commit is worth more than a
+cancelled run at a new one, because only one of them answers a question.
+
+What is still unknown and will stay unknown until this completes: whether the build failure is a
+threshold crossed between 51 KB and 71 KB, or a specific construct introduced somewhere in that range.
+The three completed failures were all at 70 KB or above, which is consistent with a threshold but does
+not establish one - all three also postdate every change in the range, so they cannot separate size from
+content.
