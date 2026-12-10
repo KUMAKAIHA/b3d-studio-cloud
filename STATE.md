@@ -2406,3 +2406,31 @@ Counts: exports 29, dlsym->b3d_cloud_* 28, CI threshold 29, asm sites 3, depth 0
 
 Build 48426843876 (a6661bc, 26 exports) was cancelled once bc80ed7 existed - the newer commit
 contains its work plus these three. Build 48431410713 (bc80ed7) dispatched.
+## 2026-12-10 08:15 - five more symbols; 32 exports, and a deliberate omission
+
+Added report_consent, my_message and check_user_task_report on both sides. The three return different
+kinds of answer, which made them informative to test rather than just to compile:
+
+    task_report     rc=0  task_id=-1  printable=1    a real success
+    report_consent  rc=-1                            plugin declined (idempotent flag)
+    my_message      rc=-1  404 page not found        the cloud endpoint does not exist
+
+task_report answering 0/printable=1 proves the binding and both out-parameters work end to end. The
+other two now reach the plugin and come back with its own codes - which is the point, because what
+the page saw before was 'UNKNOWN:report_consent'.
+
+Deliberately not bound: get_my_token (NetworkAgent.hpp:118) and get_my_profile (:117). Both take a
+ticket as input, and with the seed credential expired there is no way to distinguish a correct
+implementation from a wrong one. Wiring unverifiable code is exactly how the startup-logout
+regression got in earlier, and the cost of being wrong there was 8 logout calls per page load.
+
+Counts: exports 32, dlsym->b3d_cloud_* 31, CI threshold 32, asm 3, depth 0.
+
+Two build-hygiene notes. The CI threshold moved 29 -> 32 in the same commit as the exports, because
+a lagging threshold lets a build that drops symbols pass and a leading one fails every build for an
+unrelated-looking reason. And the superseded bc80ed7 build was cancelled once f4322a9 existed rather
+than letting two 60-minute builds race.
+
+Bridge coverage now spans identity, subscription, print info/tasks, bind/unbind, plate index, printer
+rename, consent, messages and task-report. Still out: the print-queue and model-mall families, which
+need agentd work of their own.
