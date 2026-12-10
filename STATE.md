@@ -3098,3 +3098,25 @@ wrong implementation would be indistinguishable from the expired credential.
 Counts: exports 49, CI floor 49, asm 3, depth 0.
 
 Build 48536322852 dispatched on c2d80af; the superseded 45-export run cancelled.
+## 2026-12-10 20:05 - the truncated 'get_mw_user_' is a log artifact, not a missing function
+
+The console has been reporting bambu_network_get_mw_user_ as one of the 50 missing names, and it
+looked like an app bug - a lookup with a half-built name. Traced it, and it is nothing of the sort:
+
+    the app never builds that string. Searching the whole source tree for 'get_mw_user' finds
+    only the full names in WebViewDialog.cpp and NetworkAgent.hpp:132 -
+
+        get_mw_user_preference   std::function<void(std::string)> callback
+        get_mw_user_4ulist       (seed, limit, callback)
+
+    so 'bambu_network_get_mw_user_' is the console line being cut short for display. The real names
+    differ in their suffix, and both take a std::function callback.
+
+Two consequences. The missing count includes at least one phantom entry, so 50 is an upper bound
+rather than a precise figure - one of them cannot be satisfied by any binding because nothing asks for
+it. And the two real functions behind the truncation are callback-shaped, which puts them in the
+category this work has consistently declined to fake.
+
+Worth recording because the opposite conclusion was tempting: a half-formed symbol name in a log looks
+exactly like an app-side string-building bug, and 'fix the app' would have been a plausible and
+entirely wrong next step. Grepping for the producer before believing the log is what settled it.
