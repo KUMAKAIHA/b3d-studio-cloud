@@ -3251,3 +3251,27 @@ itself in a return code - -11, -27, -41, whatever - and could be classified from
 by not answering at all. The 25-second timeout in my probe looked like a slow call; only extending it
 to 85 seconds showed that it never resolves. A binding that hangs is a different category of defect
 from a binding that errors, and the usual 'check the return code' approach cannot see it.
+## 2026-12-10 21:45 - user presets re-added, bounded by the existing isolation helper
+
+Last cycle this binding was removed because it blocked for 85 seconds and its caller
+(GUI_App::reload_settings) runs at startup. The fix was not new machinery - agentd already had
+crash_isolated, which forks the plugin call into a child with an 800 ms read deadline and a SIGKILL
+after it. Wrapping the call in that turns an unbounded hang into a bounded failure:
+
+    measured before   TIMEOUT after 85s, never returned
+    measured after    0s   ->  rc=-1, "{}"
+
+reload_settings now gets an empty preset set within a second instead of stalling, which is the correct
+degradation for an expired credential. Acceptance stays ALL PASS with 37 canvases, so the startup path
+it guards is demonstrably healthy.
+
+The wasm half parses the JSON back into the nested map by walking the string, not with a regex:
+preset values contain escaped quotes and a regex would split inside them.
+
+The revert stays in the record on purpose. It is the only case in this effort where a binding had to
+be taken back out rather than merely reported as failing, and the property that made it dangerous - it
+returned nothing at all instead of an error code - is invisible to the 'read the return code' method
+that classified every other failure.
+
+Counts: exports 59, CI floor 59, asm 3, depth 0. Build 48557388778 on 7aa7850; the superseded
+58-export run cancelled.
