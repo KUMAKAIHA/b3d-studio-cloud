@@ -269,6 +269,45 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Print queue and filament ──
+// NetworkAgent.hpp:85, :88, :96. Param structs are in bambu_networking.hpp (:315, :335, :389).
+extern "C" int b3d_cloud_get_print_queue_projects(void *a, PrintQueueProjectsQueryParams q,
+                                                   std::string *body)
+{
+    (void) a;
+    std::string payload = q.device_id + "\t" + q.status + "\t"
+                        + std::to_string(q.offset) + "\t" + std::to_string(q.limit);
+    std::string r = cloud_call("queue_projects", payload, 25000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+extern "C" int b3d_cloud_delete_print_queue_project(void *a, PrintQueueProjectDeleteParams q,
+                                                   std::string *body)
+{
+    (void) a;
+    std::string r = cloud_call("queue_delete_project", std::to_string(q.project_id), 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+extern "C" int b3d_cloud_get_filament_spools(void *a, FilamentQueryParams q, std::string *body)
+{
+    (void) a;
+    std::string payload = q.category + "\t" + q.status + "\t" + q.spool_id + "\t" + q.rfid
+                        + "\t" + std::to_string(q.offset) + "\t" + std::to_string(q.limit);
+    std::string r = cloud_call("filament_spools", payload, 25000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+
 // ── Consent, messages and task-report ──
 // NetworkAgent.hpp:58, :80, :81.
 extern "C" int b3d_cloud_report_consent(void *a, std::string expand)
@@ -782,6 +821,9 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_print_queue_projects", (void *) &b3d_cloud_get_print_queue_projects},
+        {"bambu_network_delete_print_queue_project", (void *) &b3d_cloud_delete_print_queue_project},
+        {"bambu_network_get_filament_spools", (void *) &b3d_cloud_get_filament_spools},
         {"bambu_network_report_consent", (void *) &b3d_cloud_report_consent},
         {"bambu_network_get_my_message", (void *) &b3d_cloud_get_my_message},
         {"bambu_network_check_user_task_report", (void *) &b3d_cloud_check_user_task_report},
