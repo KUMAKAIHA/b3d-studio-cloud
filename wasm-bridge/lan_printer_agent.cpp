@@ -269,6 +269,32 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Soft-match and device region ──
+// NetworkAgent.hpp:137 and :139; param structs at bambu_networking.hpp:445 and :456.
+extern "C" int b3d_cloud_get_soft_match_pending(void *a, SoftMatchPendingParams q, std::string *body)
+{
+    (void) a;
+    std::string payload = q.devId + "\t" + q.amsSn;
+    std::string r = cloud_call("soft_match_pending", payload, 25000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+extern "C" int b3d_cloud_post_device_region(void *a, DeviceRegionParams q, std::string *body)
+{
+    (void) a;
+    std::string payload = q.DeviceId + "\t" + q.ClientType + "\t" + q.country
+                        + "\t" + q.XClientCountry;
+    std::string r = cloud_call("device_region", payload, 25000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+
 // ── Tracking, child registration, subtasks ──
 // NetworkAgent.hpp:120 (no arguments), :141 (body out), :105 (subtask).
 extern "C" int b3d_cloud_track_remove_files(void *a)
@@ -915,6 +941,8 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_soft_match_pending", (void *) &b3d_cloud_get_soft_match_pending},
+        {"bambu_network_post_device_region", (void *) &b3d_cloud_post_device_region},
         {"bambu_network_track_remove_files", (void *) &b3d_cloud_track_remove_files},
         {"bambu_network_get_child_registration_key", (void *) &b3d_cloud_get_child_registration_key},
         {"bambu_network_get_subtask_info", (void *) &b3d_cloud_get_subtask_info},

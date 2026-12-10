@@ -121,7 +121,9 @@ typedef int         (*FnGetFilamentConfig)(void*, std::string*);
 // NetworkAgent.hpp:120 (no arguments), :141 (body out), :105 (subtask).
 typedef int         (*FnTrackRemoveFiles)(void*);
 typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
-typedef int         (*FnGetSubtaskInfo)(void*, std::string, std::string*, unsigned*, std::string*);
+// FnGetSubtaskInfo is already declared at line 89; not repeated here.
+typedef int         (*FnGetSoftMatchPending)(void*, SoftMatchPendingParams, std::string*);
+typedef int         (*FnPostDeviceRegion)(void*, DeviceRegionParams, std::string*);
 typedef int         (*FnGetMyMessage)(void*, int, int, int, unsigned*, std::string*);
 typedef int         (*FnCheckUserTaskReport)(void*, int*, bool*);
 typedef std::string (*FnGetUserSelectedMachine)(void*);
@@ -187,6 +189,8 @@ struct AgentApi {
     FnTrackRemoveFiles        track_remove_files = nullptr;
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
+    FnGetSoftMatchPending     get_soft_match_pending = nullptr;
+    FnPostDeviceRegion        post_device_region = nullptr;
     FnGetMyMessage            get_my_message = nullptr;
     FnCheckUserTaskReport     check_user_task_report = nullptr;
     FnGetUserSelectedMachine  get_user_selected_machine = nullptr;
@@ -420,6 +424,8 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(track_remove_files,        "bambu_network_track_remove_files");
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
+    BIND(get_soft_match_pending,    "bambu_network_get_soft_match_pending");
+    BIND(post_device_region,        "bambu_network_post_device_region");
     BIND(get_my_message,            "bambu_network_get_my_message");
     BIND(check_user_task_report,    "bambu_network_check_user_task_report");
     BIND(get_user_selected_machine, "bambu_network_get_user_selected_machine");
@@ -852,6 +858,29 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "soft_match_pending") {
+                // payload = devId \t amsSn   (bambu_networking.hpp:445)
+                auto p = proto::split(payload, '\t', 2);
+                SoftMatchPendingParams q;
+                if (p.size() > 0) q.devId = p[0];
+                if (p.size() > 1) q.amsSn = p[1];
+                std::string body;
+                int rc = api.get_soft_match_pending
+                       ? api.get_soft_match_pending(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "device_region") {
+                // payload = DeviceId \t ClientType \t country \t XClientCountry (:456)
+                auto p = proto::split(payload, '\t', 4);
+                DeviceRegionParams q;
+                if (p.size() > 0) q.DeviceId = p[0];
+                if (p.size() > 1) q.ClientType = p[1];
+                if (p.size() > 2) q.country = p[2];
+                if (p.size() > 3) q.XClientCountry = p[3];
+                std::string body;
+                int rc = api.post_device_region ? api.post_device_region(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
             }
             else if (cmd == "track_remove_files") {
                 // NetworkAgent.hpp:120 - no arguments at all.
