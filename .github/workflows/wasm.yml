@@ -182,6 +182,12 @@ jobs:
           # has never once reached Package, so the first failure is the one I most need
           # to read.
           set -o pipefail
+          # +e is essential and was missing for three failed builds. GitHub runs a run: block with
+          # bash -e, so a failing left-hand side of the pipeline terminated the script on the spot -
+          # rc, the if below, the log copy and the artifact upload never executed. That is why every
+          # failure so far printed only ninja's own output and nothing of ours, and why attempt 2's
+          # artifact step reported "No files were found".
+          set +e
           bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
           rc=${PIPESTATUS[0]}
           if [ "$rc" != "0" ]; then
