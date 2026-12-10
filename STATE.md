@@ -2756,3 +2756,33 @@ What remains is a coherent list rather than a scatter - the first names are the 
 (create/delete/update/sort _print_queue_project and _plate, download_print_queue_config,
 extract_print_queue_plate), filament spools, settings, and the model mall. Those need agentd work of
 their own; none of them is a mapping that was simply forgotten.
+
+## 2026-12-10 14:10 - print queue and filament added on both sides; 35 exports
+
+The remaining 55 names were dominated by the print-queue family, so that is what this cycle took.
+Three signatures are simple enough to marshal without inventing anything - NetworkAgent.hpp:85, :88,
+:96, with param structs from bambu_networking.hpp:315, :335, :389:
+
+    get_print_queue_projects     device_id, status, offset, limit
+    delete_print_queue_project   project_id (int64)
+    get_filament_spools          category, status, spool_id, rfid, offset, limit
+
+Measured on the live socket after installing:
+
+    queue_projects        rc=-37
+    queue_delete_project  rc=-40
+    filament_spools       rc=-27
+
+The codes are negative, but they are the plugin's own answers rather than UNKNOWN: the struct is
+marshalled, the call reaches build-queue, and the plugin replies. That it replies with an error is the
+expired credential again - the same wall every cloud read has hit.
+
+Counts: exports 35, dlsym->b3d_cloud_* 34, CI floor 35, asm 3, depth 0.
+
+Two process notes worth keeping. The CI floor now tracks the export count exactly rather than
+lagging, because a floor below the real number lets a symbol-dropping build pass. And the brace check
+uses a comment-aware parser: the naive one reports 1 here because a '//' comment contains an
+unbalanced brace, which has now produced the same false alarm three times.
+
+Build 48484128181 dispatched. As with the previous batch, the agentd half is live and the wasm half
+needs the build before the page can call them.
