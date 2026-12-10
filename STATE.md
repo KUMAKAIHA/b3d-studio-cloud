@@ -2575,3 +2575,25 @@ else.
 
 Worth noting the scan also found something I would have guessed wrong: inject-hfs.sh is referenced by
 the WASM workflow itself. A filename-based cleanup would have deleted a build input.
+## 2026-12-10 11:05 - the index was a guess about intent, so it got checked
+
+INDEX.md grouped 173 scripts by filename prefix - /^(link|deploy|verify|...)/ - which is an inference
+about what each one does, not a fact. Spot-checked two per category against each script's own header
+comment, which is the only documentation most of them have:
+
+    link experiments   final-link.sh       'Build the atomics libpng and relink bambustudio.html'
+    deploy/rollback    confirm-good.sh     'Confirm the running container is actually healthy...'
+    verify/probes      catch-console.sh    'The page stays on Downloading data... with 0 canvases'
+    assets/png         build-png-mt.sh     'Build libpng WITH pthreads/atomics, then relink'
+    acceptance         concurrent-load.sh  'Eight simultaneous sessions...'
+
+All ten matched, so the grouping holds. The check is now recorded in INDEX.md itself, along with the
+rule that keeps it from decaying: a new script needs a header comment naming the question it
+answered, because that comment is all the context it will ever have.
+
+Reason this mattered: an index that is quietly wrong is worse than no index, because it sends the
+next reader to the wrong file with confidence. The cost of checking was ten file reads.
+
+Live deployment re-accepted in a real browser while the build ran: ALL PASS, 37 canvases, httpErr
+empty, 0 failed requests, 0 page errors - the 23-symbol bundle is still healthy and unrelated to the
+pending 32-symbol build.
