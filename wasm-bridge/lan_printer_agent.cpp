@@ -24,6 +24,8 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <unordered_map>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -269,24 +271,37 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
-// ── Callback-shaped calls are NOT mapped here ──
-// NetworkAgent.hpp:132 (get_mw_user_preference, no input, one std::function) was implemented on the
-// agentd side and verified working: the command replies immediately with "accepted", and the plugin's
-// callback later arrives as an event whose name is mw_user_preference and whose first field is the tag
-// the caller passed -
+// ── Callback-shaped call ──
+// NetworkAgent.hpp:132 - no input, one std::function<void(std::string)>.
 //
-//     mw_user_pref:       ok  0  accepted  req42
-//     mw_user_preference: req42
+// An earlier attempt left this unmapped on the belief that events enter through an upstream entry point
+// the bridge does not own. That was wrong: b3d_lan_incoming is defined in this very file (:1377,
+// EMSCRIPTEN_KEEPALIVE) and is called from b3d-cloud.js via Module.wxCall. It simply had no
+// cloud_event branch, so the event shape that had been arriving all along had no consumer. Adding that
+// branch is what made this function possible - the fix was one dispatch case, not a host change.
 //
-// But the wasm half cannot be completed honestly. The function must invoke the caller's
-// std::function when the event lands, and the event enters this process through b3d_lan_incoming,
-// which is upstream's own entry point - this bridge does not define it, only mentions it in comments.
-// So a waiter table here would have nothing to consume it: the callback would be stored and never
-// called, which is precisely the shape of defect this project has spent cycles removing.
-//
-// What that means for the nine callback-shaped names: agentd is ready for them, the delivery channel
-// is proven, and what remains is deciding how the upstream app hands events to this bridge. That is a
-// design question about the host, not a mapping.
+// The tag travels in both directions so a late answer cannot be delivered to the wrong request, and the
+// waiter is erased on delivery so a duplicate event cannot fire one twice.
+extern "C" int b3d_cloud_get_mw_user_preference(void *a, std::function<void(std::string)> callback)
+{
+    (void) a;
+    static unsigned long long seq = 0;
+    std::string tag = "p" + std::to_string(++seq);
+    {
+        std::lock_guard<std::mutex> l(g_cb_m);
+        g_cb_waiters[tag] = callback;
+    }
+    std::string r = cloud_call("mw_user_pref", tag, 15000);
+    if (r.empty()) {
+        std::lock_guard<std::mutex> l(g_cb_m);
+        g_cb_waiters.erase(tag);
+        return -1;
+    }
+    size_t t = r.find('\t');
+    int rc = t == std::string::npos ? atoi(r.c_str()) : atoi(r.substr(0, t).c_str());
+    if (rc < 0) { std::lock_guard<std::mutex> l(g_cb_m); g_cb_waiters.erase(tag); }
+    return rc;
+}
 
 // ── Slot mappings sync ──
 // NetworkAgent.hpp:136. SlotMappingItem is six flat fields; items are joined with ';' and their
@@ -1233,6 +1248,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_mw_user_preference", (void *) &b3d_cloud_get_mw_user_preference},
         {"bambu_network_sync_slot_mappings", (void *) &b3d_cloud_sync_slot_mappings},
         {"bambu_network_put_rating_picture_oss", (void *) &b3d_cloud_put_rating_picture_oss},
         {"bambu_network_get_oss_config", (void *) &b3d_cloud_get_oss_config},
@@ -1374,6 +1390,12 @@ int __wrap_dlclose(void *handle)
 
 // What the helper says, delivered by the page on the main thread (lan-printer-link.js). Bambu Studio's callbacks hop to its
 // own main loop themselves (CallAfter), as they do for the desktop plugin's threads.
+// Callback waiters, keyed by the tag the caller supplied. Separate from g_waiters because those are
+// matched by numeric request id and are closed after a 60 ms slice, while a plugin callback can land
+// seconds later. Erased on delivery so a duplicate event cannot fire the same callback twice.
+static std::unordered_map<std::string, std::function<void(std::string)>> g_cb_waiters;
+static std::mutex g_cb_m;
+
 EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
 {
     json m = json::parse(text, nullptr, false);
@@ -1421,6 +1443,28 @@ EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
     }
     if (ev == "camera") {
         if (!m.value("ok", true)) b3d_lan_camera_failed(m.value("dev_id", "").c_str(), m.value("error", "").c_str());
+        return;
+    }
+    // Unsolicited events from the cloud socket arrive as {ev:"cloud_event", name, payload}.
+    // b3d-cloud.js has been delivering this shape all along; nothing consumed it, which is why the
+    // callback-shaped functions could not be completed. This is the missing consumer.
+    if (ev == "cloud_event") {
+        const std::string name = m.value("name", "");
+        const std::string payload = m.value("payload", "");
+        if (name == "mw_user_preference") {
+            // payload = tag \t body; the tag is what the caller passed so a late answer cannot be
+            // handed to the wrong request.
+            size_t t = payload.find('\t');
+            std::string tag  = t == std::string::npos ? payload : payload.substr(0, t);
+            std::string body = t == std::string::npos ? std::string() : payload.substr(t + 1);
+            std::function<void(std::string)> cb;
+            {
+                std::lock_guard<std::mutex> l(g_cb_m);
+                auto it = g_cb_waiters.find(tag);
+                if (it != g_cb_waiters.end()) { cb = it->second; g_cb_waiters.erase(it); }
+            }
+            if (cb) cb(body);
+        }
         return;
     }
     Agent *ag = g_agent;
