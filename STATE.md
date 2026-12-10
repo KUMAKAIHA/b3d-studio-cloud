@@ -3074,3 +3074,27 @@ container-crossing-ABI category rather than the string category.
 Builds 48525966850 (43 exports) cancelled in favour of 48531286695 (45). Three wasm builds have now
 been superseded mid-flight today; cancelling promptly keeps the queue honest rather than letting
 obsolete work finish and confuse the release list.
+## 2026-12-10 19:45 - two more real payloads; 49 exports
+
+    bind_ticket       rc=-1  ticket="BEW2U9"            real pairing ticket
+    mall_detail_url   rc=0   "/zh_CN/models/test-id"     real URL built from the id we sent
+    publish_url       rc=0   empty
+    delete_setting    rc=-10
+
+bind_ticket returning BEW2U9 is the most useful result of the day: it is the value the pairing flow
+feeds to the cloud, and it comes back without a live session. Third function today to return real
+content, and the first to return something a user-facing flow needs as input.
+
+mall_detail_url is evidence of a different kind. The plugin took the id we marshalled and built
+"/zh_CN/models/<id>" from it - so the tab-separated encoding survives into a string the plugin
+manipulates, not just bytes echoed back. That was an assumption in every batch so far and is now
+measured.
+
+Selection rule for this batch: of the remaining names, take only those with zero or one string input
+and no callback. That is the only group whose binding can be exercised without a credential.
+get_my_token and get_my_profile were excluded on purpose - both need a ticket or token as input, so a
+wrong implementation would be indistinguishable from the expired credential.
+
+Counts: exports 49, CI floor 49, asm 3, depth 0.
+
+Build 48536322852 dispatched on c2d80af; the superseded 45-export run cancelled.
