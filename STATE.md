@@ -3846,3 +3846,32 @@ version of ours', which is the window the whole night was spent narrowing from t
 The bisect running at 88da8ee (54,804 bytes) should therefore fail in the same way, and that will
 confirm the compiler cannot digest this translation unit at all - not at 134 symbols, not at 100, not at
 the first version that included any cloud binding.
+## 2026-12-11 07:30 - FOUND IT: two symbols were defined after their first use
+
+Six cycles of 'the compiler printed a warning and no error', and the answer is two declaration-order
+mistakes that C++ rejects outright:
+
+    b3d_plate_result   defined at line 505, first called at 395
+    g_cb_waiters       defined at 1400, first used at 296
+
+Found by giving up on CI for the question and building a local syntax check instead. 202 has a working
+g++ and the upstream headers; emscripten.h was the only missing piece and a stub covers it:
+
+    g++ -std=gnu++17 -fsyntax-only -fno-exceptions -include version_stub \
+        -I stub -I /opt/bswasm-src/src -I .../Utils -I .../slic3r lan_printer_agent.cpp
+
+First run produced 14 real errors, all of the shape "'X' was not declared in this scope". After moving
+both definitions above their first use: rc=0, zero errors. Two minutes per iteration instead of ninety.
+
+Why this looked like a silent compiler failure for so long:
+
+    the CI diagnostic branch was dead (bash -e), so no error text was ever printed
+    the only visible line was the -Wreturn-type-c-linkage warning, which is about line 226
+    inferring 'the compiler died without a diagnostic' from that was reasonable and wrong
+
+The lesson is not 'check declaration order'. It is that I spent six cycles reasoning about a compiler's
+silence while a five-minute local check could have asked the compiler directly - and the reason I did
+not was that I had already concluded the build environment could not be reproduced outside CI. It can,
+for syntax. 'The build only works in CI' was an assumption I never tested and it cost the night.
+
+Both fixes are in the tree. Counts unchanged: exports 66, CI floor 66, asm 3.

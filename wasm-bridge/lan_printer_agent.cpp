@@ -127,6 +127,13 @@ json next_answer(const std::shared_ptr<Waiter> &w, int ms)
 // Guarded because writers are on pthread-1 and readers can be on other threads.
 std::mutex                    g_cache_m;
 std::map<std::string, std::string> g_cloud_cache;
+
+// Callback waiters, keyed by the tag the caller supplied. Declared up here with the other globals
+// because the function that registers into it (b3d_cloud_get_mw_user_preference) appears far earlier in
+// the file than b3d_lan_incoming, which consumes it. Sitting next to its consumer was the bug.
+static std::unordered_map<std::string, std::function<void(std::string)>> g_cb_waiters;
+static std::mutex g_cb_m;
+
 // id -> cmd, kept until the reply for that id has been seen. The waiter itself is closed
 // as soon as cloud_call stops waiting, so the reply routinely arrives with no waiter to
 // hand it to; without this map the answer would be dropped and the cache never filled.
@@ -380,6 +387,17 @@ extern "C" int b3d_cloud_get_oss_config(void *a, std::string *config, std::strin
     return rc;
 }
 
+// Shared reply split for every rc/tab/body command. It must be visible before the first function that
+// calls it - it used to sit below them, which a compiler rejects outright. That was the "silent" CI
+// failure: never silent, just never surfaced because the diagnostic branch was dead.
+static int b3d_plate_result(const std::string &r, std::string *body)
+{
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
 // ── Filament spools and slice info ──
 // NetworkAgent.hpp:98, :99, :108. String in / string out, no callbacks. All measured to return
 // promptly (0-3 s) even with the expired credential, so no isolation needed here.
@@ -502,14 +520,6 @@ extern "C" int b3d_cloud_download_print_queue_config(void *a, PrintQueueConfigDo
 // NetworkAgent.hpp:89-94. All five share the same rc/tab/body reply shape, so the split lives in
 // one helper rather than five copies of the same six lines. A macro was tried first and rejected:
 // it made the brace checker report a depth of 1 (line continuations) and read worse than the calls.
-static int b3d_plate_result(const std::string &r, std::string *body)
-{
-    if (r.empty()) return -1;
-    size_t t = r.find('\t');
-    if (t == std::string::npos) return atoi(r.c_str());
-    if (body) *body = r.substr(t + 1);
-    return atoi(r.substr(0, t).c_str());
-}
 
 extern "C" int b3d_cloud_update_print_queue_plate(void *a, PrintQueuePlateUpdateParams q, std::string *body)
 {
@@ -1394,11 +1404,6 @@ int __wrap_dlclose(void *handle)
 
 // What the helper says, delivered by the page on the main thread (lan-printer-link.js). Bambu Studio's callbacks hop to its
 // own main loop themselves (CallAfter), as they do for the desktop plugin's threads.
-// Callback waiters, keyed by the tag the caller supplied. Separate from g_waiters because those are
-// matched by numeric request id and are closed after a 60 ms slice, while a plugin callback can land
-// seconds later. Erased on delivery so a duplicate event cannot fire the same callback twice.
-static std::unordered_map<std::string, std::function<void(std::string)>> g_cb_waiters;
-static std::mutex g_cb_m;
 
 EMSCRIPTEN_KEEPALIVE void b3d_lan_incoming(const char *text)
 {
