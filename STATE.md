@@ -3195,3 +3195,33 @@ Where the print-queue family now stands: projects (get/create-excluded/update/so
 (update/sort/delete/extract/model-profile) are all wired except the two calls whose params hold
 vectors. What remains of the original 64-name list is dominated by callbacks and credential-gated
 flows rather than by anything mechanical.
+## 2026-12-10 21:10 - 8 of 10 wired functions have real call sites; 2 do not
+
+Checked whether the app actually calls what has been wired, because a mapping with no caller changes
+nothing except the console list. Fixed-string grep over GUI and Utils (excluding NetworkAgent itself):
+
+    called    get_print_queue_projects      called  get_printer_firmware
+    called    delete_print_queue_project    called  request_bind_ticket
+    called    get_filament_spools           called  post_device_region
+    called    get_subtask_info              called  get_user_presets
+
+    no caller get_studio_info_url
+    no caller get_model_mall_home_url
+
+So eight of the ten sampled are load-bearing and two are not. That matters for how this work is
+described: get_studio_info_url and get_model_mall_home_url will keep their entries in the export list
+and their dlsym mappings, and the console will stop reporting them as missing - but nothing in the UI
+will behave differently, because nothing asks.
+
+They are not harmful. An exported symbol nobody calls costs a string in the binary; the reason to
+record it is honesty about what has been achieved: the missing-name count is a measure of console
+noise, not of user-visible features. Those two lines in the count are now satisfied without any
+behavioural consequence.
+
+Worth noting the method problem too, since it bit twice in ten minutes. First attempt used
+'->name(' which matched nothing because the call sites spell the receiver 'm_agent'. Second attempt
+used the same pattern with a shell-escaped arrow that SSH mangled. Fixed-string grep found all the
+true positives immediately. Two false negatives in a row, both producing a confident 'unused' verdict.
+
+The genuinely behavioural gaps remain what they were: cloud reads gated behind the expired credential,
+and the callback-shaped calls. Neither is a mapping problem.
