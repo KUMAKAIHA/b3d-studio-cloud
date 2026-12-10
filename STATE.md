@@ -2931,3 +2931,36 @@ tree still has 32 with healthz 200 afterwards.
 The reason this is worth more than the line count suggests: a rollback slot's only value is that it
 can be trusted. One holding an older generation is worse than none, because it makes recovery look
 like one command away while it actually costs working features.
+## 2026-12-10 17:10 - 37 symbols live; missing count 66 -> 50
+
+Build cb4af0e passed and deployed through the improved script, which for the first time recorded
+its own known-good snapshot:
+
+    known-good bundle saved: 64482104 bytes
+    == PASS: wasm-20261210-085451-cb4af0e is deployed and accepted on 202 ==
+
+Verified on the live deployment:
+
+    wasm 64,482,104 bytes, 37 cloud symbols
+    all five added this batch present: get_print_queue_projects, delete_print_queue_project,
+        get_filament_spools, get_printer_firmware, get_model_mall_home_url
+
+    rollback chain   www 37  ->  www.good 37  ->  www.prev 32
+    disk             5.3 GB free (89%)
+
+The rollback chain is now right: the accepted generation is on disk, and a rollback costs one
+generation rather than two.
+
+Ran the console check in a real browser against the new bundle:
+
+    canvases                37
+    of the 5 added           NONE still missing
+    total missing now       50, down from 55 last batch and 66 when this started
+    sidebar                 {login: true, name: KUMAKAIHA}
+
+So 16 of the original 66 console complaints are gone, and every batch's additions have been verified
+by their disappearance rather than by their presence in a build log.
+
+What is left is the group with no honest wiring path yet: callbacks (get_setting_list,
+get_setting_list2, get_design_staffpick, get_camera_url_for_golive), containers crossing the ABI
+(get_user_presets, put_setting), and the names the plugin never declared (start_publish and friends).
