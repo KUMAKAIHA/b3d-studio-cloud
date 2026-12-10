@@ -3654,3 +3654,31 @@ it is testable by splitting the file rather than by reading it.
 
 Next concrete step if the running build fails again: move the print-queue family into its own
 translation unit. That is a real experiment rather than another theory.
+## 2026-12-11 04:45 - the diagnostics never ran; that is why three failures were undiagnosable
+
+Build 48629236063 failed (53 min). The artifact step I added two cycles ago reported:
+
+    No files were found with the provided path: /home/runner/work/_temp/build-failed.log
+
+The step itself succeeded because of if-no-files-found: ignore, so the failure looked like a soft miss.
+It was not. The file was never written because the code that writes it never ran.
+
+Reason, visible in the log as 'shell: /usr/bin/bash -e {0}':
+
+    bash build.sh ... 2>&1 | tee /tmp/build.log | tail -200   <- this pipeline fails
+
+With bash -e the script exits at that line. Everything after it is dead: rc=${PIPESTATUS[0]}, the if,
+the grep of the full log, the cp to RUNNER_TEMP, and the artifact. The two lines in the log that read
+'build failed (rc=...)' and 'full log saved: ...' are the step's own source echo, not output - which is
+exactly how a dead code path keeps looking alive.
+
+Added set +e before the pipeline. Job 8 'Upload the build log on failure' had already been executing;
+it was uploading nothing.
+
+This reframes the whole thread of reasoning about silent compiler failures. The build did fail, and
+that is real. But the 'no error message' observation - the thing I built two theories on - was produced
+by my own harness discarding the report before it was written. Twice I concluded from a log that had
+been truncated by a shell flag rather than by the compiler.
+
+Counts unchanged: exports 66, CI floor 66, asm 3. Build 48640903238 dispatched - that run exists
+specifically to produce a readable failure, and if it succeeds, to produce a bundle.
