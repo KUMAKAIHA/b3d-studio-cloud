@@ -3275,3 +3275,28 @@ that classified every other failure.
 
 Counts: exports 59, CI floor 59, asm 3, depth 0. Build 48557388778 on 7aa7850; the superseded
 58-export run cancelled.
+## 2026-12-10 22:10 - audited the timeout table, which had never been compared
+
+The user_presets mismatch was the visible symptom; the underlying habit was that every batch picked a
+timeout that felt right for its own call and nobody ever looked at the whole table.
+
+Fixed the mismatch itself: agentd answers user_presets through crash_isolated (800 ms read deadline,
+then SIGKILL), so the reply is guaranteed within about a second. The bridge waited 20 s for it.
+
+    20000 ms -> 5000 ms
+
+Then audited all 60 call sites:
+
+    every one passes an explicit timeout - no silent defaults anywhere
+    every timeout <= 8 s is on a local-state read: is_login, user_id, host, version,
+    server_connected, user_name, login_info, login_cmd, logout, logout_cmd
+    the shortest call that touches the network is now user_presets at 5 s, and that one is bounded
+    upstream by the isolation helper
+
+So the table is coherent: short deadlines only where nothing goes over the wire, longer ones for cloud
+round trips, and the one exception justified by what agentd guarantees. That coherence is new - it is a
+consequence of the audit, not of how the values were chosen.
+
+The general lesson is narrow but worth keeping: a constant that is correct in isolation can still be
+wrong in relation to a change elsewhere. The 20 s was right when the call was unbounded; it became
+waste the moment crash_isolated was wrapped around it, and nothing pointed at the pair.
