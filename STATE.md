@@ -2810,3 +2810,33 @@ first means a later wasm failure cannot be mistaken for a broken binding.
 
 Build 48488098900 dispatched on 13f2e29; the superseded 35-export run was cancelled rather than
 racing it.
+## 2026-12-10 15:10 - measured where the cloud bridge actually stands
+
+Numbers, since the project has been adding functions one batch at a time and a clean snapshot is
+worth having:
+
+    NetworkAgent.hpp func_ typedefs     129     the authoritative ABI surface
+    names mapped in the bridge           78     dlsym entries (b3d_cloud_* and b3d_lan_*)
+    CLOUD_EXPORTS                        36     what has to survive --gc-sections
+    deployed on 202                      32     the bundle live today
+    console still reports missing        55
+
+The bridge maps more names than it exports because the same table serves the LAN path and the cloud
+path; the export list is only the cloud half.
+
+Two things this settled. First, third_party/bambu_networking.hpp is a data header, not a function
+declaration file - it names exactly two functions (bambu_network_agent, bambu_network_get_minors_
+decisions) and defines structs. So it cannot be the source of signatures, and it never was: every
+signature in this work came from NetworkAgent.hpp. Worth stating plainly because I looked in the wrong
+file early on and could have concluded the ABI was undocumented.
+
+Second, the remaining 55 console names are not all reachable. Sampling them against the authoritative
+header: get_design_staffpick, get_model_mall_home_url, get_camera_url_for_golive, get_setting_list,
+put_setting and get_oss_config all have func_ typedefs and are therefore candidates; start_publish has
+none, so the app calls something the plugin never declared. That distinction matters - chasing a
+mapping for a symbol the ABI does not contain is time that cannot be spent well.
+
+So of 129 declared functions, 78 names are mapped and 36 are exported as cloud entry points. The
+remaining work is bounded and mostly mechanical where a signature exists, with three known categories
+of exception: callbacks (get_camera_url_for_golive, get_setting_list), containers crossing the ABI
+(get_user_presets takes a nested std::map), and names with no declaration at all (start_publish).
