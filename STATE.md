@@ -3120,3 +3120,31 @@ category this work has consistently declined to fake.
 Worth recording because the opposite conclusion was tempting: a half-formed symbol name in a log looks
 exactly like an app-side string-building bug, and 'fix the app' would have been a plausible and
 entirely wrong next step. Grepping for the producer before believing the log is what settled it.
+## 2026-12-10 20:15 - the accurate number: 48 real missing names, not 50
+
+Re-measured the console output and separated truncation artifacts from genuine gaps:
+
+    unique missing names   50
+    prefix-of-another      2   (bambu_network_get_mw_user_, bambu_network_get_subtask)
+    real missing           48
+
+Both phantoms are prefixes of entries that also appear in full - get_mw_user_ of get_mw_user_preference,
+and get_subtask of get_subtask_info. The console formatter cuts long lines, so the same lookup shows
+up twice: once truncated and once whole. Nothing asks for the short form.
+
+That correction matters for the record more than for the work: I have been quoting 66 -> 50 across
+several cycles, and the honest curve is 64 -> 48 real names. The nine-plus-seven additions all landed;
+the arithmetic around them was slightly off because two entries were never real.
+
+Progress, stated precisely:
+
+    48 real names remain, of which
+        callbacks         get_setting_list, get_setting_list2, get_design_staffpick,
+                          get_camera_url_for_golive, get_mw_user_preference, get_mw_user_4ulist,
+                          get_hms_snapshot, get_subtask, get_user_presets
+        containers        put_setting, sync_ams_filaments, sync_slot_mappings
+        credential-gated  get_my_token, get_my_profile, and the print/mall flows behind session
+        struct params     the print-queue plate variants and two soft-match post calls
+
+The next batch that can be done honestly without either a credential or callback plumbing is small:
+the plate variants marshal like their project counterparts, which are already wired.
