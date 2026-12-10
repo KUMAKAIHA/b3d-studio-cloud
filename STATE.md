@@ -3324,3 +3324,31 @@ sync_slot_mappings), callbacks (nine names - unchanged until a delivery path can
 put_rating_picture_oss whose typedef spans several lines and needs reading properly before trusting it.
 
 Build 48569000500 on 0a474d7; the superseded 59-export run cancelled.
+## 2026-12-10 23:15 - reference out-parameters work; 63 exports
+
+get_oss_config (NetworkAgent.hpp:127) is the first bound function whose out-parameters are references
+rather than pointers:
+
+    int(void*, std::string& config, std::string country_code, unsigned& http_code, std::string& http_error)
+
+At the ABI level a reference is a pointer, so it compiles and calls. The risk was never linkage - it
+was field order, four parameters of which two write back. Settled by measurement rather than by
+reasoning:
+
+    oss_config   rc=0   http=200   config={}   0s
+
+http=200 means a real HTTP request succeeded, and config arrived as a JSON object instead of an empty
+string. So the references are being written in the right order. That distinction - compiles versus is
+correct - is exactly what the return code alone could not have shown, and it is why every new binding
+now gets a query whose success is visible in its payload.
+
+Counts: exports 63, CI floor 63, asm 3.
+
+Four success-returning calls now exist in a set of 63: studio_info_url (the endpoint URL),
+device_region (the region JSON), slice_info (rc=0), and oss_config (http=200 with a config body).
+All four are queries that do not need a live session. Everything that touches user or printer data
+still returns the credential error, which remains the single blocking fact of this project.
+
+put_rating_picture_oss takes four reference parameters at once and is left alone until it can get the
+same order-check this one just had - attempting it cold would be exactly the kind of guess that has
+wasted cycles elsewhere.
