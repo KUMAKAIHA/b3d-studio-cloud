@@ -126,6 +126,12 @@ typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // one string input, so none need the credential to be exercised at the binding level.
 // NetworkAgent.hpp:89-94 - the print-queue plate variants. Their param structs are int64 and string
 // only, so they marshal like the project variants that are already wired.
+// NetworkAgent.hpp:86-87, :93, :95. All four take a struct of int64/string only. The create call
+// (:84) is excluded because PrintQueueProjectCreateParams carries a std::vector of plates.
+typedef int         (*FnUpdatePrintQueueProject)(void*, PrintQueueProjectUpdateParams, std::string*);
+typedef int         (*FnSortPrintQueueProject)(void*, PrintQueueProjectSortParams, std::string*);
+typedef int         (*FnDeleteUnavailablePlates)(void*, PrintQueueUnavailablePlatesDeleteParams, std::string*);
+typedef int         (*FnDownloadPrintQueueConfig)(void*, PrintQueueConfigDownloadParams, std::string*);
 typedef int         (*FnUpdatePrintQueuePlate)(void*, PrintQueuePlateUpdateParams, std::string*);
 typedef int         (*FnSortPrintQueuePlate)(void*, PrintQueuePlateSortParams, std::string*);
 typedef int         (*FnDeletePrintQueuePlate)(void*, PrintQueuePlateDeleteParams, std::string*);
@@ -202,6 +208,10 @@ struct AgentApi {
     FnTrackRemoveFiles        track_remove_files = nullptr;
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
+    FnUpdatePrintQueueProject update_print_queue_project = nullptr;
+    FnSortPrintQueueProject   sort_print_queue_project = nullptr;
+    FnDeleteUnavailablePlates delete_unavailable_print_queue_plates = nullptr;
+    FnDownloadPrintQueueConfig download_print_queue_config = nullptr;
     FnUpdatePrintQueuePlate   update_print_queue_plate = nullptr;
     FnSortPrintQueuePlate     sort_print_queue_plate = nullptr;
     FnDeletePrintQueuePlate   delete_print_queue_plate = nullptr;
@@ -446,6 +456,10 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(track_remove_files,        "bambu_network_track_remove_files");
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
+    BIND(update_print_queue_project,"bambu_network_update_print_queue_project");
+    BIND(sort_print_queue_project,  "bambu_network_sort_print_queue_project");
+    BIND(delete_unavailable_print_queue_plates, "bambu_network_delete_unavailable_print_queue_plates");
+    BIND(download_print_queue_config, "bambu_network_download_print_queue_config");
     BIND(update_print_queue_plate,  "bambu_network_update_print_queue_plate");
     BIND(sort_print_queue_plate,    "bambu_network_sort_print_queue_plate");
     BIND(delete_print_queue_plate,  "bambu_network_delete_print_queue_plate");
@@ -889,6 +903,41 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "project_update") {
+                // payload = project_id \t title
+                auto p = proto::split(payload, '\t', 2);
+                PrintQueueProjectUpdateParams q;
+                if (p.size() > 0) q.project_id = (int64_t) strtoll(p[0].c_str(), NULL, 10);
+                if (p.size() > 1) q.title = p[1];
+                std::string body;
+                int rc = api.update_print_queue_project ? api.update_print_queue_project(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "project_sort") {
+                auto p = proto::split(payload, '\t', 2);
+                PrintQueueProjectSortParams q;
+                if (p.size() > 0) q.project_id = (int64_t) strtoll(p[0].c_str(), NULL, 10);
+                if (p.size() > 1) q.prev_project_id = (int64_t) strtoll(p[1].c_str(), NULL, 10);
+                std::string body;
+                int rc = api.sort_print_queue_project ? api.sort_print_queue_project(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "unavailable_plates_delete") {
+                PrintQueueUnavailablePlatesDeleteParams q;
+                q.device_id = payload;
+                std::string body;
+                int rc = api.delete_unavailable_print_queue_plates
+                       ? api.delete_unavailable_print_queue_plates(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
+            }
+            else if (cmd == "queue_config_download") {
+                PrintQueueConfigDownloadParams q;
+                q.url = payload;
+                std::string body;
+                int rc = api.download_print_queue_config
+                       ? api.download_print_queue_config(agent, q, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
             }
             else if (cmd == "plate_update") {
                 // payload = plate_id \t title

@@ -269,6 +269,32 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Print-queue project variants ──
+// NetworkAgent.hpp:86, :87, :93, :95. Structs hold int64/string only; the create call (:84) is
+// excluded upstream because its param carries a std::vector.
+extern "C" int b3d_cloud_update_print_queue_project(void *a, PrintQueueProjectUpdateParams q, std::string *body)
+{
+    (void) a;
+    std::string pl = std::to_string(q.project_id) + "\t" + q.title;
+    return b3d_plate_result(cloud_call("project_update", pl, 25000), body);
+}
+extern "C" int b3d_cloud_sort_print_queue_project(void *a, PrintQueueProjectSortParams q, std::string *body)
+{
+    (void) a;
+    std::string pl = std::to_string(q.project_id) + "\t" + std::to_string(q.prev_project_id);
+    return b3d_plate_result(cloud_call("project_sort", pl, 25000), body);
+}
+extern "C" int b3d_cloud_delete_unavailable_print_queue_plates(void *a, PrintQueueUnavailablePlatesDeleteParams q, std::string *body)
+{
+    (void) a;
+    return b3d_plate_result(cloud_call("unavailable_plates_delete", q.device_id, 25000), body);
+}
+extern "C" int b3d_cloud_download_print_queue_config(void *a, PrintQueueConfigDownloadParams q, std::string *body)
+{
+    (void) a;
+    return b3d_plate_result(cloud_call("queue_config_download", q.url, 30000), body);
+}
+
 // ── Print-queue plate variants ──
 // NetworkAgent.hpp:89-94. All five share the same rc/tab/body reply shape, so the split lives in
 // one helper rather than five copies of the same six lines. A macro was tried first and rejected:
@@ -1023,6 +1049,10 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_update_print_queue_project", (void *) &b3d_cloud_update_print_queue_project},
+        {"bambu_network_sort_print_queue_project", (void *) &b3d_cloud_sort_print_queue_project},
+        {"bambu_network_delete_unavailable_print_queue_plates", (void *) &b3d_cloud_delete_unavailable_print_queue_plates},
+        {"bambu_network_download_print_queue_config", (void *) &b3d_cloud_download_print_queue_config},
         {"bambu_network_update_print_queue_plate", (void *) &b3d_cloud_update_print_queue_plate},
         {"bambu_network_sort_print_queue_plate", (void *) &b3d_cloud_sort_print_queue_plate},
         {"bambu_network_delete_print_queue_plate", (void *) &b3d_cloud_delete_print_queue_plate},
