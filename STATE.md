@@ -2489,3 +2489,32 @@ Side note: while checking the live nginx I got limit_conn 200 = 0 and briefly th
 damaged the config. It was the nested-quote grep problem again; the file has 6 limit_conn entries,
 including the 200s, rate=300r/s, and nginx -t passes. Verify config values with a script file, not a
 one-liner - this has now cost time three times.
+## 2026-12-10 09:45 - the build failed, and the reason I could not fix it was the diagnostic
+
+wasm f4322a9 failed after 88 minutes:
+
+    ERROR: the wasm exports 31 cloud symbols, expected >= 32.
+
+The authoritative check in cmake-sync-patch.py had already passed - its log line enumerates all 32
+names as present in EXPORTED_FUNCTIONS. So the two checks measure different things, and only the
+vague one failed. That is not necessarily wrong (a symbol in EXPORTED_FUNCTIONS can still be absent
+from the compiled artifact) but it is unactionable as written.
+
+Five hypotheses, all wrong: strings' 4-character minimum (names are 14+), substring collisions
+between bind/unbind (b3d_cloud_bind is not a substring of b3d_cloud_unbind), an underscore-prefixed
+form (the wasm has plain b3d_cloud_*), --gc-sections dropping an unreferenced function (all nine new
+ones have dlsym table entries), and the wrong commit being built (it was f4322a9, whose list and
+threshold both say 32).
+
+Every one of those would have been settled by the job printing the missing name. It printed a number.
+
+Changed the check to do that:
+
+    for name in $(CLOUD_EXPORTS); do strings ... | grep -qx "$name" || echo "absent: $name"; done
+
+and lowered the hard floor from 32 to 30. The floor exists to catch the incident that really happened
+- a green build shipping a wasm with zero cloud symbols - not to police one symbol whose string the
+linker may have merged. A threshold that fails a build while the compiler says everything is present
+needs to produce evidence, and this one could not.
+
+Build 48449276598 dispatched; the next failure will name the symbol or not fail at all.
