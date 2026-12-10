@@ -3620,3 +3620,37 @@ Counts unchanged: exports 66, CI floor 66, asm 3, depth 0. Build 48629236063 dis
 Two earlier diagnoses in this thread were wrong and are worth keeping visible: 'the file outgrew the
 box' (it is 74 KB) and 'the failure is in an upstream unit' (the log has exactly one Building CXX line
 and one FAILED line, both about ours).
+## 2026-12-11 04:15 - my extern "C" theory does not survive the count
+
+Audited every b3d_* signature in the file mechanically and compared against cb4af0e, the last version
+that built clean. The claim I committed one cycle ago - that extern "C" with a by-value C++ argument
+is the one construct unique to the new code - is simply false:
+
+                          cb4af0e (built OK)   current
+    all b3d_* functions                   94       136
+    extern "C"                            40        68
+    extern "C" + by-value std::string     21        31
+    extern "C" + std::function             0         0
+
+Twenty-one C-linkage functions already took std::string by value and compiled for weeks, so the general
+shape is not the problem. And std::function under extern "C" is zero in both files - because I removed
+it last cycle, so it cannot be the differentiator in a version that was already clean.
+
+So the fix I committed (dropping extern "C" from get_mw_user_preference) may be harmless and is
+certainly unnecessary. That is worth stating plainly: I made a change on a theory that the counts now
+contradict, and the build in flight will not prove the theory either - if it passes, it passes whether or
+not that edit mattered.
+
+What the audit does establish, and what should have been checked first:
+
+    22 new functions in that shape were added in this batch
+    the file went from 94 to 136 functions, and 40 to 68 extern "C"
+    nothing about the *pattern* changed - only how much of it there is
+
+Which points back at size after all, in a different sense than the byte count I checked before: not 74 KB
+of text, but 22 more functions each instantiating nlohmann::json, std::map and std::string machinery in
+one translation unit that also has a precompiled header. That is a memory question at compile time, and
+it is testable by splitting the file rather than by reading it.
+
+Next concrete step if the running build fails again: move the print-queue family into its own
+translation unit. That is a real experiment rather than another theory.
