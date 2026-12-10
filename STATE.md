@@ -3300,3 +3300,27 @@ consequence of the audit, not of how the values were chosen.
 The general lesson is narrow but worth keeping: a constant that is correct in isolation can still be
 wrong in relation to a change elsewhere. The 20 s was right when the call was unbounded; it became
 waste the moment crash_isolated was wrapped around it, and nothing pointed at the pair.
+## 2026-12-10 22:40 - filament create/update and slice info; 62 exports
+
+    filament_create   rc=-28   0s
+    filament_update   rc=-29   3s
+    slice_info        rc=0     0s
+
+Measured with timing, not just codes, because the last surprise in this project came from a call that
+never answered at all. All three return promptly, so none needs the isolation wrapper.
+
+slice_info answering 0 is the third success in the effort and the most substantial: it is the query a
+print-prep flow would use to ask the cloud for a project's slice result. Filament create/update take
+a JSON request body and pass it through, which is the first time a bound function accepts structured
+input the caller composes.
+
+Reused b3d_plate_result for the reply split; rc/tab/body is now the common shape across 16 bound
+functions, which is why one helper covers them.
+
+Counts: exports 62, CI floor 62, asm 3, depth 0.
+
+Remaining unbound, with reasons rather than a count: vectors in the params (sync_ams_filaments,
+sync_slot_mappings), callbacks (nine names - unchanged until a delivery path can be verified), and
+put_rating_picture_oss whose typedef spans several lines and needs reading properly before trusting it.
+
+Build 48569000500 on 0a474d7; the superseded 59-export run cancelled.
