@@ -269,6 +269,19 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Model mall ──
+// NetworkAgent.hpp:115 - rc/tab/url.
+extern "C" int b3d_cloud_get_model_mall_home_url(void *a, std::string *url)
+{
+    (void) a;
+    std::string r = cloud_call("mall_home_url", "", 20000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (url) *url = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+
 // ── Printer firmware ──
 // NetworkAgent.hpp:101 - same reply shape as query_bind_status, so the split is identical.
 extern "C" int b3d_cloud_get_printer_firmware(void *a, std::string dev_id,
@@ -838,6 +851,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_model_mall_home_url", (void *) &b3d_cloud_get_model_mall_home_url},
         {"bambu_network_get_printer_firmware", (void *) &b3d_cloud_get_printer_firmware},
         {"bambu_network_get_print_queue_projects", (void *) &b3d_cloud_get_print_queue_projects},
         {"bambu_network_delete_print_queue_project", (void *) &b3d_cloud_delete_print_queue_project},
