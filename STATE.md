@@ -3376,3 +3376,30 @@ Where the whole bridge now stands: 20 bound functions share the rc/tab/body shap
 four return real payloads (studio_info_url, device_region, slice_info, oss_config); 9 names remain
 callback-shaped and 2 carry vector params. The remaining gap in capability is the expired credential,
 not the mapping surface.
+## 2026-12-11 00:15 - a vector param done properly, and the split bug that nearly hid it
+
+sync_slot_mappings (NetworkAgent.hpp:136) is the first bound function taking a vector. SlotMappingItem
+is six flat fields, so items join on ';' and fields on '|'; the reply reports how many items the
+handler decoded, because a return code alone cannot tell a list of one from a list of ten.
+
+A real bug surfaced while writing it:
+
+    proto::split(s, sep, max_parts) returns the input UNSPLIT when max_parts <= 1
+    I had written proto::split(items, ';', 0), which decodes one item instead of all of them
+
+Found by reading proto.h rather than assuming the third argument meant 'unlimited'. Had it shipped,
+the call would have returned a plausible error code with a silently truncated list - and nothing in
+the return value would have said so. The decoded count in the reply is what makes that visible:
+
+    sync_slots   rc=-33   decoded=2   0s
+
+decoded=2 for a two-item payload proves the encode and the parse agree. Under the bug it would have
+read 1.
+
+Deliberately not bound: sync_ams_filaments. AmsSyncItem has 17 fields plus a nested
+std::vector<std::string> colors, which needs a two-level encoding with no way to verify the inner list
+round-trips. The vector category is now half-done - one of the two, chosen by which one could be
+proved.
+
+Counts: exports 65, CI floor 65, asm 3. Build 48587616387 on ced1b7b; the superseded 64-export run
+cancelled.
