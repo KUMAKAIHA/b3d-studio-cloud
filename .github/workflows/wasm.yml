@@ -269,13 +269,22 @@ jobs:
           # only output was a number, no name, which sent me hunting through five hypotheses.
           #
           # So: report which names are absent, and hold the floor below the current count.
-          n_cloud=$(strings site/bambustudio.wasm 2>/dev/null | grep -c "^b3d_cloud_" || true)
+          # grep -c counts LINES, and strings can emit a symbol with leading bytes attached -
+          # b3d_cloud_check_user_task_report came out as " b3d_cloud_check_user_task_report",
+          # which "^b3d_cloud_" misses. That single leading space is what made a healthy
+          # 32-symbol build report 31 and fail the gate twice, 88 and 117 minutes at a time.
+          #
+          # grep -o extracts every occurrence regardless of position, and sort -u makes it a
+          # symbol count rather than a line count.
+          n_cloud=$(strings site/bambustudio.wasm 2>/dev/null | grep -o 'b3d_cloud_[a-z_]*' | sort -u | wc -l)
           echo "  cloud symbols in wasm: $n_cloud"
           echo "  --- names absent from the compiled wasm (informational) ---"
           absent=0
           for name in $(sed -n '/CLOUD_EXPORTS = \[/,/^    \]/p' deploy/cmake-sync-patch.py \
                         | grep -o '_b3d_cloud_[a-z_]*' | sed 's/^_//' | sort -u); do
-            if ! strings site/bambustudio.wasm 2>/dev/null | grep -qx "$name"; then
+            # -x would demand the whole line equal the name, and one symbol arrives with a
+            # leading byte attached. Extract occurrences and compare those instead.
+            if ! strings site/bambustudio.wasm 2>/dev/null | grep -o 'b3d_cloud_[a-z_]*' | grep -qx "$name"; then
               echo "    absent: $name"
               absent=$((absent + 1))
             fi
