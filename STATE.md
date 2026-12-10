@@ -2902,3 +2902,32 @@ owns the account.
 
 Worth recording because for several cycles the expired credential has been described as a blocker
 without saying what would unblock it. It is one ticket or one seed file.
+## 2026-12-10 16:40 - the rollback slot was holding the wrong generation
+
+Audited what recovery material actually exists on 202, since 211 work has been parked and a single
+bad deploy would need one:
+
+    www        32 cloud symbols    live
+    www.prev   23 cloud symbols    the only rollback slot
+    www.prev10 23 cloud symbols    two generations back
+
+So www.prev held 'whatever was live before this attempt' rather than 'a bundle somebody accepted'.
+After a gap it is two generations old, and rolling back to it would silently drop the nine cloud
+functions added since - with nothing on disk holding the newer good state.
+
+Fixed in release-to-202.sh:
+
+    on success   cp -a www -> www.good      the artefact a future rollback should land on
+    on failure   prefer www.good over www.prev, and print which was used
+    retention    exactly two copies (~706 MB each), not one rotating slot
+
+Then closed the immediate gap: www.good now holds the live 32-symbol tree, and the two stale copies
+beyond www.prev were pruned. Disk 91% -> 89% (5.3 GB free) with three bundles: live 32, accepted 32,
+previous 23.
+
+Drilled the new branch without touching live: it selects www.good, reports 32 symbols, and the live
+tree still has 32 with healthz 200 afterwards.
+
+The reason this is worth more than the line count suggests: a rollback slot's only value is that it
+can be trusted. One holding an older generation is worse than none, because it makes recovery look
+like one command away while it actually costs working features.
