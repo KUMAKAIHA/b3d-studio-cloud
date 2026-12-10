@@ -3776,3 +3776,41 @@ threshold crossed between 51 KB and 71 KB, or a specific construct introduced so
 The three completed failures were all at 70 KB or above, which is consistent with a threshold but does
 not establish one - all three also postdate every change in the range, so they cannot separate size from
 content.
+## 2026-12-11 06:45 - the successful builds never compiled our bridge at all
+
+Compared the last three successful wasm runs against the failing ones by reading which file actually
+reached the compiler:
+
+    run 48449276598  ac314a4   DIAGNOSTIC: keeping the upstream   file 24,021 bytes
+    run 48331139311  436829d   DIAGNOSTIC: keeping the upstream   file 24,021 bytes
+    run 48496462567  cb4af0e   logs 'using our ...' but         file 24,021 bytes
+
+24,021 bytes is upstream's lan_printer_agent.cpp. Ours is 74,497 in the repository. So every 'successful'
+build compiled the UPSTREAM agent and shipped a bundle with no cloud path - which is exactly what the
+use_upstream_agent diagnostic switch exists to produce.
+
+And the switch defaults to false:
+
+    use_upstream_agent:
+      default: false
+
+which means the else branch should run cp -f ours/wasm-bridge/lan_printer_agent.cpp. The log line
+'using our lan_printer_agent.cpp (cloud path)' is consistent with that - but it is a source echo, the
+same trap as the dead failure branch two cycles ago. The file size says the copy did not take.
+
+Consequences, stated plainly:
+
+    our bridge has never once compiled in CI
+    every bundle ever released came from upstream's agent, with no cloud code
+    the 'silent compiler failure' I have chased for six cycles is the FIRST time our file was actually
+      handed to the compiler - nothing was silently failing before, because nothing was being compiled
+    the regression window is not 51 KB to 71 KB; it is 'any version of ours at all'
+
+That reframes the bisect currently running at 88da8ee. If our file reaches the compiler there, it should
+fail the same way, and the result will be about our file rather than about a size threshold. If it
+passes, then the overlay worked in that run and the comparison becomes about configuration, not code.
+
+The question to answer next is mechanical and local: why does cp -f not land, or what overwrites it
+afterwards. The comment at the top of the overlay step already warns that build.sh wipes
+/w/browser-port from its own copy on first run - that is the prime suspect and it is testable by
+printing the file size after build.sh starts.
