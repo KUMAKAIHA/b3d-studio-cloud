@@ -101,6 +101,11 @@ typedef int         (*FnQueryBindStatus)(void*, std::vector<std::string>, unsign
 // get_user_avatar already exists as FnRetStr (line 70), which is the same std::string(void*)
 // signature - so it is only the other two that need declaring here.
 typedef std::string (*FnGetUserNickanme)(void*);
+// NetworkAgent.hpp:58, :80, :81. The token/profile pair (:117/:118) is deliberately not bound -
+// both need a ticket as input and the seed's credential is expired, so they could not be verified.
+typedef int         (*FnReportConsent)(void*, std::string);
+typedef int         (*FnGetMyMessage)(void*, int, int, int, unsigned*, std::string*);
+typedef int         (*FnCheckUserTaskReport)(void*, int*, bool*);
 typedef std::string (*FnGetUserSelectedMachine)(void*);
 typedef int         (*FnBind)(void*, std::string, std::string, std::string, std::string,
                               std::string, bool, OnUpdateStatusFn);
@@ -153,6 +158,9 @@ struct AgentApi {
     FnGetTaskPlateIndex       get_task_plate_index = nullptr;
     FnQueryBindStatus         query_bind_status = nullptr;
     FnGetUserNickanme         get_user_nickanme = nullptr;
+    FnReportConsent           report_consent = nullptr;
+    FnGetMyMessage            get_my_message = nullptr;
+    FnCheckUserTaskReport     check_user_task_report = nullptr;
     FnGetUserSelectedMachine  get_user_selected_machine = nullptr;
     FnBind                    bind = nullptr;
     FnUnbind                  unbind = nullptr;
@@ -373,6 +381,9 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(query_bind_status,       "bambu_network_query_bind_status");
     BIND(get_user_avatar,           "bambu_network_get_user_avatar");
     BIND(get_user_nickanme,         "bambu_network_get_user_nickanme");
+    BIND(report_consent,            "bambu_network_report_consent");
+    BIND(get_my_message,            "bambu_network_get_my_message");
+    BIND(check_user_task_report,    "bambu_network_check_user_task_report");
     BIND(get_user_selected_machine, "bambu_network_get_user_selected_machine");
     BIND(bind,                    "bambu_network_bind");
     BIND(unbind,                  "bambu_network_unbind");
@@ -803,6 +814,26 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "report_consent") {
+                // NetworkAgent.hpp:58, payload = expand string.
+                send_ok(id, std::to_string(api.report_consent ? api.report_consent(agent, payload) : -1));
+            }
+            else if (cmd == "my_message") {
+                // NetworkAgent.hpp:80: type \t after \t limit
+                auto p = proto::split(payload, '\t', 3);
+                int type  = p.size() > 0 ? atoi(p[0].c_str()) : 0;
+                int after = p.size() > 1 ? atoi(p[1].c_str()) : 0;
+                int limit = p.size() > 2 ? atoi(p[2].c_str()) : 20;
+                unsigned code = 0; std::string body;
+                int rc = api.get_my_message ? api.get_my_message(agent, type, after, limit, &code, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(code) + "\t" + body);
+            }
+            else if (cmd == "task_report") {
+                // NetworkAgent.hpp:81: int* task_id and bool* printable, both out-parameters.
+                int task_id = -1; bool printable = false;
+                int rc = api.check_user_task_report ? api.check_user_task_report(agent, &task_id, &printable) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(task_id) + "\t" + (printable ? "1" : "0"));
             }
             else if (cmd == "user_avatar") {
                 // NetworkAgent.hpp:51: std::string(void*). The plugin returns a URL; localise it
