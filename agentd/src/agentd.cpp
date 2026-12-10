@@ -140,6 +140,12 @@ typedef int         (*FnGetChildRegistrationKey)(void*, std::string*);
 // std::string& is a pointer, so the call works; the risk is getting their order wrong, which is why
 // the wire format below names each field position explicitly.
 typedef int         (*FnGetOssConfig)(void*, std::string&, std::string, unsigned&, std::string&);
+// NetworkAgent.hpp:128-129. Four reference parameters in a row, which is the most order-sensitive
+// signature bound so far: config& and pic_oss_path& are both strings that write back, so a swap shows
+// up as plausible data in the wrong field rather than as an error. Reported positionally so the
+// measurement can tell.
+typedef int         (*FnPutRatingPictureOss)(void*, std::string&, std::string&, std::string,
+                                             int, unsigned&, std::string&);
 typedef int         (*FnCreateFilamentSpool)(void*, std::string, std::string*);
 typedef int         (*FnUpdateFilamentSpool)(void*, std::string, std::string, std::string*);
 typedef int         (*FnGetSliceInfo)(void*, std::string, std::string, int, std::string*);
@@ -225,6 +231,7 @@ struct AgentApi {
     FnGetChildRegistrationKey get_child_registration_key = nullptr;
     FnGetSubtaskInfo          get_subtask_info = nullptr;
     FnGetOssConfig            get_oss_config = nullptr;
+    FnPutRatingPictureOss     put_rating_picture_oss = nullptr;
     FnCreateFilamentSpool     create_filament_spool = nullptr;
     FnUpdateFilamentSpool     update_filament_spool = nullptr;
     FnGetSliceInfo            get_slice_info = nullptr;
@@ -478,6 +485,7 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_child_registration_key,"bambu_network_get_child_registration_key");
     BIND(get_subtask_info,          "bambu_network_get_subtask_info");
     BIND(get_oss_config,            "bambu_network_get_oss_config");
+    BIND(put_rating_picture_oss,    "bambu_network_put_rating_picture_oss");
     BIND(create_filament_spool,     "bambu_network_create_filament_spool");
     BIND(update_filament_spool,     "bambu_network_update_filament_spool");
     BIND(get_slice_info,            "bambu_network_get_slice_info");
@@ -929,6 +937,19 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "rating_picture_oss") {
+                // payload = model_id \t profile_id
+                // reply  = rc \t http \t config \t pic_oss_path \t error
+                auto p = proto::split(payload, '\t', 2);
+                std::string model_id = p.size() > 0 ? p[0] : std::string();
+                int profile_id = p.size() > 1 ? atoi(p[1].c_str()) : 0;
+                std::string config, pic_path, err;
+                unsigned code = 0;
+                int rc = api.put_rating_picture_oss
+                       ? api.put_rating_picture_oss(agent, config, pic_path, model_id, profile_id, code, err) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + std::to_string(code) + "\t"
+                            + config + "\t" + pic_path + "\t" + err);
             }
             else if (cmd == "oss_config") {
                 // payload = country_code. Reply = rc \t http_code \t config \t http_error

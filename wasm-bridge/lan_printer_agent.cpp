@@ -269,6 +269,32 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Rating picture upload ──
+// NetworkAgent.hpp:128-129. Four reference parameters; agentd reports all six positionally so a
+// swap between config and pic_oss_path would be visible rather than silent.
+extern "C" int b3d_cloud_put_rating_picture_oss(void *a, std::string *config, std::string *pic_oss_path,
+                                                  std::string model_id, int profile_id,
+                                                  unsigned *http_code, std::string *http_error)
+{
+    (void) a;
+    std::string r = cloud_call("rating_picture_oss", model_id + "\t" + std::to_string(profile_id), 25000);
+    if (r.empty()) return -1;
+    // rc tab code tab config tab path tab error
+    size_t t1 = r.find('\t');
+    if (t1 == std::string::npos) return atoi(r.c_str());
+    size_t t2 = r.find('\t', t1 + 1);
+    size_t t3 = t2 == std::string::npos ? std::string::npos : r.find('\t', t2 + 1);
+    size_t t4 = t3 == std::string::npos ? std::string::npos : r.find('\t', t3 + 1);
+    int rc = atoi(r.substr(0, t1).c_str());
+    if (http_code) *http_code = (unsigned) atoi(r.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1).c_str());
+    if (config && t2 != std::string::npos)
+        *config = t3 == std::string::npos ? r.substr(t2 + 1) : r.substr(t2 + 1, t3 - t2 - 1);
+    if (pic_oss_path && t3 != std::string::npos)
+        *pic_oss_path = t4 == std::string::npos ? r.substr(t3 + 1) : r.substr(t3 + 1, t4 - t3 - 1);
+    if (http_error && t4 != std::string::npos) *http_error = r.substr(t4 + 1);
+    return rc;
+}
+
 // ── OSS config ──
 // NetworkAgent.hpp:127. Two reference out-parameters instead of pointers - at the ABI level a
 // std::string& is a pointer, and the measurement (rc=0, http=200, config populated) confirms the
@@ -1164,6 +1190,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_put_rating_picture_oss", (void *) &b3d_cloud_put_rating_picture_oss},
         {"bambu_network_get_oss_config", (void *) &b3d_cloud_get_oss_config},
         {"bambu_network_create_filament_spool", (void *) &b3d_cloud_create_filament_spool},
         {"bambu_network_update_filament_spool", (void *) &b3d_cloud_update_filament_spool},

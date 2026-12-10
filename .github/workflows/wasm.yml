@@ -293,8 +293,8 @@ jobs:
           # Floor at 30, below the observed 31 and the expected 22+9. The point of the floor is
           # to catch a catastrophic drop (the zero-symbol incident), not to police one symbol
           # whose string may be merged into a neighbouring literal by the linker.
-          [ "$n_cloud" -ge 63 ] || {
-            echo "ERROR: the wasm exports only $n_cloud cloud symbols (floor 63)." >&2
+          [ "$n_cloud" -ge 64 ] || {
+            echo "ERROR: the wasm exports only $n_cloud cloud symbols (floor 64)." >&2
             echo "       EXPORTED_FUNCTIONS is missing entries; the app will have no" >&2
             echo "       cloud path even though the build succeeded." >&2
             exit 1;
