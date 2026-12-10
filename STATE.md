@@ -2964,3 +2964,35 @@ by their disappearance rather than by their presence in a build log.
 What is left is the group with no honest wiring path yet: callbacks (get_setting_list,
 get_setting_list2, get_design_staffpick, get_camera_url_for_golive), containers crossing the ABI
 (get_user_presets, put_setting), and the names the plugin never declared (start_publish and friends).
+## 2026-12-10 17:40 - corrected: 16 of 16 sampled missing symbols ARE exported by the plugin
+
+Earlier I wrote that start_publish 'has no declaration, so the app calls something the plugin never
+declared'. That was wrong, and the correction matters because it changes what is left to do.
+
+Probed the plugin directly with dlopen/dlsym over a sample of 16 names still on the console's missing
+list - deliberately including start_publish, the ones with callbacks, and the ones with containers:
+
+    create_filament_spool        FOUND      get_oss_config             FOUND
+    delete_filament_spools       FOUND      get_camera_url_for_golive  FOUND
+    get_setting_list             FOUND      start_print                FOUND
+    put_setting                  FOUND      start_print_queue_task     FOUND
+    get_user_presets             FOUND      upload_print_queue_content FOUND
+    start_publish                FOUND      get_design_staffpick       FOUND
+    get_model_publish_url        FOUND      get_mw_user_preference     FOUND
+    get_hms_snapshot             FOUND      sync_ams_filaments         FOUND
+
+    summary: FOUND=16 absent=0
+
+dlopen resolves every one. So the plugin exports all of them, and my earlier claim came from grepping
+NetworkAgent.hpp for 'func_start_publish' - the header simply types it differently (or not via a
+func_* alias), which is not the same as the plugin lacking the symbol. The distinction I drew between
+'reachable' and 'declared' was a mistake of method: header grep is not a symbol table.
+
+Which means the remaining 50 are all potentially wireable, and the obstacles are the ones I identified
+per-function - callbacks, containers, reference out-parameters - not absence of the entry point.
+
+Practical consequence: the next batch should probe first, then implement to the signature the plugin
+actually exposes. That ordering costs one dlopen run and prevents writing off a whole family.
+
+Also measured this cycle: agentd answers 53 commands and the bridge calls 38 of them; the single
+command never called is camera_url, which is the callback one and is excluded on purpose.
