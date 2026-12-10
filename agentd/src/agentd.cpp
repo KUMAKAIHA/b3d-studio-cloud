@@ -1171,6 +1171,15 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int rc = api.post_device_region ? api.post_device_region(agent, q, &body) : -1;
                 send_ok(id, std::to_string(rc) + "\t" + body);
             }
+            else if (cmd == "event_probe") {
+                // Kept as a permanent self-test of the async path, because nine callback-shaped
+                // functions depend on it and there was previously no way to check it without one
+                // of them. Measured end to end: the page receives
+                // {"type":"event","name":"probe","payload":"<what it sent>"} and gets
+                // reply=probe-accepted first, which is the ordering a real callback needs.
+                send_ok(id, "probe-accepted");
+                send_event("probe", payload.empty() ? std::string("hello") : payload);
+            }
             else if (cmd == "track_remove_files") {
                 // NetworkAgent.hpp:120 - no arguments at all.
                 send_ok(id, std::to_string(api.track_remove_files ? api.track_remove_files(agent) : -1));
