@@ -185,13 +185,31 @@ jobs:
           bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
           rc=${PIPESTATUS[0]}
           if [ "$rc" != "0" ]; then
+            # The full log already exists at /tmp/build.log; the greps below are for the console.
+            # They were not enough once: a unit failed with a warning and no error: line at all, and
+            # the only way to tell "compiler died" from "ninja reported something truncated" is to
+            # read the whole log. Copy it somewhere the artifact upload can reach before exiting.
+            cp /tmp/build.log "$RUNNER_TEMP/build-failed.log" 2>/dev/null || true
             echo "=== build failed (rc=$rc); first errors from the full log ==="
-            grep -nE 'error:|Error [0-9]|FAILED|undefined reference' /tmp/build.log | head -40
+            grep -nE 'error:|Error [0-9]|FAILED|undefined reference' /tmp/build.log | head -40 || true
             echo "=== last 60 lines ==="
-            tail -60 /tmp/build.log
+            tail -60 /tmp/build.log || true
+            echo "=== full log saved: $RUNNER_TEMP/build-failed.log ($(wc -l < /tmp/build.log) lines) ==="
             exit "$rc"
           fi
           ls -la "$RUNNER_TEMP/w/bgui/"
+
+      # Only exists when the build failed. Uploaded unconditionally-but-if-present so a failure that
+      # printed no error: line can still be diagnosed after the runner is gone.
+      - name: Upload the build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: build-failed-log
+          path: ${{ runner.temp }}/build-failed.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       # The strip ran before Build; this only re-checks the emitted bundle, because the
       # pre-js is baked in during compilation and a silent miss would ship the prompt.
