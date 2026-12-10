@@ -2732,3 +2732,27 @@ or pull explicitly before measuring. Both are one line.
 Standing facts for 211, which are unaffected: its /opt/b3d/www is a volume holding a 64,009,438-byte
 bundle from 2026-12-07, the mount shadows whatever the image carries, and upgrading means refreshing
 that volume plus swapping the container. The image half of that is now known to be current.
+## 2026-12-10 13:40 - 32-symbol bundle measured: 55 names still missing, all nine landed
+
+Ran the console check against the deployed 32-symbol bundle, with precise name extraction this time
+(the earlier version matched by suffix and produced a false positive):
+
+    canvases                  37, then 38 after the wizard
+    sidebar                   {login: true, name: KUMAKAIHA}
+    unique missing names      55
+    the nine added this week  all resolved - bind, unbind, get_user_info, user_avatar,
+                              user_nickname, user_selected_machine, report_consent,
+                              get_my_message, check_user_task_report
+
+The first run reported 'user_selected_machine still missing' - that was my check, not the bundle. It
+matched with endsWith('_' + name), which can bind to a different function's suffix. Re-ran with the
+name captured from the log line itself and user_selected_machine does not appear. Verified separately
+that both b3d_cloud_user_selected_machine and its dlsym key are present in the deployed wasm.
+
+So the count went 66 -> 55 over this work, and every one of the nine is genuinely gone from the
+console.
+
+What remains is a coherent list rather than a scatter - the first names are the print-queue family
+(create/delete/update/sort _print_queue_project and _plate, download_print_queue_config,
+extract_print_queue_plate), filament spools, settings, and the model mall. Those need agentd work of
+their own; none of them is a mapping that was simply forgotten.
