@@ -115,6 +115,9 @@ typedef int         (*FnGetPrinterFirmware)(void*, std::string, unsigned*, std::
 // simple: put_setting takes a std::map*, get_setting_list and get_design_staffpick take callbacks,
 // get_oss_config takes two reference out-parameters.
 typedef int         (*FnGetModelMallHomeUrl)(void*, std::string*);
+// NetworkAgent.hpp:78 and :100 - neither takes a callback.
+typedef std::string (*FnGetStudioInfoUrl)(void*);
+typedef int         (*FnGetFilamentConfig)(void*, std::string*);
 typedef int         (*FnGetMyMessage)(void*, int, int, int, unsigned*, std::string*);
 typedef int         (*FnCheckUserTaskReport)(void*, int*, bool*);
 typedef std::string (*FnGetUserSelectedMachine)(void*);
@@ -175,6 +178,8 @@ struct AgentApi {
     FnGetFilamentSpools       get_filament_spools = nullptr;
     FnGetPrinterFirmware      get_printer_firmware = nullptr;
     FnGetModelMallHomeUrl     get_model_mall_home_url = nullptr;
+    FnGetStudioInfoUrl        get_studio_info_url = nullptr;
+    FnGetFilamentConfig       get_filament_config = nullptr;
     FnGetMyMessage            get_my_message = nullptr;
     FnCheckUserTaskReport     check_user_task_report = nullptr;
     FnGetUserSelectedMachine  get_user_selected_machine = nullptr;
@@ -403,6 +408,8 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
     BIND(get_filament_spools,       "bambu_network_get_filament_spools");
     BIND(get_printer_firmware,      "bambu_network_get_printer_firmware");
     BIND(get_model_mall_home_url,   "bambu_network_get_model_mall_home_url");
+    BIND(get_studio_info_url,       "bambu_network_get_studio_info_url");
+    BIND(get_filament_config,       "bambu_network_get_filament_config");
     BIND(get_my_message,            "bambu_network_get_my_message");
     BIND(check_user_task_report,    "bambu_network_check_user_task_report");
     BIND(get_user_selected_machine, "bambu_network_get_user_selected_machine");
@@ -835,6 +842,16 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
                 int idx = -1;
                 int rc = api.get_task_plate_index ? api.get_task_plate_index(agent, payload, &idx) : -1;
                 send_ok(id, std::to_string(rc) + "	" + std::to_string(idx));
+            }
+            else if (cmd == "studio_info_url") {
+                // NetworkAgent.hpp:78: std::string(void*)
+                send_ok(id, api.get_studio_info_url ? api.get_studio_info_url(agent) : std::string());
+            }
+            else if (cmd == "filament_config") {
+                // NetworkAgent.hpp:100: int(void*, std::string* http_body)
+                std::string body;
+                int rc = api.get_filament_config ? api.get_filament_config(agent, &body) : -1;
+                send_ok(id, std::to_string(rc) + "\t" + body);
             }
             else if (cmd == "mall_home_url") {
                 // NetworkAgent.hpp:115: int(void*, std::string* url)

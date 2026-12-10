@@ -269,6 +269,33 @@ extern "C" int b3d_cloud_user_logout(void *a, bool request)
     return atoi(cloud_call("logout", "", 8000).c_str());
 }
 
+// ── Studio info and filament config ──
+// NetworkAgent.hpp:78 (std::string out) and :100 (int with std::string* body).
+extern "C" std::string b3d_cloud_studio_info_url(void *a)
+{
+    (void) a;
+    return cloud_call("studio_info_url", "", 15000);
+}
+extern "C" int b3d_cloud_get_filament_config(void *a, std::string *body)
+{
+    (void) a;
+    std::string r = cloud_call("filament_config", "", 25000);
+    if (r.empty()) return -1;
+    size_t t = r.find('\t');
+    if (t == std::string::npos) return atoi(r.c_str());
+    if (body) *body = r.substr(t + 1);
+    return atoi(r.substr(0, t).c_str());
+}
+
+// ── Selected machine ──
+// NetworkAgent.hpp:63 (get) and the setter beside it. agentd has answered both as commands since
+// early on; only this side was missing, which is why the console still reported the setter.
+extern "C" int b3d_cloud_set_user_selected_machine(void *a, std::string dev_id)
+{
+    (void) a;
+    return atoi(cloud_call("select_machine", dev_id, 20000).c_str());
+}
+
 // ── Model mall ──
 // NetworkAgent.hpp:115 - rc/tab/url.
 extern "C" int b3d_cloud_get_model_mall_home_url(void *a, std::string *url)
@@ -851,6 +878,8 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_print_info", (void *) &b3d_cloud_user_print_info},
         {"bambu_network_get_user_tasks", (void *) &b3d_cloud_user_tasks},
         {"bambu_network_ping_bind", (void *) &b3d_cloud_ping_bind},
+        {"bambu_network_get_studio_info_url", (void *) &b3d_cloud_studio_info_url},
+        {"bambu_network_get_filament_config", (void *) &b3d_cloud_get_filament_config},
         {"bambu_network_get_model_mall_home_url", (void *) &b3d_cloud_get_model_mall_home_url},
         {"bambu_network_get_printer_firmware", (void *) &b3d_cloud_get_printer_firmware},
         {"bambu_network_get_print_queue_projects", (void *) &b3d_cloud_get_print_queue_projects},
@@ -862,6 +891,7 @@ const std::map<std::string, void *> &agent_calls()
         {"bambu_network_get_user_avatar", (void *) &b3d_cloud_user_avatar},
         {"bambu_network_get_user_nickanme", (void *) &b3d_cloud_user_nickname},
         {"bambu_network_get_user_selected_machine", (void *) &b3d_cloud_user_selected_machine},
+        {"bambu_network_set_user_selected_machine", (void *) &b3d_cloud_set_user_selected_machine},
         {"bambu_network_bind", (void *) &b3d_cloud_bind},
         {"bambu_network_unbind", (void *) &b3d_cloud_unbind},
         {"bambu_network_get_user_info", (void *) &b3d_cloud_get_user_info},
