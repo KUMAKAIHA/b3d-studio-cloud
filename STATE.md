@@ -4255,3 +4255,40 @@ What to do with it: clang++ at ~1.7 GB per process with JOBS=$(nproc)=4 means up
 front-end memory, and the spike is the scheduler starving while one of them balloons. Lowering -j for the
 compile stage is now a targeted change with evidence behind it, rather than the guess it would have been
 two cycles ago.
+## 2026-12-12 03:30 - full death timeline: PSI froze 27 minutes before the job was declared dead
+
+Build 48848011544 died at 60 minutes and the trace survived it completely, giving the first end-to-end
+timeline of a failure:
+
+    18:33:36  first sample     psi=0        avail=14603MB
+    18:43:47                   psi=45       clang++:421MB
+    18:54:01                   psi=48937    clang++:1406MB     <- spike begins
+    18:59:08                   psi=79979    clang++:1004MB     <- peak, then frozen
+    19:04:15                   psi=79980                        <- 240s, +1 microsecond
+    19:09:14  last sample      psi=79981    avail=13711MB  clang++:1004MB
+    19:26:42  job ended                                      <- 17.5 minutes later
+
+Three facts, each of which closes a theory:
+
+1. At the last sample there were 13.7 GB available and clang++ had already come back DOWN from its
+   1.4 GB peak to 1.0 GB. Nothing was under pressure.
+
+2. PSI - a monotonic accumulator of stall time - went 79979 -> 79981 over four minutes. A counter that
+   stops moving means no process was waiting for memory. The pressure had ended before the last sample,
+   not caused the death.
+
+3. Between the last sample (19:09:14) and the job ending (19:26:42) there are 17.5 minutes with ZERO
+   samples. The sampler writes every 5 seconds, so that window should contain ~210 lines. It contains
+   none - and the sampler is a separate process from the build.
+
+So the sequence is not 'memory exhaustion killed the build'. It is: the resource spike passed, the
+sampler stopped (meaning the whole runner went unresponsive or was being torn down), and GitHub
+declared the job failed seventeen minutes later.
+
+That reframes the whole memory thread one last time. clang++ at 1.4-1.7 GB with 4-way concurrency is
+real and worth capping, but it is not what ends these runs - the runs end in a window where memory is
+demonstrably fine. What remains is either a runner-side teardown or something that wedges the
+container without using memory.
+
+The instrument is now trustworthy, which is the actual progress here: five previous attempts at this
+question produced theories, and this one produced a timeline with numbers in it.
