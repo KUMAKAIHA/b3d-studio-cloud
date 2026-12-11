@@ -4292,3 +4292,30 @@ container without using memory.
 
 The instrument is now trustworthy, which is the actual progress here: five previous attempts at this
 question produced theories, and this one produced a timeline with numbers in it.
+## 2026-12-12 04:45 - the job log is unavailable in 4 of 5 mid-build deaths; the branch is the only witness
+
+Fourth occurrence of the same thing:
+
+    GET /actions/jobs/<id>/logs  ->  <Error><Code>BlobNotFound</Code>
+
+for run 48848011544 (job 150205607993), same as the three before it. GitHub never writes the log blob
+for a job that dies this way, so the job's own diagnostics - including the exit-code messages I added to
+the trace push - are unreadable after the fact.
+
+Counting the ways this has bitten: the failure branch killed by bash -e, the artifact upload guarded by
+failure(), the step summary collected at job end, the cache save as a final step, and now the log itself.
+Every one of them is a channel that only closes AFTER the job finishes, and this failure mode ends the
+job before it finishes.
+
+That leaves exactly one class that works: something written WHILE the job runs, to storage outside the
+runner. The traces branch is that, and after the extraheader fix it does work - 420 samples landed
+including the first process identities.
+
+Which is why the ambiguity in those 420 samples matters and got its own fix: the branch shows
+sample 420 and then nothing, and that pattern means either the sampler stopped or pushes 421+ failed.
+Both are consistent with everything observable from outside. The heartbeat file added last cycle writes
+the sampler's counter on every SUCCESSFUL push, so a branch whose status file also stops at 420 means
+the sampler died, while a log frozen at 420 with later status files means the pushes were failing.
+
+Dispatch 48869527305 tests exactly that. If the status file appears and keeps advancing, the sampler was
+always alive and the push was the broken part.
