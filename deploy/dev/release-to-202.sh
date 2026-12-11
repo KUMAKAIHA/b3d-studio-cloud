@@ -46,8 +46,21 @@ REMOTE 'set -e
   test -d $S/resources/web    || { echo "no resources/web"; exit 1; }
   echo "  files: $(ls $S | wc -l)"
   echo "  wasm:  $(stat -c %s $S/bambustudio.wasm)"
+  echo "  data:  $(stat -c %s $S/bambustudio.data 2>/dev/null || echo MISSING)"
   echo "  helper-downloads: $(grep -c helper-downloads $S/bambustudio.js || echo 0)"
-  echo "  hfs:   $([ -f $S/home-folder-sync.js ] && echo yes || echo NO)"'
+  echo "  hfs:   $([ -f $S/home-folder-sync.js ] && echo yes || echo NO)"
+  # The bundle is 21 --preload-file entries; dropping one still yields a wasm that boots and paints a
+  # canvas, and the loss only surfaces later as a 404 inside some dialog. Refuse a staged bundle whose
+  # data file is missing or implausibly small BEFORE the live tree is touched.
+  n_sym=$(strings $S/bambustudio.wasm 2>/dev/null | grep -o "b3d_cloud_[a-z_]*" | sort -u | wc -l)
+  echo "  cloud symbols: $n_sym"
+  # Report, do not gate. OLD releases legitimately carry fewer symbols - the only good bundle on
+  # record was built from upstream's agent and has 37 - so a floor here would refuse a valid rollback
+  # target and make the safety net the thing that blocks recovery. The CI workflow owns the real
+  # requirement (floor 66 on what gets built); deployment's job is to say what it is about to install
+  # and refuse only what is structurally broken. Structure is the data file, checked below.
+  dsz=$(stat -c %s $S/bambustudio.data 2>/dev/null || echo 0)
+  [ "$dsz" -ge 262144000 ] || { echo "ERROR: data is $dsz bytes (want 250 MB+) - preload entries missing" >&2; exit 1; }'
 
 echo "== 3. swap, keeping the previous bundle for rollback =="
 REMOTE 'set -e
