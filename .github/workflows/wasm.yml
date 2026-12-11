@@ -322,7 +322,10 @@ jobs:
                     git checkout -q --orphan traces 2>/dev/null || exit 16
                     git rm -rq --cached . >/dev/null 2>&1 || true
                   fi
-                  rm -rf .traces && mkdir -p .traces
+                  # Do NOT clear .traces: the whole point of fetching the branch first is to keep the
+                  # previous runs' logs. Verified by simulation that 'rm -rf .traces' here erased them
+                  # again, leaving exactly one file - the accumulation was undone by this line.
+                  mkdir -p .traces || exit 11
                   cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || exit 12
                   git add .traces >/dev/null 2>&1 || exit 13
                   git -c user.name='b3d-agent' -c user.email='agent@local' \
