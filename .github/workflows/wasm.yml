@@ -292,7 +292,11 @@ jobs:
               if [ $(( i % 60 )) -eq 0 ]; then
                 # The subshell's exit status is checked and reported, not discarded. A silent || true
                 # here is how a mechanism that never fires looks identical to one that works.
-                ( cd "$GITHUB_WORKSPACE" || exit 10
+                # BOTH checkouts use "path:", so $GITHUB_WORKSPACE itself has no .git - the repo we
+                # can push from is $GITHUB_WORKSPACE/ours. Using the root made git add fail silently
+                # (exit 13) and the push never ran; the stage codes added last cycle are what localised
+                # it, after the branch simply never appeared three times in a row.
+                ( cd "$GITHUB_WORKSPACE/ours" || exit 10
                   mkdir -p .traces || exit 11
                   cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || exit 12
                   git add .traces >/dev/null 2>&1 || exit 13
