@@ -4319,3 +4319,35 @@ the sampler died, while a log frozen at 420 with later status files means the pu
 
 Dispatch 48869527305 tests exactly that. If the status file appears and keeps advancing, the sampler was
 always alive and the push was the broken part.
+## 2026-12-12 06:15 - correcting myself: the sampler and the heartbeat are ONE process
+
+Last cycle I wrote that the sampler and the heartbeat stopping together proved 'the whole runner lost
+execution'. That was circular reasoning and I should have caught it before writing it down:
+
+    the heartbeat is written INSIDE the sampler's while-loop
+    they share one subshell, closed by one 'done ) 2>&1 &'
+    so they cannot stop independently - one dying implies the other
+
+Two signals from one process are still one signal. The conclusion needed a second, genuinely
+independent observation and did not have one.
+
+What the timing does say, now that it is read correctly:
+
+    job started     20:30:37
+    last sample     21:03:47   33 minutes in
+    job ended       21:15:32   45 minutes in
+
+The sampler died 11 minutes 45 seconds BEFORE the job did. In that window it owed ~141 writes and
+produced none, while the Build step kept the job alive. So the build was still running after the
+sampler stopped - which is the opposite of 'the whole machine went away'.
+
+And the step list confirms the job's own shape is unchanged: Build in_progress, steps 12-30 pending, no
+artifacts. The Build step never returned, GitHub eventually failed the job, and no later step could run.
+
+So the sequence is: sampler subshell dies (cause unknown, parent survives) -> build continues for 11
+minutes -> job is terminated. The first event is not explained by memory (13 GB free, PSI flat), and I
+do not yet know what kills a background subshell while its parent shell keeps going.
+
+Worth noting for the pattern count: this is the fifth time a metric I built reported something that
+looked like evidence and was not - and the first time the flaw was in the logic connecting two readings
+rather than in either reading.
