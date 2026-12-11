@@ -276,6 +276,16 @@ jobs:
           cp "$RUNNER_TEMP/w/bgui/bambustudio.js"   site/
           cp "$RUNNER_TEMP/w/bgui/bambustudio.wasm" site/
           cp "$RUNNER_TEMP/w/bgui/bambustudio.data" site/
+          # Print the sizes and fail on an implausible bundle. A 369 MB data file is expected (21
+          # --preload-file entries covering shaders, fonts, web, i18n, profiles and the b3d-bundle),
+          # so a much smaller one means resources silently went missing - which would still produce
+          # a working canvas and 404s later. This is the check that catches a bundle built from the
+          # wrong source without any error text at all.
+          wasm_mb=$(( $(stat -c %s site/bambustudio.wasm) / 1048576 ))
+          data_mb=$(( $(stat -c %s site/bambustudio.data) / 1048576 ))
+          echo "  bundle: wasm ${wasm_mb} MB + data ${data_mb} MB"
+          [ "$wasm_mb" -ge 40 ] || { echo "ERROR: wasm is ${wasm_mb} MB, expected 40+ - resources missing" >&2; exit 1; }
+          [ "$data_mb" -ge 250 ] || { echo "ERROR: data is ${data_mb} MB, expected 250+ - preload entries dropped" >&2; exit 1; }
           [ -f "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" ] && cp "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" site/ || true
           # The page-side login bridge is injected at container start, but ship it
           # in the bundle too so a bare site directory is self-sufficient.
