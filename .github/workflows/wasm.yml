@@ -352,15 +352,33 @@ jobs:
                 # produce failures that have nothing to do with the code. A throwaway clone costs
                 # one directory and removes that whole class of interference.
                 ( td=$(mktemp -d) && cd "$td" || exit 10
-                  # Do NOT build the clone URL from ${GITHUB_TOKEN}: that variable is not set in a run:
-                  # block (it is a secrets-context value, not an env var), so the URL would be
-                  # https://x:@github.com/... and the clone would fail at stage 10 every time. This is
-                  # consistent with the observed behaviour: the same block works verbatim outside CI
-                  # (verified on a host with a real token) and fails inside it.
+                  # Cloning needs auth and there are two ways to get it wrong, both of which I have
+                  # now done:
+                  #   ${GITHUB_TOKEN} as an env var  - it is a secrets-context value, not set in run:,
+                  #                                   so the URL becomes https://x:@github.com/...
+                  #   remote get-url origin          - actions/checkout keeps the remote URL PLAIN and
+                  #                                   stores auth in a local http.extraheader instead,
+                  #                                   so that URL carries no credential either
                   #
-                  # actions/checkout persists credentials into .git/config, so cloning the existing
-                  # remote URL reuses whatever auth the checkout already established.
-                  git clone -q --depth 1 "$(git -C "$GITHUB_WORKSPACE/ours" remote get-url origin)" r 2>/dev/null || exit 10
+                  # The context expression github.token is interpolated by the runner before the shell
+                  # sees it, so it works where the env var does not.
+                  # Prefer the credential actions/checkout already established: copy its extraheader
+                  # into the new clone's config. That keeps the token out of any command line and out
+                  # of the shell's expansion entirely.
+                  # The auth has to be IN PLACE for the clone itself - a private repo cannot be cloned
+                  # first and authenticated afterwards. actions/checkout's header is read out and
+                  # passed to the clone via -c, which applies it to that one command.
+                  ORIGIN="$GITHUB_WORKSPACE/ours"
+                  if hdr=$(git -C "$ORIGIN" config --get http.https://github.com/.extraheader 2>/dev/null) && [ -n "$hdr" ]; then
+                    git -c http.https://github.com/.extraheader="$hdr" \
+                        clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || exit 10
+                    # The clone's own config must carry it too, or the later push has no credential.
+                    git -C r config http.https://github.com/.extraheader "$hdr" || exit 18
+                  else
+                    # No header (checkout may have skipped persist-credentials): fall back to the
+                    # runner-interpolated token. GitHub masks it in logs.
+                    git clone -q --depth 1 "https://x:${{ github.token }}@github.com/${{ github.repository }}.git" r 2>/dev/null || exit 10
+                  fi
                   cd r || exit 10
                   # Distinguish a genuine first-ever run (no traces branch) from a fetch that failed for
                   # another reason. Treating them the same would silently discard history on a transient
