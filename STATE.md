@@ -3936,3 +3936,30 @@ record on every run.
 Honest note on the trace: the version running right now (attempt 2 of run 48682475151) predates both the
 always() upload and the locale fix, so it will still produce nothing if it dies. The next dispatch is the
 first that can actually report.
+## 2026-12-11 13:45 - swap works on the runner; PSI degrades cleanly; build still running
+
+Build 48717501331 (8ba6f2d) is the first with swap, PSI and the live step summary all in place. Three
+things are already confirmed from the step list alone:
+
+    step 3  Add swap for the link and packaging peak        SUCCESS
+    step 8  Syntax-check the bridge before building         SUCCESS
+    step 9  Build                                          in progress
+
+swapon working on a GitHub-hosted runner was an assumption I had not tested - it holds. 8 GB of swap is
+now present for the link and packaging peak.
+
+The syntax gate passing on a second run also matters: it is no longer a novelty that happened once.
+
+Verified the sampler's degradation path before trusting it:
+
+    awk on a nonexistent /proc/pressure returns non-zero, so the || echo na fallback fires
+    resulting field reads psi_stall_us=na rather than being empty or breaking the line
+
+That matters because /proc/pressure exists since kernel 4.20 and I cannot choose the runner's kernel. A
+missing PSI must cost one field, not the whole trace - the trace is the only thing that has ever told me
+anything true about these kills.
+
+Where this leaves the open question: the previous two runs died at 97 and 148 minutes with no output.
+This run has swap available and a trace that escapes the machine live. If it survives, swap answered it;
+if it dies, the summary says whether memory pressure was real, and swap_used says whether the 8 GB was
+reached for.
