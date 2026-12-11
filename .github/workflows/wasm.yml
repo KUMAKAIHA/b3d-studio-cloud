@@ -300,19 +300,40 @@ jobs:
                 # can push from is $GITHUB_WORKSPACE/ours. Using the root made git add fail silently
                 # (exit 13) and the push never ran; the stage codes added last cycle are what localised
                 # it, after the branch simply never appeared three times in a row.
-                ( cd "$GITHUB_WORKSPACE/ours" || exit 10
-                  mkdir -p .traces || exit 11
+                # --force with a fixed remote ref keeps only the newest push, so a later run's
+                # trace overwrites the previous one and every historical run is lost. Fetch the
+                # existing branch first and build on it, so traces accumulate instead of replace.
+                # Pushing HEAD:refs/heads/traces only fast-forwards if HEAD shares history with that
+                # branch - and HEAD is main, which does not. Verified: the push is rejected as
+                # non-fast-forward. So create a real local branch off the fetched remote one and
+                # commit on top of it. If the branch does not exist yet (first ever run), fall back
+                # to an orphan push, which is fine because there is no history to preserve.
+                # Work in a SEPARATE clone, never in $GITHUB_WORKSPACE/ours. build.sh reads source files
+                # out of ours/ while this runs (cp ours/wasm-bridge/..., python3 ours/deploy/...), so
+                # a checkout there would replace the working tree underneath a running build and
+                # produce failures that have nothing to do with the code. A throwaway clone costs
+                # one directory and removes that whole class of interference.
+                ( td=$(mktemp -d) && cd "$td" || exit 10
+                  git clone -q --depth 1 "https://x:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" r 2>/dev/null || exit 10
+                  cd r || exit 10
+                  if git fetch -q --depth 1 origin traces 2>/dev/null; then
+                    git checkout -q -B traces FETCH_HEAD 2>/dev/null || exit 16
+                  else
+                    git checkout -q --orphan traces 2>/dev/null || exit 16
+                    git rm -rq --cached . >/dev/null 2>&1 || true
+                  fi
+                  rm -rf .traces && mkdir -p .traces
                   cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || exit 12
                   git add .traces >/dev/null 2>&1 || exit 13
                   git -c user.name='b3d-agent' -c user.email='agent@local' \
                       commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 || exit 14
-                  git push -q --force origin HEAD:refs/heads/traces >/dev/null 2>&1 || exit 15
+                  git push -q origin traces >/dev/null 2>&1 || exit 15
                 )
                 trc=$?
                 if [ "$trc" = 0 ]; then
                   echo "trace: pushed sample $i to origin/traces"
                 else
-                  echo "trace: push failed at step $trc (10=cd 11=mkdir 12=cp 13=add 14=commit 15=push)"
+                  echo "trace: push failed at step $trc (10=clone/cd 12=cp 13=add 14=commit 15=push 16=checkout)"
                 fi
               fi
               i=$(( i + 1 ))
