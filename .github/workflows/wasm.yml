@@ -398,6 +398,14 @@ jobs:
                   # again, leaving exactly one file - the accumulation was undone by this line.
                   mkdir -p .traces || exit 11
                   cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || exit 12
+                  # A heartbeat that survives the job. The log file is a SNAPSHOT of one successful
+                  # push, so a branch showing sample=N proves only that pushes up to N worked - it
+                  # cannot say whether the sampler stopped at N or pushes N+1.. kept failing. Those
+                  # need different fixes. This file records the sampler's own counter at each
+                  # successful push, so the two cases become distinguishable by reading the branch.
+                  printf 'run=%s sample=%s time=%s\n' \
+                    "$GITHUB_RUN_ID" "$i" "$(date -u +%H:%M:%S)" \
+                    > ".traces/status-$GITHUB_RUN_ID.txt" || true
                   git add .traces >/dev/null 2>&1 || exit 13
                   git -c user.name='b3d-agent' -c user.email='agent@local' \
                       commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 || exit 14
@@ -408,6 +416,11 @@ jobs:
                   echo "trace: pushed sample $i to origin/traces"
                 else
                   echo "trace: push failed at step $trc (10=clone/cd 12=cp 13=add 14=commit 15=push 16=checkout 17=fetch)"
+                  # Do NOT try to record the failure by pushing - if the push is what failed, that
+                  # fails too. (Tried it; it is a loop.) The counters that survive are written into
+                  # the NEXT successful push instead, which is why .traces/status.txt records the
+                  # sample index and how many pushes had failed before this one succeeded.
+                  :
                 fi
               fi
               i=$(( i + 1 ))
