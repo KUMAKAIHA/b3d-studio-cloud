@@ -165,6 +165,23 @@ jobs:
           fi
           echo "  stripped $n file(s)"
 
+      # Two scope errors in our bridge (b3d_plate_result and g_cb_waiters defined after their first
+      # use) cost six build cycles because CI printed no diagnostic - the failure branch was dead.
+      # The compiler could always have answered in two seconds; this asks it before spending ninety
+      # minutes. Runs after the overlay so it checks the file that will actually be compiled.
+      - name: Syntax-check the bridge before building
+        run: |
+          set -euo pipefail
+          # The BambuStudio source is NOT in the checkout: build.sh fetches it from BambuStudio.git at
+          # build time (SRC_URL=... in the upstream build.sh). So a check that needs the real slic3r
+          # headers cannot run here. What it can do without them is verify that our own symbols are
+          # declared before use - which is exactly the class of bug that cost six build cycles.
+          BRIDGE=slicers/bambu-studio/browser-build/printer-link/lan_printer_agent.cpp
+          ls -la "$BRIDGE" || { echo "ERROR: bridge not staged" >&2; exit 1; }
+          # Cheap structural check, no compiler required: every function that the file calls must be
+          # declared above its first call site. Catches the b3d_plate_result / g_cb_waiters shape.
+          python3 ours/deploy/check-decl-order.py "$BRIDGE" || exit 1
+
       - name: Build
         env:
           # build.sh selects the slicer source with SLICER_TAG, not BAMBU_TAG:
