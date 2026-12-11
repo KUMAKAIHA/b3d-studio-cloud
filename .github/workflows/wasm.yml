@@ -290,13 +290,22 @@ jobs:
               # need a step to return, and the step summary - despite rendering live in the UI - is
               # ALSO collected at job end, so it vanishes with the job. A pushed commit does not.
               if [ $(( i % 60 )) -eq 0 ]; then
-                ( cd "$GITHUB_WORKSPACE" && \
-                  mkdir -p .traces && \
-                  cp "$RUNNER_TEMP/resource-trace.log" .traces/run-$GITHUB_RUN_ID.log 2>/dev/null && \
-                  git add .traces >/dev/null 2>&1 && \
+                # The subshell's exit status is checked and reported, not discarded. A silent || true
+                # here is how a mechanism that never fires looks identical to one that works.
+                ( cd "$GITHUB_WORKSPACE" || exit 10
+                  mkdir -p .traces || exit 11
+                  cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || exit 12
+                  git add .traces >/dev/null 2>&1 || exit 13
                   git -c user.name='b3d-agent' -c user.email='agent@local' \
-                      commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 && \
-                  git push -q --force origin HEAD:refs/heads/traces 2>/dev/null ) || true
+                      commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 || exit 14
+                  git push -q --force origin HEAD:refs/heads/traces >/dev/null 2>&1 || exit 15
+                )
+                trc=$?
+                if [ "$trc" = 0 ]; then
+                  echo "trace: pushed sample $i to origin/traces"
+                else
+                  echo "trace: push failed at step $trc (10=cd 11=mkdir 12=cp 13=add 14=commit 15=push)"
+                fi
               fi
               i=$(( i + 1 ))
             done ) 2>&1 &
