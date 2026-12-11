@@ -213,6 +213,19 @@ jobs:
             # the only way to tell "compiler died" from "ninja reported something truncated" is to
             # read the whole log. Copy it somewhere the artifact upload can reach before exiting.
             cp /tmp/build.log "$RUNNER_TEMP/build-failed.log" 2>/dev/null || true
+            # The last failure printed nothing after file_packager's size warning, so record what the
+            # machine knew: kernel OOM kills, remaining memory and disk, and which step was last in
+            # progress. A killed linker and a silent one look identical without this.
+            {
+              echo "=== resources at failure ==="
+              echo "  rc=$rc"
+              free -m || true
+              df -h / /tmp "$RUNNER_TEMP" 2>/dev/null || true
+              echo "=== oom evidence in the kernel ring ==="
+              dmesg 2>/dev/null | tail -40 | grep -iE 'oom|killed process|out of memory' || echo '  (dmesg unavailable or no OOM)'
+              echo "=== last 12 lines of the build log ==="
+              tail -12 /tmp/build.log
+            } >> /tmp/build.log 2>&1
             echo "=== build failed (rc=$rc); first errors from the full log ==="
             grep -nE 'error:|Error [0-9]|FAILED|undefined reference' /tmp/build.log | head -40 || true
             echo "=== last 60 lines ==="
