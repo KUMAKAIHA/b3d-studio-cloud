@@ -3875,3 +3875,39 @@ not was that I had already concluded the build environment could not be reproduc
 for syntax. 'The build only works in CI' was an assumption I never tested and it cost the night.
 
 Both fixes are in the tree. Counts unchanged: exports 66, CI floor 66, asm 3.
+## 2026-12-11 08:45 - the compile is fixed; the build now dies in packaging
+
+Build 48668489053 (d7e33f6, with b3d_plate_result and g_cb_waiters moved above their first use) failed
+after 66 minutes. That is a different failure from every previous one:
+
+    ' error: ' lines                     0
+    mentions of b3d_plate_result          0
+    mentions of g_cb_waiters              0
+    mentions of SLIC3R_VERSION            0
+    FAILED: bambustudio.html              <- the link/packaging target
+    file_packager: warning: ... bundle of 369 MB
+
+lan_printer_agent.cpp compiled. The two scope errors are gone from the log entirely, and the build
+progressed past every object file to the final link, where it stops while packaging 369 MB of
+resources. The log ends immediately after the packager's size warning with no diagnostic, which is the
+signature of a process being killed rather than one rejecting its input.
+
+Comparison that matters, and a caveat about it:
+
+    cb4af0e  success  83 min   log 816 lines, 1 em++ invocation
+    d7e33f6  failure  66 min   log 24398 lines
+
+These are not comparable as-is. The success predates the set +e fix, so its workflow kept only a
+200-line tail plus what the step chose to echo; the failure has the full log because the diagnostic
+branch now runs. What the numbers do establish is that the success also spent ~83 minutes and one final
+em++ - so it, too, reached the link stage and packaged a bundle. The difference is not 'it used to skip
+packaging'.
+
+Honest state: the compile defect that consumed six cycles is fixed and verified in CI, not just
+locally. What remains is a packaging-stage failure whose cause is not yet known - it prints no error,
+which historically meant I was looking at a truncated or dead path. This time the log is complete and
+still shows nothing, so the next step is to capture the packager's exit status directly rather than
+infer from its silence.
+
+The syntax gate committed earlier (check-decl-order.py) does not need CI to be healthy to be useful -
+it runs in two seconds locally and would have caught this at the moment of the edit.
