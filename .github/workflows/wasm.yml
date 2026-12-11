@@ -36,6 +36,25 @@ jobs:
                       /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
           df -h /
 
+      # The link is 110 static archives plus 71 exports, and file_packager then builds a 369 MB asset
+      # bundle. Two runs were killed mid-Build with no output at all (BlobNotFound, zero artifacts,
+      # 97 and 148 minutes) - the signature of a hard kill rather than a failing command. Disk is not
+      # the constraint (106 GB free measured on a successful run), so memory pressure is the remaining
+      # candidate, and swap is the cheap way to turn an OOM kill into slow progress.
+      #
+      # This does not replace the resource trace; it addresses the suspected cause while the trace
+      # confirms or refutes it. If the next run survives the same point with swap in use, that is the
+      # evidence; if it dies the same way, swap was not the answer and the trace says why.
+      - name: Add swap for the link and packaging peak
+        run: |
+          set -euo pipefail
+          sudo fallocate -l 8G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=8192
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile >/dev/null
+          sudo swapon /swapfile
+          free -m
+          echo "swap: $(swapon --show=NAME,SIZE --noheadings)"
+
       # PINNED. This was an unpinned checkout, so every run compiled whatever
       # boolean3d/slicers.wasm happened to be at HEAD. Build abd71ba (14:31Z, healthy,
       # 37 canvases) and build 1930b89 (17:30Z, dies at 2 canvases with a worker
@@ -230,11 +249,18 @@ jobs:
               # if a later step runs; when a job is KILLED no step returns and even if: always() is
               # skipped. The summary is the one channel that renders while the job is still running,
               # so it is the only place a hard kill cannot erase.
-              s="$(printf '%s mem_used=%s mem_avail=%s disk_avail=%s' \
+              # PSI (pressure stall information) is the direct measure of memory starvation: it says
+              # what fraction of time tasks were stalled waiting for memory. free -m shows capacity,
+              # not pressure - a box can be at 90% used and perfectly healthy, or at 40% and thrashing.
+              # Available since 4.20; if absent the field reads 'na' rather than breaking the line.
+              psi=$(awk '/^some/{for(i=1;i<=NF;i++) if($i ~ /^total=/){split($i,a,"="); print a[2]}}' /proc/pressure/memory 2>/dev/null || echo na)
+              s="$(printf '%s mem_used=%s mem_avail=%s disk_avail=%s psi_stall_us=%s swap_used=%s' \
                 "$(date -u +%H:%M:%S)" \
                 "$(free -m | awk 'NR==2{print $3}')" \
                 "$(free -m | awk 'NR==2{print $7}')" \
-                "$(df -m / | awk 'NR==2{print $4}')")"
+                "$(df -m / | awk 'NR==2{print $4}')" \
+                "${psi:-na}" \
+                "$(free -m | awk 'NR==3{print $3}')")"
               printf '%s\n' "$s" >> "$RUNNER_TEMP/resource-trace.log"
               printf '`%s`\n' "$s" >> "$GITHUB_STEP_SUMMARY"
             done ) 2>&1 &
