@@ -375,9 +375,12 @@ jobs:
                     # The clone's own config must carry it too, or the later push has no credential.
                     git -C r config http.https://github.com/.extraheader "$hdr" || exit 18
                   else
-                    # No header (checkout may have skipped persist-credentials): fall back to the
-                    # runner-interpolated token. GitHub masks it in logs.
-                    git clone -q --depth 1 "https://x:${{ github.token }}@github.com/${{ github.repository }}.git" r 2>/dev/null || exit 10
+                    # No header (checkout skipped persist-credentials). Fall back to the token, but feed
+                    # it through a credential helper so it never appears in a URL that lands in the log.
+                    # ${{ github.token }} is expanded by the runner before the shell sees it, so a URL
+                    # containing it would be printed verbatim if this command were ever echoed.
+                    git config --global credential.helper '!f() { echo "username=x"; echo "password=$TOK"; }; f'
+                    TOK='${{ github.token }}' git clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || exit 10
                   fi
                   cd r || exit 10
                   # Distinguish a genuine first-ever run (no traces branch) from a fetch that failed for
