@@ -3996,3 +3996,32 @@ Also worth noting: psi_stall_us rising 1 -> 9 over five minutes is the sampler s
 memory contention. If the number explodes at the link, that is the OOM signature; if it stays in the
 tens while memory sits at 1 GB, memory was never the mechanism and the kills are something else entirely
 (a runner-side timeout, or a tool killed by the harness rather than the kernel).
+## 2026-12-11 17:10 - 25 minutes of live data: memory and disk were never the constraint
+
+300 samples over 25 minutes of the same build that is currently running:
+
+    mem_used   max 1834 MB of 15991 MB      11% - never close to pressure
+    mem_avail  min 14147 MB                  88% available at the worst moment
+    disk       min 94906 MB                  93% available
+    psi        max 40 microseconds           essentially zero stall on memory
+    swap       max 0 MB                      the 8 GB I added has never been touched
+
+That is a direct measurement of the hypothesis I have been acting on for several cycles. It does not
+hold: whatever kills these runs at 66-148 minutes, it is not memory pressure and it is not disk.
+
+The 8 GB swap I added two cycles ago has been worthless in the sense that matters - swap_used stayed 0 -
+but it was not pointless: it cost a step and turned a guess into a measurement. The next question is
+where the kills actually come from, and the candidates that remain are qualitatively different:
+
+    a runner-side timeout or eviction not visible to the job (GitHub silently replacing an instance)
+    a tool killed by the harness rather than the kernel - the log simply ends mid-command
+    something in the link/packaging stage that has not been reached yet in this run
+
+Note what makes this conclusion trustworthy where earlier ones were not: it comes from samples that
+escaped the machine every 5 minutes and are now readable from a git branch, rather than from log lines
+that a killed process never wrote. Four consecutive runs told me nothing; one run with a working trace
+told me the answer to the specific question in 25 minutes.
+
+Still open: the peak at link/package time is not covered by these 25 minutes. The trace survives now, so
+if this run reaches the packager and dies there, the numbers at that moment will be in the branch - the
+first time that has been true.
