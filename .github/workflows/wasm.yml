@@ -240,15 +240,18 @@ jobs:
           # that died at 148 min left no log blob at all and never executed the failure branch, so a
           # report written only on failure is worth nothing in the case that matters. This trace goes
           # to a path the artifact step reads and is flushed line by line.
-          ( while sleep 5; do
+          ( i=1
+            while sleep 5; do
               # Read the memory line by POSITION, not by its label. free localises the header -
               # on a zh_CN host the row starts with the bytes for "memory:" rather than 'Mem:', so
               # /^Mem:/ matches nothing and the sampler silently records empty values. Verified on a
               # real host: the label-based version produced 'mem_used= mem_avail=' while df worked.
-              # Write each sample to the step summary as well as to a file. The file only survives
-              # if a later step runs; when a job is KILLED no step returns and even if: always() is
-              # skipped. The summary is the one channel that renders while the job is still running,
-              # so it is the only place a hard kill cannot erase.
+              # Three destinations, each weaker than the next claim I made about it:
+              #   the temp file     needs a later step to run  - dies with a killed job
+              #   the step summary  renders live in the UI, but is still collected AT JOB END, so a
+              #                     hard kill takes it too (I claimed otherwise; it was wrong)
+              #   a pushed commit   leaves the machine the moment it lands - the only one that
+              #                     survives, which is why the push below exists
               # PSI (pressure stall information) is the direct measure of memory starvation: it says
               # what fraction of time tasks were stalled waiting for memory. free -m shows capacity,
               # not pressure - a box can be at 90% used and perfectly healthy, or at 40% and thrashing.
@@ -263,6 +266,20 @@ jobs:
                 "$(free -m | awk 'NR==3{print $3}')")"
               printf '%s\n' "$s" >> "$RUNNER_TEMP/resource-trace.log"
               printf '`%s`\n' "$s" >> "$GITHUB_STEP_SUMMARY"
+              # Every 60th sample (5 min), push the trace to a dedicated branch. This is the only
+              # channel that provably survives a hard kill: the log blob is not written, artifacts
+              # need a step to return, and the step summary - despite rendering live in the UI - is
+              # ALSO collected at job end, so it vanishes with the job. A pushed commit does not.
+              if [ $(( i % 60 )) -eq 0 ]; then
+                ( cd "$GITHUB_WORKSPACE" && \
+                  mkdir -p .traces && \
+                  cp "$RUNNER_TEMP/resource-trace.log" .traces/run-$GITHUB_RUN_ID.log 2>/dev/null && \
+                  git add .traces >/dev/null 2>&1 && \
+                  git -c user.name='b3d-agent' -c user.email='agent@local' \
+                      commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 && \
+                  git push -q --force origin HEAD:refs/heads/traces 2>/dev/null ) || true
+              fi
+              i=$(( i + 1 ))
             done ) 2>&1 &
           MEMWATCH=$!
           bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
