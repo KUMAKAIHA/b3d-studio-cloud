@@ -4107,3 +4107,34 @@ thing worth doing before the artifact is needed.
 Nothing actionable came out of this except confirmation, which is the point - the deploy path is ready,
 and when a bundle with 66 symbols eventually builds, the sequence build -> release -> 202 -> real-browser
 acceptance has no known obstruction.
+## 2026-12-11 23:40 - the cache premise verified: build.sh never deletes those directories
+
+Before trusting a cache, checked the one thing that would make it pointless - whether the build wipes
+what it caches. Read all 215 lines of the upstream build.sh for any rm/aside/mv touching ow, gdeps or
+occt:
+
+    no rm -rf on any of them
+    no aside() call (the function that moves a stale tree to <dir>.old)
+    no work-dir wipe
+    the only mutating operations are mkdir -p gdeps (:139) and touch /w/ow/deps-ok (:160)
+
+So a restored tree survives the run. The guards that skip work stay satisfied because nothing
+invalidates them. This was the assumption the whole cache rested on and it now has a line-by-line check
+behind it.
+
+Current state of the mechanism, distinguished honestly:
+
+    restore step      succeeded, but restored NOTHING - the cache API shows 30 entries, all buildkit-*
+                      from docker.yml, zero deps-*. Expected on a first run, and it is exactly why the
+                      step prints cache-hit and cache-matched-key: a silent miss looks identical to a
+                      hit everywhere else in the log.
+    save step         has not run yet - the build is in progress.
+    first real test   will be the SECOND run after this one saves.
+
+That is the honest position: the cache is wired, its premise is verified, but it has never been observed
+to hit. The next cycle should be able to say either 'the second run skipped to the link in N minutes' or
+'the cache saved nothing and build.sh rebuilt anyway', and those are different problems.
+
+One thing already visible: the build is at 6 minutes and inside step Build, having spent about two
+minutes on the cache steps. Whether it now skips 80 minutes of dependency work cannot be told until it
+either finishes quickly or dies at the usual 70-96 minute window.
