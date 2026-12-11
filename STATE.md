@@ -3911,3 +3911,28 @@ infer from its silence.
 
 The syntax gate committed earlier (check-decl-order.py) does not need CI to be healthy to be useful -
 it runs in two seconds locally and would have caught this at the moment of the edit.
+## 2026-12-11 12:15 - the bridge parses in 3 seconds; file size is not and never was the problem
+
+Measured the actual parse cost of the file on a real host:
+
+    g++ -std=gnu++17 -fsyntax-only ... lan_printer_agent.cpp
+    rc=0   elapsed=3054 ms
+    file: 1491 lines, 74,791 bytes
+
+Three seconds for the whole translation unit including 21 preload-related headers, nlohmann, and every
+cloud binding. Full codegen is heavier than a parse, but not thirty-fold heavier - so this file cannot
+account for a 60-to-148-minute build or for anything dying on it.
+
+That closes a thread I opened early and kept half-alive for many cycles: 'the bridge has outgrown what
+the compiler can chew'. It has not, and the number now says so instead of my estimating from line
+counts. The build's minutes go into dependency libraries (tbb, opencv, ffmpeg, OCCT, wx, boost) and into
+the 369 MB link+package, not into our source.
+
+Which also reframes what the 148-minute death could be about. It died after the source was long since
+compiled - the log's last events were the final em++ link command and file_packager starting on 369 MB.
+The candidates are link-time memory and packaging space, both of which the resource trace will now
+record on every run.
+
+Honest note on the trace: the version running right now (attempt 2 of run 48682475151) predates both the
+always() upload and the locale fix, so it will still produce nothing if it dies. The next dispatch is the
+first that can actually report.
