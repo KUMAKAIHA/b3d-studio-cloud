@@ -276,13 +276,17 @@ jobs:
               # not pressure - a box can be at 90% used and perfectly healthy, or at 40% and thrashing.
               # Available since 4.20; if absent the field reads 'na' rather than breaking the line.
               psi=$(awk '/^some/{for(i=1;i<=NF;i++) if($i ~ /^total=/){split($i,a,"="); print a[2]}}' /proc/pressure/memory 2>/dev/null || echo na)
-              s="$(printf '%s mem_used=%s mem_avail=%s disk_avail=%s psi_stall_us=%s swap_used=%s' \
+              # Top process by RSS, by name. free and PSI say how much pressure existed but not WHAT
+              # was running, and the 09:36 spike needs a culprit rather than a timestamp.
+              top_proc=$(ps -eo rss=,comm= --sort=-rss 2>/dev/null | head -1 | awk '{printf "%s:%dMB", $2, int($1/1024)}')
+              s="$(printf '%s mem_used=%s mem_avail=%s disk_avail=%s psi_stall_us=%s swap_used=%s top_rss=%s' \
                 "$(date -u +%H:%M:%S)" \
                 "$(free -m | awk 'NR==2{print $3}')" \
                 "$(free -m | awk 'NR==2{print $7}')" \
                 "$(df -m / | awk 'NR==2{print $4}')" \
                 "${psi:-na}" \
-                "$(free -m | awk 'NR==3{print $3}')")"
+                "$(free -m | awk 'NR==3{print $3}')" \
+                "${top_proc:-na}")"
               printf '%s\n' "$s" >> "$RUNNER_TEMP/resource-trace.log"
               printf '`%s`\n' "$s" >> "$GITHUB_STEP_SUMMARY"
               # Every 60th sample (5 min), push the trace to a dedicated branch. This is the only
