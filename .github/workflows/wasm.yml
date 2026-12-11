@@ -227,6 +227,44 @@ jobs:
           python3 ours/deploy/check-decl-order.py "$BRIDGE"
           echo "gate:   passed"
 
+      # The build spends ~80 of its ~90 minutes here: engine deps, GUI deps (OpenSSL, curl, OpenCV,
+      # draco, libharu, FFmpeg), OCCT, wxWidgets, then the slicer. build.sh already guards each of
+      # those with a file test - [ -f ow/deps-ok ], $P/lib/libssl.a, occt/prefix-7.6.0/... - so a
+      # restored directory is skipped rather than rebuilt. Verified by reading the upstream script:
+      #
+      #     build.sh:161              [ -f ow/deps-ok ] || run
+      #     build-gui-libraries.sh:5  if [ ! -f $P/lib/libssl.a ]  then ... fi
+      #     build-wxwidgets.sh:19     if [ ! -f $GD/lib/libexpat.a ] then ... fi
+      #     build.sh:186              [ -f occt/prefix-7.6.0/... ] || run
+      #
+      # Only those three directories are cached, not the 8.7 GB whole work dir: the guards key off
+      # them, and the rest is object files and source that a miss would just rebuild. A miss is
+      # therefore harmless - the guards see nothing, the steps run, and the result is today's
+      # behaviour. A hit is what makes the risky experiments cheap.
+      - name: Restore built dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/w/ow
+            ${{ runner.temp }}/w/gdeps
+            ${{ runner.temp }}/w/occt
+          # The key must depend on the BUILD INPUTS, not on this workflow file. Hashing wasm.yml
+          # here would invalidate the cache on every edit to wasm.yml - and I edit wasm.yml most
+          # cycles, so the cache would never once hit. v1 is bumped by hand if the deps recipe
+          # changes (a new library in build-gui-libraries.sh, a different emsdk).
+          key: deps-${{ runner.os }}-${{ inputs.upstream_tag || 'pinned-b28a784f' }}-v1
+          restore-keys: |
+            deps-${{ runner.os }}-${{ inputs.upstream_tag || 'pinned-b28a784f' }}-
+
+      - name: Share built dependencies between runs (write disabled)
+        run: |
+          # Report what the restore actually did, because a silent cache miss reads exactly like a hit
+          # in every later log line. matchKey empty means nothing was restored.
+          echo "cache hit : ${{ steps.deps-cache.outputs.cache-hit }}"
+          echo "matched   : ${{ steps.deps-cache.outputs.cache-matched-key }}"
+          ls -d "$RUNNER_TEMP/w/ow" "$RUNNER_TEMP/w/gdeps" "$RUNNER_TEMP/w/occt" 2>/dev/null || echo '  none restored'
+
       - name: Build
         env:
           # build.sh selects the slicer source with SLICER_TAG, not BAMBU_TAG:
@@ -384,6 +422,25 @@ jobs:
 
       # Only exists when the build failed. Uploaded unconditionally-but-if-present so a failure that
       # printed no error: line can still be diagnosed after the runner is gone.
+      # Save whatever dependency directories exist, on success OR failure. On failure this is what
+      # makes the next attempt cheap: the deps that finished before the kill are already built, and
+      # the guards in build.sh will skip them. A step guarded by success() would only ever save after
+      # the build is already working, which is precisely when speed stops mattering.
+      - name: Save built dependencies
+        if: always()
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/w/ow
+            ${{ runner.temp }}/w/gdeps
+            ${{ runner.temp }}/w/occt
+          # The key must depend on the BUILD INPUTS, not on this workflow file. Hashing wasm.yml
+          # here would invalidate the cache on every edit to wasm.yml - and I edit wasm.yml most
+          # cycles, so the cache would never once hit. v1 is bumped by hand if the deps recipe
+          # changes (a new library in build-gui-libraries.sh, a different emsdk).
+          key: deps-${{ runner.os }}-${{ inputs.upstream_tag || 'pinned-b28a784f' }}-v1
+
       - name: Upload the build log on failure
         # always(), not failure(): the 148-minute death left no artifact because the step was skipped
         # when the job was killed - and that is exactly the case where the trace is the only evidence.
