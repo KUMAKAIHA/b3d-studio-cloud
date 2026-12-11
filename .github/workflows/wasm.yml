@@ -351,7 +351,7 @@ jobs:
                 # a checkout there would replace the working tree underneath a running build and
                 # produce failures that have nothing to do with the code. A throwaway clone costs
                 # one directory and removes that whole class of interference.
-                ( fail_at=0; td=$(mktemp -d) && cd "$td" || fail_at=10
+                ( fail_at=0; td=$(mktemp -d) && cd "$td" || { fail_at=10; exit 10; }
                   # Cloning needs auth and there are two ways to get it wrong, both of which I have
                   # now done:
                   #   ${GITHUB_TOKEN} as an env var  - it is a secrets-context value, not set in run:,
@@ -371,33 +371,33 @@ jobs:
                   ORIGIN="$GITHUB_WORKSPACE/ours"
                   if hdr=$(git -C "$ORIGIN" config --get http.https://github.com/.extraheader 2>/dev/null) && [ -n "$hdr" ]; then
                     timeout 90 git -c http.https://github.com/.extraheader="$hdr" \
-                        clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || fail_at=10
+                        clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || { fail_at=10; exit 10; }
                     # The clone's own config must carry it too, or the later push has no credential.
-                    git -C r config http.https://github.com/.extraheader "$hdr" || fail_at=18
+                    git -C r config http.https://github.com/.extraheader "$hdr" || { fail_at=18; exit 18; }
                   else
                     # No header (checkout skipped persist-credentials). Fall back to the token, but feed
                     # it through a credential helper so it never appears in a URL that lands in the log.
                     # ${{ github.token }} is expanded by the runner before the shell sees it, so a URL
                     # containing it would be printed verbatim if this command were ever echoed.
                     git config --global credential.helper '!f() { echo "username=x"; echo "password=$TOK"; }; f'
-                    TOK='${{ github.token }}' timeout 90 git clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || fail_at=10
+                    TOK='${{ github.token }}' timeout 90 git clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || { fail_at=10; exit 10; }
                   fi
-                  cd r || fail_at=10
+                  cd r || { fail_at=10; exit 10; }
                   # Distinguish a genuine first-ever run (no traces branch) from a fetch that failed for
                   # another reason. Treating them the same would silently discard history on a transient
                   # network error, and the orphan branch looks identical afterwards.
                   if git ls-remote --exit-code --heads origin traces >/dev/null 2>&1; then
-                    timeout 60 git fetch -q --depth 1 origin traces 2>/dev/null || fail_at=17
-                    git checkout -q -B traces FETCH_HEAD 2>/dev/null || fail_at=16
+                    timeout 60 git fetch -q --depth 1 origin traces 2>/dev/null || { fail_at=17; exit 17; }
+                    git checkout -q -B traces FETCH_HEAD 2>/dev/null || { fail_at=16; exit 16; }
                   else
-                    git checkout -q --orphan traces 2>/dev/null || fail_at=16
+                    git checkout -q --orphan traces 2>/dev/null || { fail_at=16; exit 16; }
                     git rm -rq --cached . >/dev/null 2>&1 || true
                   fi
                   # Do NOT clear .traces: the whole point of fetching the branch first is to keep the
                   # previous runs' logs. Verified by simulation that 'rm -rf .traces' here erased them
                   # again, leaving exactly one file - the accumulation was undone by this line.
-                  mkdir -p .traces || fail_at=11
-                  cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || fail_at=12
+                  mkdir -p .traces || { fail_at=11; exit 11; }
+                  cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || { fail_at=12; exit 12; }
                   # A heartbeat that survives the job. The log file is a SNAPSHOT of one successful
                   # push, so a branch showing sample=N proves only that pushes up to N worked - it
                   # cannot say whether the sampler stopped at N or pushes N+1.. kept failing. Those
@@ -406,10 +406,10 @@ jobs:
                   printf 'run=%s sample=%s time=%s\n' \
                     "$GITHUB_RUN_ID" "$i" "$(date -u +%H:%M:%S)" \
                     > ".traces/status-$GITHUB_RUN_ID.txt" || true
-                  git add .traces >/dev/null 2>&1 || fail_at=13
+                  git add .traces >/dev/null 2>&1 || { fail_at=13; exit 13; }
                   git -c user.name='b3d-agent' -c user.email='agent@local' \
-                      commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 || fail_at=14
-                  timeout 90 git push -q origin traces >/dev/null 2>&1 || fail_at=15
+                      commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 || { fail_at=14; exit 14; }
+                  timeout 90 git push -q origin traces >/dev/null 2>&1 || { fail_at=15; exit 15; }
                   exit $fail_at
                 )
                 trc=$?
