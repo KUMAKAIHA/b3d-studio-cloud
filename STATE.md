@@ -4218,3 +4218,40 @@ while the job is alive.
 Also worth recording as the reason this class of bug kept hiding: a branch tip moving looks the same
 whatever pushed it, and a job that dies leaves no log of its own failure. Both blindnesses had to be
 removed separately - the empty branch for the first, the in-flight push for the second.
+## 2026-12-12 03:00 - THE TRACE WORKS. First real process identity from CI.
+
+The extraheader fix worked. For the first time the CI build pushed its own trace while running:
+
+    .traces/run-48848011544.log   300 lines, 300 with top_rss
+
+And the data answers the question the last several cycles could not:
+
+    18:33:36  mem=1379MB avail=14603MB psi=    0  Runner.Worker:142MB
+    18:38:41  mem=1366MB avail=14616MB psi=   31  clang++:148MB
+    18:43:47  mem=1915MB avail=14067MB psi=   45  clang++:421MB
+    18:46:20  mem=2808MB avail=13174MB psi=   45  clang++:990MB
+    18:51:26  mem=2778MB avail=13204MB psi=   47  clang++:1321MB
+    18:54:01  mem=3455MB avail=12527MB psi=48937  clang++:1406MB
+    18:56:33  mem=3110MB avail=12950MB psi=49028  clang++:1000MB
+
+Three things this establishes that no earlier cycle could:
+
+1. The process is clang++. Peak observed 1729 MB in a single process, and it is the top consumer in
+   every sample after compilation starts. Not the linker, not file_packager, not a mystery.
+
+2. The PSI spike coincides with clang++'s high-water marks, not with any later stage. 45 microseconds
+   for the first ten minutes of compiling, then 48937 in the same window clang++ passes 1.4 GB.
+
+3. Available memory was still 12.5 GB at the spike. So this is not total exhaustion - it is the rate at
+   which one process allocates, which is why adding swap (never touched) and raising no limits changed
+   nothing.
+
+Why this took so long, stated plainly: the measurement chain failed at four separate points (dead
+failure branch, wrong push directory, rm that erased history, wrong clone credentials) and each one had
+to be found by reading remote state rather than logs. The traces branch is the only channel that can
+report while a job is alive, and until this run it had never actually carried a byte from CI.
+
+What to do with it: clang++ at ~1.7 GB per process with JOBS=$(nproc)=4 means up to ~7 GB of simultaneous
+front-end memory, and the spike is the scheduler starving while one of them balloons. Lowering -j for the
+compile stage is now a targeted change with evidence behind it, rather than the guess it would have been
+two cycles ago.
