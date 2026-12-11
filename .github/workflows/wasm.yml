@@ -222,10 +222,14 @@ jobs:
           # report written only on failure is worth nothing in the case that matters. This trace goes
           # to a path the artifact step reads and is flushed line by line.
           ( while sleep 5; do
+              # Read the memory line by POSITION, not by its label. free localises the header -
+              # on a zh_CN host the row starts with the bytes for "memory:" rather than 'Mem:', so
+              # /^Mem:/ matches nothing and the sampler silently records empty values. Verified on a
+              # real host: the label-based version produced 'mem_used= mem_avail=' while df worked.
               printf '%s mem_used=%s mem_avail=%s disk_avail=%s\n' \
                 "$(date -u +%H:%M:%S)" \
-                "$(free -m | awk '/^Mem:/{print $3}')" \
-                "$(free -m | awk '/^Mem:/{print $7}')" \
+                "$(free -m | awk 'NR==2{print $3}')" \
+                "$(free -m | awk 'NR==2{print $7}')" \
                 "$(df -m / | awk 'NR==2{print $4}')"
             done ) >> "$RUNNER_TEMP/resource-trace.log" 2>&1 &
           MEMWATCH=$!
