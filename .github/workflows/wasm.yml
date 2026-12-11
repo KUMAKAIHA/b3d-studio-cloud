@@ -180,7 +180,14 @@ jobs:
           ls -la "$BRIDGE" || { echo "ERROR: bridge not staged" >&2; exit 1; }
           # Cheap structural check, no compiler required: every function that the file calls must be
           # declared above its first call site. Catches the b3d_plate_result / g_cb_waiters shape.
-          python3 ours/deploy/check-decl-order.py "$BRIDGE" || exit 1
+          #
+          # The step must say what it actually inspected. A gate whose success is silent cannot be told
+          # apart from a gate that found nothing - and that ambiguity is exactly what made six build
+          # cycles look like compiler silence. So: print the file, its size, and the checker's verdict.
+          echo "bridge: $(wc -l < "$BRIDGE") lines, $(wc -c < "$BRIDGE") bytes"
+          echo "gate:   ours/deploy/check-decl-order.py"
+          python3 ours/deploy/check-decl-order.py "$BRIDGE"
+          echo "gate:   passed"
 
       - name: Build
         env:
