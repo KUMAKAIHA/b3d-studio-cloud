@@ -3963,3 +3963,36 @@ Where this leaves the open question: the previous two runs died at 97 and 148 mi
 This run has swap available and a trace that escapes the machine live. If it survives, swap answered it;
 if it dies, the summary says whether memory pressure was real, and swap_used says whether the 8 GB was
 reached for.
+## 2026-12-11 16:45 - the surviving trace works, and the first five minutes say memory and disk are idle
+
+The traces branch exists for the first time: refs/heads/traces at 756d41dd, holding
+.traces/run-48745447999.log with 60 samples. Read back from a clone rather than assumed:
+
+    08:31:33 mem_used=1087 mem_avail=14894 disk_avail=101888 psi_stall_us=1 swap_used=0
+    08:31:38 mem_used=1101 mem_avail=14880 disk_avail=100737 psi_stall_us=1 swap_used=0
+    ...
+    08:36:30 mem_used=1165 mem_avail=14816 disk_avail=95757 psi_stall_us=9 swap_used=0
+
+Two things are established and one is not.
+
+Established: the reporting chain finally works end to end. Sample -> temp file -> commit -> force-push
+to an orphan branch, surviving independently of the job. Three cycles of claiming this while the push
+was silently failing inside a directory with no .git; the fix was one path change, found only after the
+per-stage exit codes made the failure visible.
+
+Established: during the first five minutes of Build, the runner is nowhere near any limit.
+
+    memory   1.1 GB used of 15.9 GB        ~14.8 GB available throughout
+    disk     101.9 GB -> 95.8 GB available  ~6 GB consumed so far
+    PSI      1 -> 9 microseconds total stall (essentially zero)
+    swap     0 MB used
+
+Not established: whether that holds at the link and packaging peak, which is where the previous three
+runs died (66, 89, 97 and 148 minutes). Five minutes of samples cover dependency compilation, not the
+369 MB packager. The trace now survives, so the answer will be in the branch when it gets there -
+which is the whole point of building this.
+
+Also worth noting: psi_stall_us rising 1 -> 9 over five minutes is the sampler seeing real, if tiny,
+memory contention. If the number explodes at the link, that is the OOM signature; if it stays in the
+tens while memory sits at 1 GB, memory was never the mechanism and the kills are something else entirely
+(a runner-side timeout, or a tool killed by the harness rather than the kernel).
