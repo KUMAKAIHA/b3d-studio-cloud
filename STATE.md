@@ -4160,3 +4160,34 @@ or a wall that caching cannot move).
 The deps-* cache does not exist yet - save runs at job end - so a first-run restore that returns nothing
 is expected and was already distinguishable from a hit by the cache-hit/cache-matched-key lines the step
 prints.
+## 2026-12-12 00:45 - the traces branch is stuck at my cleanup commit; 13 pushes vanished
+
+State read directly from the remote, not inferred:
+
+    refs/heads/main    8784c6f
+    refs/heads/traces  3d3a6d0   <- my 'clean test artifacts' commit from last cycle
+    commits on traces matching this run's id: 0
+    .traces/ files currently on the branch:    0
+
+So the branch that exists is now empty of trace files, and the running build's ~13 pushes have all
+failed. Two separate mistakes stacked:
+
+1. Last cycle I cleaned the test artefacts - and the cleanup commit I pushed removed the real trace too,
+   because the simulation tests had already overwritten the branch with throwaway files. Net effect: the
+   1020 real samples from run 48745447999 are gone from the branch.
+
+2. The push in this build is failing for a reason not yet visible. All stages report through exit codes
+   (10 clone, 12 cp, 13 add, 14 commit, 15 push, 16 checkout) but those echo into the step log, which is
+   only readable once the job ends. The build is still in Build at 66 minutes.
+
+What this means for the cache experiment, kept separate because they are unrelated: the cache question is
+still cleanly answerable. There was no deps-* entry when this build started, so it is definitionally a
+MISS; it is rebuilding every dependency exactly as the four previous runs did, and dying in the same
+72-96 minute window would be the correct prediction rather than a cache failure. The only new information
+this run can produce is whether the SAVE step at job end succeeds - and that determines whether the next
+run is the first possible hit.
+
+Honest accounting of instrument reliability this session: the metrics chain has now failed at four
+separate points (dead failure branch, wrong directory, rm that erased history, and this push failure).
+Each was found by reading the remote state rather than the logs, which is the only reason they surfaced
+at all.
