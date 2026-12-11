@@ -352,9 +352,21 @@ jobs:
                 # produce failures that have nothing to do with the code. A throwaway clone costs
                 # one directory and removes that whole class of interference.
                 ( td=$(mktemp -d) && cd "$td" || exit 10
-                  git clone -q --depth 1 "https://x:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" r 2>/dev/null || exit 10
+                  # Do NOT build the clone URL from ${GITHUB_TOKEN}: that variable is not set in a run:
+                  # block (it is a secrets-context value, not an env var), so the URL would be
+                  # https://x:@github.com/... and the clone would fail at stage 10 every time. This is
+                  # consistent with the observed behaviour: the same block works verbatim outside CI
+                  # (verified on a host with a real token) and fails inside it.
+                  #
+                  # actions/checkout persists credentials into .git/config, so cloning the existing
+                  # remote URL reuses whatever auth the checkout already established.
+                  git clone -q --depth 1 "$(git -C "$GITHUB_WORKSPACE/ours" remote get-url origin)" r 2>/dev/null || exit 10
                   cd r || exit 10
-                  if git fetch -q --depth 1 origin traces 2>/dev/null; then
+                  # Distinguish a genuine first-ever run (no traces branch) from a fetch that failed for
+                  # another reason. Treating them the same would silently discard history on a transient
+                  # network error, and the orphan branch looks identical afterwards.
+                  if git ls-remote --exit-code --heads origin traces >/dev/null 2>&1; then
+                    git fetch -q --depth 1 origin traces 2>/dev/null || exit 17
                     git checkout -q -B traces FETCH_HEAD 2>/dev/null || exit 16
                   else
                     git checkout -q --orphan traces 2>/dev/null || exit 16
@@ -374,7 +386,7 @@ jobs:
                 if [ "$trc" = 0 ]; then
                   echo "trace: pushed sample $i to origin/traces"
                 else
-                  echo "trace: push failed at step $trc (10=clone/cd 12=cp 13=add 14=commit 15=push 16=checkout)"
+                  echo "trace: push failed at step $trc (10=clone/cd 12=cp 13=add 14=commit 15=push 16=checkout 17=fetch)"
                 fi
               fi
               i=$(( i + 1 ))
