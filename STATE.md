@@ -4138,3 +4138,25 @@ to hit. The next cycle should be able to say either 'the second run skipped to t
 One thing already visible: the build is at 6 minutes and inside step Build, having spent about two
 minutes on the cache steps. Whether it now skips 80 minutes of dependency work cannot be told until it
 either finishes quickly or dies at the usual 70-96 minute window.
+## 2026-12-12 00:10 - cache keys verified identical and stable across both trigger modes
+
+Two things a cache needs that are easy to get wrong and impossible to notice when wrong:
+
+1. The restore key and the save key must be byte-identical, or the save populates a key the restore
+   never asks for. Verified: lines 256 and 442 carry the same expression, both resolving to
+
+       deps-Linux-pinned-b28a784f-v1
+
+2. The key must not depend on anything that changes per run. This workflow has exactly two triggers -
+   workflow_dispatch and a weekly schedule. On dispatch, inputs.upstream_tag is '' and the || falls back
+   to the pinned ref; on schedule the input is undefined and the same fallback fires. So the resolved
+   key is identical in both cases, which is what makes a cache written by one run usable by the next.
+
+Current build 48813150103 is at 36 minutes and still inside Build. That is not yet informative: every
+previous run was also still compiling at 36 minutes, and the four deaths were at 72, 74, 90 and 96. The
+first measurable signal will be either finishing early (cache hit) or dying in that same window (miss,
+or a wall that caching cannot move).
+
+The deps-* cache does not exist yet - save runs at job end - so a first-run restore that returns nothing
+is expected and was already distinguishable from a hit by the cache-hit/cache-matched-key lines the step
+prints.
