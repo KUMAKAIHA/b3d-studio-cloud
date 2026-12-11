@@ -4025,3 +4025,38 @@ told me the answer to the specific question in 25 minutes.
 Still open: the peak at link/package time is not covered by these 25 minutes. The trace survives now, so
 if this run reaches the packager and dies there, the numbers at that moment will be in the branch - the
 first time that has been true.
+## 2026-12-11 18:10 - the trace caught the moment: a PSI spike at 09:36-09:41, then nothing
+
+1020 samples over 90 minutes of live build. For the first 65 minutes PSI crept from 1 to 62
+microseconds - dependency compilation, no pressure at all. Then:
+
+    09:30:33   psi 62            still idle
+    09:36:37   psi 11021         +10,958 in one 5 s sample
+    09:36:42   psi 27198         +16,177
+    09:40:56   psi 45215         +18,016
+    09:41:21   psi 50434         +5,219
+    09:55:52   psi 50454         +20 over the next 14 minutes
+
+That last line is the important one. PSI is a monotonic counter of accumulated stall time; it went from
+50434 to 50454 and stopped. A counter that stops moving means nothing was running to be stalled - the
+process that was consuming memory went away between 09:41 and 09:56.
+
+And yet, at that same moment:
+
+    mem_avail   13465 MB      13 GB still free
+    mem_used    2516 MB       only 16% of the box
+    swap_used   0 MB         the 8 GB never touched
+
+So it was a short, violent stall - roughly 50 milliseconds of accumulated waiting, concentrated into
+five minutes - on a machine with 13 GB available and swap untouched. That is not capacity exhaustion.
+That is a burst: something allocated hard enough to stall the whole run, and then the run ended.
+
+What this rules out, concretely: the swap I added two cycles ago could not have helped, because swap is
+reached for when available memory runs out, and it never dropped below 11 GB. The OOM-killer theory is
+also weaker now: the kernel reclaims and kills when it cannot satisfy an allocation, and there was
+13 GB free to satisfy almost anything.
+
+The shape fits a single process ballooning faster than the scheduler could cope with - the linker or
+file_packager on 369 MB - after which it was killed or exited. The next run needs the identity of what
+was running at 09:36, which neither free nor PSI can say. That is what to instrument next: sample the
+largest RSS process by name alongside the counters.
