@@ -212,8 +212,20 @@ jobs:
           # failure so far printed only ninja's own output and nothing of ours, and why attempt 2's
           # artifact step reported "No files were found".
           set +e
+          # Watch peak memory. The last failure ended silently right after file_packager's 369 MB
+          # warning, with a complete 24k-line log and zero ' error: ' lines - which is what a kernel
+          # OOM kill looks like from inside the process. The link pulls 110 static archives, 71
+          # exports and packages 369 MB of resources, so peak memory is worth measuring rather than
+          # inferring.
+          ( while sleep 5; do
+              free -m | awk '/^Mem:/{print $3, $7}'
+            done ) > /tmp/memtrace.log 2>&1 &
+          MEMWATCH=$!
           bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
           rc=${PIPESTATUS[0]}
+          kill "$MEMWATCH" 2>/dev/null || true
+          # lowest available memory seen during the build (MB) - the OOM signal
+          awk 'NR==1 || $2+0 < min {min=$2+0; used=$1+0} END {printf "  lowest avail: %d MB (used %d MB)\n", min, used}' /tmp/memtrace.log 2>/dev/null || true
           if [ "$rc" != "0" ]; then
             # The full log already exists at /tmp/build.log; the greps below are for the console.
             # They were not enough once: a unit failed with a warning and no error: line at all, and
