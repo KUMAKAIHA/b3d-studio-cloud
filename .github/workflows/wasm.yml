@@ -217,15 +217,30 @@ jobs:
           # OOM kill looks like from inside the process. The link pulls 110 static archives, 71
           # exports and packages 369 MB of resources, so peak memory is worth measuring rather than
           # inferring.
+          # Sample memory AND disk throughout the build, not only in the failure branch. The run
+          # that died at 148 min left no log blob at all and never executed the failure branch, so a
+          # report written only on failure is worth nothing in the case that matters. This trace goes
+          # to a path the artifact step reads and is flushed line by line.
           ( while sleep 5; do
-              free -m | awk '/^Mem:/{print $3, $7}'
-            done ) > /tmp/memtrace.log 2>&1 &
+              printf '%s mem_used=%s mem_avail=%s disk_avail=%s\n' \
+                "$(date -u +%H:%M:%S)" \
+                "$(free -m | awk '/^Mem:/{print $3}')" \
+                "$(free -m | awk '/^Mem:/{print $7}')" \
+                "$(df -m / | awk 'NR==2{print $4}')"
+            done ) >> "$RUNNER_TEMP/resource-trace.log" 2>&1 &
           MEMWATCH=$!
           bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
           rc=${PIPESTATUS[0]}
           kill "$MEMWATCH" 2>/dev/null || true
-          # lowest available memory seen during the build (MB) - the OOM signal
-          awk 'NR==1 || $2+0 < min {min=$2+0; used=$1+0} END {printf "  lowest avail: %d MB (used %d MB)\n", min, used}' /tmp/memtrace.log 2>/dev/null || true
+          # summarise the trace: lowest free memory and lowest free disk during the build
+          awk '{
+            for (i=1;i<=NF;i++) {
+              if ($i ~ /^mem_avail=/) { split($i,a,"="); if (a[2]+0 < m || m==0) m=a[2]+0 }
+            }
+            for (i=1;i<=NF;i++) {
+              if ($i ~ /^disk_avail=/) { split($i,b,"="); if (b[2]+0 < d || d==0) d=b[2]+0 }
+            }
+          } END { printf "  lowest free memory: %d MB   lowest free disk: %d MB\n", m, d }' "$RUNNER_TEMP/resource-trace.log" 2>/dev/null || true
           if [ "$rc" != "0" ]; then
             # The full log already exists at /tmp/build.log; the greps below are for the console.
             # They were not enough once: a unit failed with a warning and no error: line at all, and
@@ -257,12 +272,16 @@ jobs:
       # Only exists when the build failed. Uploaded unconditionally-but-if-present so a failure that
       # printed no error: line can still be diagnosed after the runner is gone.
       - name: Upload the build log on failure
-        if: failure()
+        # always(), not failure(): the 148-minute death left no artifact because the step was skipped
+        # when the job was killed - and that is exactly the case where the trace is the only evidence.
+        if: always()
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: build-failed-log
-          path: ${{ runner.temp }}/build-failed.log
+          name: build-diagnostics
+          path: |
+            ${{ runner.temp }}/build-failed.log
+            ${{ runner.temp }}/resource-trace.log
           if-no-files-found: ignore
           retention-days: 7
 
