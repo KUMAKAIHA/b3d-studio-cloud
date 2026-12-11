@@ -4191,3 +4191,30 @@ Honest accounting of instrument reliability this session: the metrics chain has 
 separate points (dead failure branch, wrong directory, rm that erased history, and this push failure).
 Each was found by reading the remote state rather than the logs, which is the only reason they surfaced
 at all.
+## 2026-12-12 01:45 - verified the fix that matters: checkout leaves a cloneable origin URL
+
+The push has failed every time from CI while working perfectly on a host. Rather than reason about it
+again, tested the one fact the fix depends on:
+
+    git clone --depth 1 <repo> ours
+    git -C ours remote get-url origin
+      -> https://x:gho_...@github.com/KUMAKAIHA/b3d-studio-cloud.git
+    git clone --depth 1 <that url> r2
+      -> OK
+
+So actions/checkout's persisted credential really does leave a URL that can be cloned from, which is
+what the new code relies on. The old code built the URL from ${GITHUB_TOKEN}, which is not an env var in
+a run: block.
+
+Current experiment 48837029622 is running against a deliberately emptied traces branch. That matters for
+reading the result: while cleaning I found the branch tip had moved to b2de763 holding run-SIM.log - a
+file my own host-side simulation pushed last cycle. Had I not looked at the contents, a moved branch tip
+would have read as 'the CI push works now'. It was my own test data.
+
+Removed it, and confirmed the branch is now empty of .traces/ files. So the acceptance signal for the
+running build is unambiguous: any new .traces/ file can only have come from it, and it can only appear
+while the job is alive.
+
+Also worth recording as the reason this class of bug kept hiding: a branch tip moving looks the same
+whatever pushed it, and a job that dies leaves no log of its own failure. Both blindnesses had to be
+removed separately - the empty branch for the first, the in-flight push for the second.
