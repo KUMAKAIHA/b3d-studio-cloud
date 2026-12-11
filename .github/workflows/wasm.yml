@@ -47,13 +47,32 @@ jobs:
       # evidence; if it dies the same way, swap was not the answer and the trace says why.
       - name: Add swap for the link and packaging peak
         run: |
-          set -euo pipefail
-          sudo fallocate -l 8G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=8192
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile >/dev/null
-          sudo swapon /swapfile
+          set -uo pipefail   # not -e: a swap step must never fail the build
+          # /proc/meminfo is never localised, but the field is SwapTotal: not Swap: - matching
+          # '/^Swap:/' silently yields nothing, which reads as 'no swap' and would always proceed.
+          have=$(awk '/^SwapTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+          echo "  existing swap: ${have} MB"
+          if [ "${have:-0}" -ge 4096 ]; then
+            echo "  already >= 4 GB, leaving it alone"
+            free -m; exit 0
+          fi
+          # /swapfile can already exist and be IN USE (observed: 'Text file busy' from both fallocate
+          # and dd, which then killed the whole job because -e was on). Detach it first, and remove
+          # any stale file before creating a new one.
+          sudo swapoff /swapfile 2>/dev/null || true
+          sudo rm -f /swapfile 2>/dev/null || true
+          if sudo fallocate -l 8G /swapfile 2>/dev/null; then
+            echo "  allocated 8 GB via fallocate"
+          elif sudo dd if=/dev/zero of=/swapfile bs=1M count=8192 status=none 2>/dev/null; then
+            echo "  allocated 8 GB via dd"
+          else
+            echo "  WARNING: could not allocate swap; continuing without it" >&2
+            free -m; exit 0
+          fi
+          sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null 2>&1 && sudo swapon /swapfile \
+            || { echo "  WARNING: swapon failed; continuing without it" >&2; }
           free -m
-          echo "swap: $(swapon --show=NAME,SIZE --noheadings)"
+          echo "  swap now: $(swapon --show=NAME,SIZE --noheadings 2>/dev/null || echo none)"
 
       # PINNED. This was an unpinned checkout, so every run compiled whatever
       # boolean3d/slicers.wasm happened to be at HEAD. Build abd71ba (14:31Z, healthy,
