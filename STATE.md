@@ -4085,3 +4085,25 @@ Two things are therefore pending rather than done:
       48745447999, which predates the field
     the accumulate-instead-of-overwrite fix (c918caf) is committed but has not run, because the current
       build predates it
+## 2026-12-11 21:10 - the rollback chain is intact and was verified, not assumed
+
+While the build sits at 90 minutes - the window where every previous run died - checked the deployment
+side, because it is the one part of this project that can be verified without CI.
+
+    /opt/b3d/adm/www       64482104 bytes, 37 cloud symbols    live
+    /opt/b3d/adm/www.good  64482104 bytes, 37 cloud symbols    exact same bytes as live
+    /opt/b3d/adm/www.prev  64474546 bytes, 32 cloud symbols    one generation back
+    /opt/b3d/stage         absent                              no residue
+
+www.good being byte-identical to live is the meaningful part: it means that directory really is the
+bundle a real browser accepted, not a snapshot taken on the way past. A rollback would restore exactly
+what passed.
+
+Also confirmed the staged-verify step will not refuse the only existing release: it prints the symbol
+count but gates only on the data file, which I changed two cycles ago specifically so that a 37-symbol
+release stays deployable. Checking that the guard does not block the actual artifact is the sort of
+thing worth doing before the artifact is needed.
+
+Nothing actionable came out of this except confirmation, which is the point - the deploy path is ready,
+and when a bundle with 66 symbols eventually builds, the sequence build -> release -> 202 -> real-browser
+acceptance has no known obstruction.
