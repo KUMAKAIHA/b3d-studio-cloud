@@ -4060,3 +4060,28 @@ The shape fits a single process ballooning faster than the scheduler could cope 
 file_packager on 369 MB - after which it was killed or exited. The next run needs the identity of what
 was running at 09:36, which neither free nor PSI can say. That is what to instrument next: sample the
 largest RSS process by name alongside the counters.
+## 2026-12-11 20:15 - verified the sampler's format arity; the top_rss run is in flight
+
+Checked the printf line against its arguments rather than trusting the earlier host test, because a
+mismatched arity is exactly the kind of defect this file has produced three times now:
+
+    printf '%s mem_used=%s mem_avail=%s disk_avail=%s psi_stall_us=%s swap_used=%s top_rss=%s'
+    with 7 arguments below it: date, mem_used, mem_avail, disk_avail, psi, swap_used, top_proc
+
+7 specifiers, 7 arguments, correct order. Parsed mechanically rather than by eye.
+
+Also settled why the currently-running build (11848f7) carries the OLD push block and is still safe:
+that version does cd ours && git add .traces && commit && push --force. It adds a directory and commits
+inside the checkout, but it never switches branches, so build.sh's reads of ours/wasm-bridge/* see the
+same files. The dangerous version was the one I wrote and then removed last cycle - checkout -B traces
+inside ours/ - which would have swapped the working tree mid-build.
+
+So the run is allowed to continue: it is the first one carrying top_rss, and if it dies near the usual
+90 minutes the sample just before the death will name the process that ballooned.
+
+Two things are therefore pending rather than done:
+
+    top_rss has never been observed in a real CI trace - the branch still holds 1020 lines from run
+      48745447999, which predates the field
+    the accumulate-instead-of-overwrite fix (c918caf) is committed but has not run, because the current
+      build predates it
