@@ -4406,3 +4406,31 @@ What IS true, from three complete traces:
 The sampler consistently stops 30-35 minutes in while the job lives another 15-30. That repeatability is
 the strongest evidence available, and it is still unexplained: a background subshell of the Build step
 stops, the step does not.
+## 2026-12-12 09:05 - finally running the controlled experiment that was available all along
+
+The workflow has had a use_upstream_agent input since the beginning: true builds upstream's 24 KB agent
+(no cloud path at all), false overlays our 74 KB bridge. cb4af0e was built with it true and succeeded in
+83 minutes. Every failure since has been with it false.
+
+I have never once run it. Seven cycles of theories about what else could differ - memory, disk, file
+size, runner limits - and the one experiment that isolates the variable was a dispatch parameter I read
+past every time I opened the workflow.
+
+Dispatch 48909826698 runs commit 0eb0a52 with use_upstream_agent=true. Same commit, same workflow, same
+runner pool, same cache state. The only difference from every failing run is which agent file gets
+compiled.
+
+How to read the result, decided BEFORE seeing it:
+
+    SUCCESS  -> our bridge is the variable. The failure is caused by something the overlay introduces,
+                and the next step is bisecting the 66 cloud bindings rather than the environment.
+    FAILURE  -> the environment is the variable. The agent difference was never the cause, cb4af0e's
+                success was luck or a different runner condition, and the sampler-stop behaviour should
+                reproduce here too - which would itself be informative since this build does far less.
+
+Either outcome eliminates half the search space. That is worth more than another theory, and it cost
+one dispatch.
+
+Worth stating why this took seven cycles: I kept treating the question as 'why does OUR build fail' and
+looking for causes INSIDE our build. The workflow's own diagnostic switch frames it as 'does the failure
+need our code at all', which is a strictly better first question and was sitting in the same file.
