@@ -5100,3 +5100,37 @@ could have misread.
 Not tested, because it needs real accounts: whether two DIFFERENT Bambu logins stay isolated in practice
 (the stored credential is expired). What is proven is the structural precondition - independent processes,
 independent agents, independent config dirs. A shared-agent design could not have passed this.
+## 2026-12-13 02:15 - corrected my own correction: the exact count is 1 -> 3 -> 1, and that is the proof
+
+After the previous measurement I got a count of 2 at rest, then found it back at 1 with an exact match,
+and concluded the earlier 1 -> 2 was probably my own grep matching itself. That doubt was right in
+method and wrong in conclusion, and the rigorous re-measurement settles it:
+
+    baseline                     1
+    t+2s, t+4s (two sessions)    3
+    t+6s                         2
+    t+8s onwards                 1
+    after sessions end           1
+
+Peak of 3 is exactly one parent plus one child per session. That is fork-per-connection observed from
+outside, and it is a stronger result than the 1 -> 2 I first reported and then talked myself out of.
+
+Two things I got wrong on the way there, both worth keeping:
+
+    the loose matcher    pgrep -f b3d-agentd matches any command line containing that string, including
+                         the shell that is running the check. pgrep -x (exact comm) is the only count
+                         worth using for this. The 2-at-rest reading came from the loose form.
+
+    the over-correction  having found one bad count, I wrote that the whole isolation result might be
+                         measurement noise. That was swinging from 'trust the number' to 'distrust the
+                         number' without re-measuring. The fix was a third measurement with a method that
+                         cannot match itself plus repeated sampling, not a retraction.
+
+Children exit within seconds of a session ending (2 by t+6s, 1 by t+8s), which matches the documented
+behaviour - the child has an idle timeout rather than lingering. So the isolation is real and it also
+does not leak: two accounts use two processes while their sessions are open, and the resource returns to
+the baseline when they close.
+
+Standing conclusion, unchanged but now properly evidenced: multi-account isolation holds by construction
+(one child, one dlopen, one create_agent() singleton, one cfg_dir per session). What is still untested is
+whether two DIFFERENT Bambu logins stay isolated in practice, which needs a working credential.
