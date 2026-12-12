@@ -125,7 +125,12 @@ if "--sEXPORTED_FUNCTIONS" in s or "-sEXPORTED_FUNCTIONS=" in s:
         "_b3d_cloud_user_avatar", "_b3d_cloud_user_nickname", "_b3d_cloud_user_selected_machine",
         "_b3d_cloud_get_printer_firmware", "_b3d_cloud_get_model_mall_home_url",
         "_b3d_cloud_studio_info_url", "_b3d_cloud_get_filament_config",
-        "_b3d_cloud_get_mw_user_preference",
+        # _b3d_cloud_get_mw_user_preference is deliberately NOT here. Its definition takes
+        # std::function<void(std::string)> by value, which cannot have C linkage, so it emits a
+        # mangled C++ symbol with internal linkage (nm shows a lowercase 't'). Listing it in
+        # EXPORTED_FUNCTIONS makes wasm-ld look for an unadorned _b3d_cloud_get_mw_user_preference
+        # that does not exist, and the whole link fails - which is what killed the 66-export builds.
+        # It is reached through the host's dlsym table (agentd), never through a wasm export.
         "_b3d_cloud_sync_slot_mappings",
         "_b3d_cloud_put_rating_picture_oss", "_b3d_cloud_get_oss_config",
         "_b3d_cloud_create_filament_spool", "_b3d_cloud_update_filament_spool",
