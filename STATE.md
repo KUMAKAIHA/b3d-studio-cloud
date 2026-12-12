@@ -4832,3 +4832,30 @@ whether the count matters, but that is not an option here - all 66 are needed fo
 
 Which means the next real question is whether the packaging step has a hard resource limit that 66
 exports crosses. The trace cannot answer it because the sampler is gone from this run by design.
+## 2026-12-12 18:05 - corrected a false alarm about 211's mount, and the upgrade plan
+
+While preparing the 211 upgrade I saw 'volume ... -> /opt/b3d/www' in docker inspect and concluded the
+host directory and the container's copy were different, so writing to the host path would change nothing.
+Checked instead of assuming:
+
+    host /opt/b3d/www/bambustudio.wasm            md5 ba147bc3071224034fa2df12fac69035
+    volume _data/bambustudio.wasm                 md5 ba147bc3071224034fa2df12fac69035
+    docker exec b3d-cloud md5sum /opt/b3d/www/... md5 ba147bc3071224034fa2df12fac69035
+
+All three identical, and /opt/b3d/www is simply where that volume is mounted on the host. One copy of the
+data, not two. Writing to the host path does reach the container - the earlier 'trap' was a misread of
+docker inspect output, not a real hazard.
+
+Real state of 211, for the approval request:
+
+    wasm 64,009,438 bytes   0 cloud symbols   data 387,562,393
+    container b3d-cloud, running, healthy
+    no www.good or www.prev rollback directories exist - a swap would be the only copy
+
+That last point is the one that matters for the decision: upgrading 211 in place would overwrite its only
+bundle, and there is no known-good snapshot to fall back to. The safe order is to copy the current tree
+aside first, then swap.
+
+Containers on the host that this project must not touch: printfarm, firefox, qinglong, stl-repair,
+pf-bambu-slicer, wordpress-db, napcat, astrbot, spoolman, nodered, chatgpt, mysql, speedtest, wordpress,
+homeassistant, portainer. Eighteen of them. Only b3d-cloud and b3d-bundles belong to this work.
