@@ -181,6 +181,13 @@ jobs:
           # early in the run is invisible exactly when it is needed - and this pipeline
           # has never once reached Package, so the first failure is the one I most need
           # to read.
+          # GitHub runs run: blocks with bash -e. Without set +e a non-zero pipeline kills this
+          # script at the tee line, so the diagnostic block below - which greps the FULL log for
+          # errors and prints the last 60 lines - never executes. That is why seven failed builds
+          # showed only build.sh's own 'BUILD-FAILED' and 'FAILED: bambustudio.html' with no error
+          # text: the code that would have printed it was dead. Same class of bug as the trace
+          # push, which I fixed there and never checked here.
+          set +e
           set -o pipefail
           bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
           rc=${PIPESTATUS[0]}
@@ -192,6 +199,20 @@ jobs:
             exit "$rc"
           fi
           ls -la "$RUNNER_TEMP/w/bgui/"
+
+      # Belt and braces for the diagnostic above: if the runner dies rather than the build failing,
+      # the grep never runs either. The full log is 20-40k lines and never reached an artifact
+      # before, so every one of these failures was diagnosed from a 200-line tail.
+      - name: Keep the full build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            /tmp/build.log
+            ${{ runner.temp }}/resource-trace.log
+          retention-days: 5
+          if-no-files-found: ignore
 
       # The strip ran before Build; this only re-checks the emitted bundle, because the
       # pre-js is baked in during compilation and a silent miss would ship the prompt.
