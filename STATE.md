@@ -4634,3 +4634,33 @@ step is bisection, which is now cheap because there is a known-good configuratio
 
 Current deployment state: 202 runs the newly built bundle (37 cloud symbols, ALL PASS). 211 untouched,
 awaiting user approval as the rules require.
+## 2026-12-12 12:45 - our bridge on the clean workflow has also passed the 60-minute mark
+
+Dispatch 48925489037 runs probe-cb4af0e (cb4af0e's 9-step workflow, no additions) with
+use_upstream_agent=false, which forces OUR 74 KB bridge with its 66 cloud bindings to be compiled.
+
+At 60 minutes it is still in Build. Every instrumented run died at or before that point:
+
+    run            bridge?   additions?   outcome
+    48848011544    ours      yes          died 60 min
+    48869527305    ours      yes          died 45 min
+    48898372285    ours      yes          died 60 min
+    48909826698    upstream  yes          failed
+    48916479226    upstream  NO           SUCCESS (83 min, site.tar.gz 249.8 MB, deployed, ALL PASS)
+    48925489037    ours      NO           60 min and counting
+
+The two-by-two is now nearly complete:
+
+    additions + any bridge  -> fails
+    no additions + any bridge -> survives past the failure point
+
+which isolates the variable to the additions rather than to either bridge. The one cell still missing is
+'no additions + our bridge' completing, and it is running.
+
+If it completes, the conclusion is: our bridge is fine, the instrumentation broke the build, and the 66
+cloud bindings - which I defended through several cycles of 'maybe the size or the bindings are the
+problem' - were never involved.
+
+Practical position meanwhile: 202 is running a real, freshly built, accepted bundle. That is the first
+time since 2026-12-10 that the test host has had a bundle produced by the current pipeline rather than
+one carried forward.
