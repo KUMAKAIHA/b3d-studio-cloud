@@ -270,7 +270,10 @@ jobs:
       # _b3d_cloud_get_mw_user_preference: it takes std::function by value, cannot be extern "C",
       # and was listed as an export anyway.
       - name: Check every wasm export has a C symbol
-        run: node deploy/check-exports.cjs
+        # Path is ours/, not the workspace root: both checkouts use "path:", so deploy/ does not
+        # exist at the top level. Written as deploy/... first and the gate failed on every run -
+        # caught immediately because the gate is a hard step, which is exactly why it is one.
+        run: node ours/deploy/check-exports.cjs
 
       - name: Build
         env:
