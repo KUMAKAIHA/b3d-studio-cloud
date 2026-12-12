@@ -5032,3 +5032,32 @@ successes (fa0cb67, a0ee865) and a clean acceptance with the plugin answering a 
 bundle that would go to 211 is not a candidate being tested - it is the one that has already passed.
 
 Nothing has been changed on 211. Waiting for approval.
+## 2026-12-13 01:35 - the bundle carries a full file manifest; two of my checks were wrong about it
+
+Tried to verify that the 20 declared --preload-file roots actually landed in the shipped .data file.
+Two attempts gave 'MISSING' for everything, including a control that must have been present, and both
+times the fault was the check rather than the bundle:
+
+    attempt 1  grep -a 'bambu/resources/images'   -> line-oriented grep on a file with no newlines;
+                                                     one giant line, no match, reported absent
+    attempt 2  grep -az (NUL records)             -> same absence, so the paths are not stored that way
+    attempt 3  strings | head                     -> revealed the real structure
+
+The .data file begins with a JSON manifest whose keys are RELATIVE paths:
+
+    "BBL/filament/Generic TPU for AMS @BBL H2C 0.4 nozzle.json":[4810355,2359,1797091443]
+    "BBL/machine/Bambu Lab A1 0.4 nozzle.json":[5527663,2270,1797091443]
+    "BBL/process/0.20mm Standard @BBL X1C.json":[6868223,3336,1797091443]
+
+Each entry is [offset, length, mtime]. Thousands of them. That is the emscripten filesystem index, and it
+only exists if the packager actually embedded those files - so the content is there, and searching for
+absolute /bambu/resources/... strings could never have found it.
+
+That closes the question I opened this cycle. The independent confirmation, which does not depend on
+parsing the bundle format: fetching all 20 declared roots over HTTP from the live deployment returned
+200 for every one (20/20), and the main-window acceptance paints 37 canvases with zero failed requests.
+
+Recorded because both wrong checks looked like evidence. A grep that matches nothing is indistinguishable
+from a feature that is absent, and I nearly wrote down '10 of 20 preload roots missing' from it. The
+control that saved it was including a path I knew had to be present - it failed too, which meant the
+instrument was broken, not the bundle.
