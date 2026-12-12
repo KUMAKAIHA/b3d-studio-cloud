@@ -622,11 +622,17 @@ jobs:
             fi
           done
           echo "  absent total: $absent (count $n_cloud)"
-          # Floor at 30, below the observed 31 and the expected 22+9. The point of the floor is
-          # to catch a catastrophic drop (the zero-symbol incident), not to police one symbol
-          # whose string may be merged into a neighbouring literal by the linker.
-          [ "$n_cloud" -ge 66 ] || {
-            echo "ERROR: the wasm exports only $n_cloud cloud symbols (floor 66)." >&2
+          # The point of this gate is to catch a catastrophic drop (the zero-symbol incident): the
+          # wasm must carry at least as many cloud symbols as the export list names. It must not
+          # police one missing string, which can be merged into a neighbouring literal by the linker.
+          # The floor is derived from the export list, not typed. A literal 66 was correct when the
+          # list had 66 entries; removing one unexportable symbol made the correct build fail this
+          # gate with "only 65". Deriving it means the gate can only fail when the wasm has FEWER
+          # symbols than the list asks for, which is the condition actually worth failing on.
+          want=$(node -e 'const fs=require("fs");const s=fs.readFileSync("ours/deploy/cmake-sync-patch.py","utf8");const m=s.match(/CLOUD_EXPORTS\s*=\s*\[([\s\S]*?)\]/);const b=(m?m[1]:"").replace(/#[^\n]*/g,"");console.log((b.match(/"_b3d_cloud_[a-z_]+"/g)||[]).length)')
+          echo "  export list asks for: $want"
+          [ "$n_cloud" -ge "$want" ] || {
+            echo "ERROR: the wasm exports $n_cloud cloud symbols but the list asks for $want." >&2
             echo "       EXPORTED_FUNCTIONS is missing entries; the app will have no" >&2
             echo "       cloud path even though the build succeeded." >&2
             exit 1;
