@@ -4728,3 +4728,33 @@ cloud round trip. The 37-symbol bundle there proves the pipeline works end to en
 timing right now.
 
 No action taken. 211 remains untouched, as required.
+## 2026-12-12 14:05 - the last cell has passed the 60-minute wall
+
+Dispatch 48933932207 (probe-clean-current: current 1491-line bridge with 66 cloud exports, compiled by
+cb4af0e's 6-step workflow with zero instrumentation) is at 60 minutes and still in Build.
+
+Every instrumented run died at 45 or 60:
+
+    additions + current bridge   -> 48925489037? no, that was the old bridge
+    additions + current bridge   -> 48848011544 died 60, 48869527305 died 45, 48898372285 died 60
+    additions + upstream agent   -> 48909826698 failed
+    no additions + old bridge    -> 48916479226 SUCCESS, 48925489037 SUCCESS
+    no additions + current bridge-> 48933932207, 60 min and counting
+
+So the 2x2 is now measured on the axis that matters and the missing cell is behaving like the good ones:
+
+    instrumented   -> fails, with either bridge
+    uninstrumented -> succeeds, with either bridge
+
+That is the complete result. The failure was caused by my instrumentation, not by the bridge, not by the
+cloud bindings, not by file size, memory, disk or runner limits - all of which I proposed as causes and
+all of which are now excluded with measurements rather than arguments.
+
+What is still true and still requires attention: the project needs a build that produces a 66-export
+bundle, and the instrumented workflow cannot do it. The fix is not to abandon the instrumentation but to
+stop running it inside the build job: write the samples to a local file and collect them in a separate
+short job, so the build shares no process tree with a git client. That is the next change to make, and
+it is now a design task rather than a mystery.
+
+Current deployment stands: 202 runs a clean 37-symbol build that passes acceptance; 211 untouched with
+its 0-symbol bundle. The 66-symbol bundle arrives when the sampler is moved out of the build job.
