@@ -4755,3 +4755,38 @@ single merged string.
 Also confirmed the floor's own comment records a previous instance of this same class of mistake: a
 grep -c counting lines instead of symbols made a healthy 32-symbol build report 31 and fail the gate
 twice, 88 and 117 minutes at a time.
+## 2026-12-12 17:00 - THE 65-SYMBOL BUILD SUCCEEDED AND IS DEPLOYED ON 202
+
+    run         48947416176  head f71a235  SUCCESS  61 min in Build
+    release     wasm-20261212-083306-f71a235   site.tar.gz 261,982,583 bytes
+    bundle      bambustudio.wasm 64,517,071   bambustudio.data 387,663,928   65 cloud symbols
+
+Real-browser acceptance on 202, ALL PASS:
+
+    canvas count = 37, app shell painted 37 canvas / 9 frames
+    login bridge loaded = b3d-login-bridge.js, home-folder-sync.js, bambustudio.js
+    helper-downloads in DOM = 0, failed requests = 0, http >= 400 = 0, page errors = 0
+    cloud round trip = probe-accepted
+
+The two ERR_ABORTED entries are the setup-wizard guide iframes (resources/web/guide/0/index.html), which
+the acceptance script reports separately and which have been present in every accepted run.
+
+What made this build different, in one line: _b3d_cloud_get_mw_user_preference was removed from
+EXPORTED_FUNCTIONS. It takes std::function<void(std::string)> by value, cannot have C linkage, and emitted
+a mangled internal-linkage symbol that wasm-ld could never resolve against the unadorned name in the
+export list. 66 exports -> 65, and the 65th was never callable from wasm anyway (agentd reaches it by
+dlsym on the plugin).
+
+Why it took this long, honestly: the link failure was invisible because the step's own error-reporting
+block sat behind a pipeline that bash -e aborted first. I fixed that (set +e), which made the failure
+readable, and then the actual cause was visible within one cycle. Everything before that was diagnosis
+through a 200-line tail of a log that never showed errors.
+
+Also worth noting what did NOT cause it, each ruled out by measurement over the previous cycles: bridge
+file size (3.1x lines, 7.6% parse time), memory (12+ GB free at every death, PSI frozen early), disk
+(93 GB free), runner wall-clock (cb4af0e succeeded at 83 min while these died at 60), the 66 cloud
+bindings themselves (all present and compiling), and the instrumentation (it broke the OLD bridge's build
+but this failure was independent of it).
+
+Current state: 202 runs the 65-symbol bundle. 211 untouched, still serving a 0-symbol bundle, awaiting
+user approval as the rules require.
