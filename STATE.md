@@ -4351,3 +4351,28 @@ do not yet know what kills a background subshell while its parent shell keeps go
 Worth noting for the pattern count: this is the fifth time a metric I built reported something that
 looked like evidence and was not - and the first time the flaw was in the logic connecting two readings
 rather than in either reading.
+## 2026-12-12 08:10 - third run reproduces the same shape, and one of my own judgements was premature
+
+Three runs now have complete traces, and all three fail the same way:
+
+    run            deps done   psi peak   last sample   clang++ peak
+    48848011544    ~25 min     79979      19:09:14      1729 MB
+    48869527305    ~25 min     79979      21:03:47      1400 MB
+    48898372285    ~25 min     59363      23:58:10      1400 MB
+
+Samples in the third: 300, ending 23:58:10 with 12.4 GB still available and clang++ at 1.0 GB. Same
+pattern as the others: dependency install finishes around 25 minutes (disk stops falling), compilation
+runs for another 30, PSI climbs into the 50-80k range, and then the sampler stops while the job lives on.
+
+Which means the resilience change from two cycles ago (timeout + fail_at) is holding well enough to
+produce traces on consecutive runs. The instrumentation is finally stable.
+
+Also correcting a judgement I made last cycle: I saw six minutes with no trace file and concluded the
+fail_at change had broken the push with a fall-through bug, then spent that cycle rewriting all 13 exit
+paths into '{ fail_at=N; exit N; }'. The rewrite is strictly better and I would keep it - but it was
+diagnosed from an absence that turned out to be ordinary first-push latency. The push did land; the file
+appeared later. Six minutes is not long enough to declare a per-five-minute uploader broken.
+
+So the exit-path rewrite stands on its own merits (a failure should not fall through to operate on state
+it knows is broken) but the evidence that prompted it was misread, and that is worth naming rather than
+quietly keeping the change.
