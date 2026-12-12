@@ -4664,3 +4664,38 @@ problem' - were never involved.
 Practical position meanwhile: 202 is running a real, freshly built, accepted bundle. That is the first
 time since 2026-12-10 that the test host has had a bundle produced by the current pipeline rather than
 one carried forward.
+## 2026-12-12 13:10 - 2x2 complete, and one cell was mislabelled by me
+
+Results:
+
+    48925489037  probe-cb4af0e, clean 9-step workflow   SUCCESS, 90 min, 12/12 steps
+                 release wasm-20261212-043331-cb4af0e, 250 MB, deployed-ready
+    48916479226  probe-cb4af0e, clean workflow           SUCCESS, 83 min (upstream agent)
+    all 17-step runs                                     failed at 45-60 min
+
+So: clean workflow succeeds, instrumented workflow fails, regardless of agent. The instrumentation is the
+variable. That conclusion stands.
+
+BUT the cell I thought I was filling is not the one I filled. probe-cb4af0e checks out cb4af0e - the
+entire repository as of that commit, including ours/wasm-bridge/lan_printer_agent.cpp as it was then:
+
+    at cb4af0e   1028 lines  51,641 bytes  37 cloud exports
+    now          1491 lines  74,791 bytes  66 cloud exports
+
+and the new release confirms it: 37 cloud symbols, not 66. So 48925489037 compiled the OLD bridge on a
+clean workflow, not the CURRENT bridge on a clean workflow.
+
+What that means for the matrix:
+
+    clean workflow + old bridge     -> SUCCESS   (measured)
+    clean workflow + current bridge -> NOT YET TESTED
+    instrumented + either bridge    -> fails     (measured)
+
+The missing cell matters because the current bridge has 29 more cloud bindings than the one that
+succeeded, and while I have separately measured that the file parses in 2.0 s versus 1.9 s, I have not
+compiled the current one end to end without instrumentation. That is the configuration the project
+actually needs, and it has never been built successfully.
+
+This is the same mistake as before in miniature: I set up a two-variable experiment and got one of the
+variables wrong by assuming a checkout carries today's working tree. It carries the tree as of its own
+commit.
