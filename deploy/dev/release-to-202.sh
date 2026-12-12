@@ -55,9 +55,9 @@ REMOTE 'set -e
   n_sym=$(strings $S/bambustudio.wasm 2>/dev/null | grep -o "b3d_cloud_[a-z_]*" | sort -u | wc -l)
   echo "  cloud symbols: $n_sym"
   # Report, do not gate. OLD releases legitimately carry fewer symbols - the only good bundle on
-  # record was built from upstream's agent and has 37 - so a floor here would refuse a valid rollback
+  # record was built from the upstream agent and has 37 - so a floor here would refuse a valid rollback
   # target and make the safety net the thing that blocks recovery. The CI workflow owns the real
-  # requirement (floor 66 on what gets built); deployment's job is to say what it is about to install
+  # requirement (floor 66 on what gets built); the deploy step only says what it is about to install
   # and refuse only what is structurally broken. Structure is the data file, checked below.
   dsz=$(stat -c %s $S/bambustudio.data 2>/dev/null || echo 0)
   [ "$dsz" -ge 262144000 ] || { echo "ERROR: data is $dsz bytes (want 250 MB+) - preload entries missing" >&2; exit 1; }'

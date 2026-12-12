@@ -4598,3 +4598,39 @@ so the build is not sharing a process tree with a network client.
 The honest summary of this thread: I spent a dozen cycles looking for an environmental cause of a failure
 that my own instrumentation was causing, and the way out was to re-run the code exactly as it was before
 I touched it. That should have been the first experiment, not the fifteenth.
+## 2026-12-12 12:35 - the finding, stated as a rule so it cannot happen again
+
+Confirmed by experiment:
+
+    48916479226   cb4af0e workflow, 9 steps, NO additions   SUCCESS, produced
+                                                            site.tar.gz 249.8 MB,
+                                                            deployed to 202, ALL PASS
+    48848011544   17 steps, instrumented                      died 60 min
+    48869527305   17 steps, instrumented                      died 45 min
+    48898372285   17 steps, instrumented                      died 60 min
+    48909826698   17 steps, instrumented (upstream agent)     failed
+
+Four failures with the additions, one success without them, same commit and same runner pool. The
+production artefact of the successful run is on 202 and passes real-browser acceptance including the
+cloud round trip.
+
+The rule this buys, written down so the next session does not have to rediscover it:
+
+    before adding instrumentation to a build that works, run the unmodified build once and record its
+    baseline. then add ONE mechanism, run again, and keep the result. bisection in that order, never
+    102 changes then a hunt.
+
+I did the opposite: instrumented first, ran fifteen times, and spent a dozen cycles interpreting data
+produced by a workflow that had been modified while the thing it measured was failing. Every
+environmental theory - file size, memory, disk, runner limits, cloud bindings - was built on traces from
+the contaminated configuration. The upstream-agent experiment disproved the bridge; only the base-config
+run disproved the instrumentation, and it should have been first.
+
+Also worth recording what this does NOT mean. The additions are not harmful in general - they were built
+for real reasons (the sampler produced the PSI and clang++ data; the cache was meant to shorten retries;
+the syntax gate caught nothing but costs seconds). One of them, most likely the sampler with its
+git-clone-push every five minutes inside the build job, interacts badly with this job. The correct next
+step is bisection, which is now cheap because there is a known-good configuration to compare against.
+
+Current deployment state: 202 runs the newly built bundle (37 cloud symbols, ALL PASS). 211 untouched,
+awaiting user approval as the rules require.
