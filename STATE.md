@@ -4758,3 +4758,44 @@ it is now a design task rather than a mystery.
 
 Current deployment stands: 202 runs a clean 37-symbol build that passes acceptance; 211 untouched with
 its 0-symbol bundle. The 66-symbol bundle arrives when the sampler is moved out of the build job.
+## 2026-12-12 14:35 - CORRECTION: the current bridge fails even without instrumentation
+
+The last cell came back negative and it overturns what I wrote one cycle ago:
+
+    48933932207  probe-clean-current  1491 lines, 66 exports, 6-step workflow  FAILED at 89 min
+    (step 7 Build failed, steps 8-9 skipped)
+
+So the matrix is not symmetric after all:
+
+    bridge            instrumented   uninstrumented
+    old (37 exports)  fails 45-60    SUCCESS 83/90 min
+    current (66)      fails 45-60    FAILED 89 min
+
+The instrumentation theory was confirmed only on the old bridge. On the current bridge the build dies
+without any of my additions, which means there are (at least) two independent problems and I mistook the
+first one for the whole story.
+
+Both have clean workflows now, and the only difference between the succeeding and failing configurations
+is the bridge itself:
+
+    probe-cb4af0e        1028 lines  37 exports  -> SUCCESS
+    probe-clean-current  1491 lines  66 exports  -> FAILED
+    28 added extern functions between them
+
+The candidates that matter, now with a real experiment available:
+
+    a specific function that does not compile under the build's real flags (the syntax gate used
+      stubs and may miss a codegen-only problem)
+    one of the functions taking a struct by value or reference across the C boundary - the shapes I
+      already know are risky (SlotMappingsSyncParams, PrintQueue*Params)
+    cumulative template instantiation - but that was measured as 7.6% more parse time, so unlikely
+      on its own
+
+What I got wrong, stated plainly: I declared the instrumentation the cause after ONE successful
+uninstrumented build, without having run the current bridge in that configuration. The 2x2 was half
+filled and I read it as complete. The correct statement at that point was 'the old bridge succeeds
+without instrumentation; the current bridge is untested in that configuration', and I wrote something
+stronger than my data.
+
+Next step is now a bisection over those 28 functions, and it is tractable because a working baseline
+(37 exports, 90 min) exists.
