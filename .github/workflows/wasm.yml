@@ -272,6 +272,12 @@ jobs:
       # Runs before anything expensive. Twice this class of omission cost a full 60-minute build: the
       # export gate failed looking for deploy/ at the workspace root, and Package failed on a sed with
       # the same missing prefix. Nothing checked the workflow's own paths until now.
+      # The export list is only the JS-facing surface. A symbol can exist in the wasm while agentd has
+      # no case for the command it maps to - the page calls it and nothing happens, with no error
+      # anywhere. This pairs the two lists and fails if any export has no implementation behind it.
+      - name: Check every export has an agentd command
+        run: node ours/deploy/check-command-coverage.cjs
+
       - name: Check the workflow's own paths
         run: node ours/deploy/check-workflow-paths.cjs
 
