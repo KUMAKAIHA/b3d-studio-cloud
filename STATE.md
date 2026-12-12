@@ -4529,3 +4529,39 @@ itself a candidate cause, and I let that condition lapse for a dozen cycles.
 
 At 33 minutes it is still in Build. The answer cannot come before 60 (where failures cluster) and may
 take until 83 (cb4af0e's runtime). No conclusion should be drawn from the current elapsed time.
+## 2026-12-12 11:05 - the uninstrumented baseline has passed every previous failure point
+
+Dispatch 48916479226 (cb4af0e's exact 9-step workflow, no swap/sampler/cache/gate) is at 63 minutes and
+still in Build. The comparison so far:
+
+    run            workflow                 died
+    48848011544    17 steps, instrumented   60 min
+    48869527305    17 steps, instrumented   45 min
+    48898372285    17 steps, instrumented   60 min
+    48909826698    17 steps, upstream agent  failed
+    48916479226     9 steps, NO additions    63 min and counting
+
+Every instrumented run died at or before 60 minutes. The clean baseline has passed that point. That is
+the first evidence in this whole investigation that points at the instrumentation rather than at the
+environment.
+
+Stated conservatively because it is not final: cb4af0e completed at 83 minutes, so this run needs to
+reach that before it counts as a success. But a baseline surviving past 60 when four instrumented runs
+did not is already informative - if the additions were harmless, the baseline's elapsed time would not
+systematically exceed theirs.
+
+What the additions actually do, in case one of them is responsible:
+
+    swap create              sudo fallocate 8G + mkswap + swapon, before everything else
+    dependency cache         actions/cache restore over ow/gdeps/occt
+    syntax gate              python3 check-decl-order.py
+    resource sampler         a background subshell writing every 5s, plus a git clone/fetch/commit/push
+                             every 60th sample
+    bundle size assertions   in the Package step
+
+The sampler is the obvious suspect: it starts a git clone and a push every five minutes inside the same
+job, which is the one addition that performs sustained network and disk work while the build runs. The
+swap step is second - it makes a permanent system change before the build starts.
+
+If this baseline completes, the next experiment is bisection: add back one mechanism at a time. That is
+cheap now that a working control exists.
