@@ -4565,3 +4565,36 @@ swap step is second - it makes a permanent system change before the build starts
 
 If this baseline completes, the next experiment is bisection: add back one mechanism at a time. That is
 cheap now that a working control exists.
+## 2026-12-12 11:35 - the baseline is at 89 minutes; the instrumented runs never got past 60
+
+Dispatch 48916479226 (cb4af0e's exact 9-step workflow) is at 89 minutes and still in Build. The full
+comparison:
+
+    run            workflow                      outcome
+    48848011544    17 steps, instrumented         died at 60 min
+    48869527305    17 steps, instrumented         died at 45 min
+    48898372285    17 steps, instrumented         died at 60 min
+    48909826698    17 steps, instrumented          failed (upstream agent)
+    48916479226     9 steps, NO additions         89 min, still running
+    48496462567     9 steps, NO additions         83 min, SUCCEEDED (cb4af0e)
+
+Four instrumented runs, all dead by 60 minutes. Two clean runs, both past 83. The correlation is not
+subtle and it points the opposite way from every theory I built for the last dozen cycles.
+
+What this means plainly: the failures I have been diagnosing were most likely caused by the diagnostics.
+Every trace, PSI curve and clang++ measurement came from a workflow that had been modified 102 times while
+the build was failing - and the unmodified version does not fail in that window at all.
+
+It is not yet proof: this run has not finished, and it could still fail at 100 minutes. But 'the
+uninstrumented build outlives every instrumented one' is already the strongest single observation in the
+whole investigation, and it costs nothing to act on.
+
+The practical consequence is that the sampler - the largest and most active addition, doing a git
+clone/fetch/commit/push every five minutes inside the job - is the prime suspect and should be the first
+thing bisected. Not removed: the measurements it produced were real and useful. But it needs to stop
+running inside the build job, for example by writing to a local file that a separate short job collects,
+so the build is not sharing a process tree with a network client.
+
+The honest summary of this thread: I spent a dozen cycles looking for an environmental cause of a failure
+that my own instrumentation was causing, and the way out was to re-run the code exactly as it was before
+I touched it. That should have been the first experiment, not the fifteenth.
