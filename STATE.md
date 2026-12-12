@@ -4921,3 +4921,36 @@ What actually moved this forward, in order of real contribution:
 
 State now: 202 serves the bundle from the full workflow (65 cloud symbols, plugin verified reachable).
 211 untouched at 0 symbols, awaiting user approval.
+## 2026-12-13 00:05 - all three gates verified executing in real CI, not skipped
+
+Run 48994883744 on main, the first build carrying all three gates:
+
+    11 Check every export has an agentd command   success
+    12 Check the workflow's own paths             success
+    13 Check every wasm export has a C symbol     success
+    14 Build                                      in progress
+
+'success' rather than 'skipped' is the part that matters. A gate that is present in the yaml but never
+executes looks identical to one that passes, and I have been fooled by that shape before in this project
+(the failure()artifact that never uploaded, the step summary that died with the job). Reading the step
+conclusions is what distinguishes them.
+
+Each gate was also run in a reproduced CI layout first - ours/deploy, ours/.github/workflows,
+ours/wasm-bridge, ours/agentd/src under an otherwise empty directory, invoked from the workspace root:
+
+    check-command-coverage:  exit=0  every export has an agentd command behind it
+    check-workflow-paths:    exit=0  workflow paths: all repo references carry ours/
+    check-exports:           exit=0  all exports have C linkage
+
+So the failure mode being guarded against is now covered from both ends: the scripts resolve paths from
+__dirname when run from the workspace root, and the workflow invokes them with the ours/ prefix.
+
+What these three describe, and why they are worth three steps rather than one:
+
+    export linkage    a symbol listed for export that has no C symbol -> link fails, or worse, is dropped
+    agentd coverage   an export the page can call but agentd cannot implement -> silent no-op
+    workflow paths    a script that cannot find its own inputs in the CI layout -> build dies late
+
+All three are ways the build can reach a green state while the product does not work, which is the exact
+shape of the bundle that shipped before this investigation: 37 symbols, all checks passing, no usable
+cloud path.
