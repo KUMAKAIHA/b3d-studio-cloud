@@ -4500,3 +4500,32 @@ syntax gate, no trace push, six steps total. Same commit, same inputs, same runn
 Either answer is worth more than the last several cycles, because both are decisive. The mistake being
 corrected here is basic: I added instrumentation to a system and then measured the system without ever
 re-measuring the uninstrumented baseline.
+## 2026-12-12 10:35 - the baseline probe is running: 9 steps, zero instrumentation, same commit
+
+Dispatch 48916479226 is cb4af0e's exact workflow on a probe branch. Its step list proves the control is
+clean:
+
+    1 Set up job                        5 Overlay our wasm patches
+    2 Free disk space                   6 Remove the third-party printer helper
+    3 Run actions/checkout@v4           7 Build           <- in progress at 33 min
+    4 Run actions/checkout@v4           8 Package the site
+                                        9 Publish Release
+
+Nine steps. No swap, no sampler, no cache, no syntax gate, no trace push. Against the current workflow's
+17. Same commit, same inputs, same runner pool.
+
+Why this is the right experiment and the previous ones were not:
+
+    the upstream-agent run removed the variable 'which agent file' and the build still failed, so it
+      proved the failure needs no cloud code - but it left 18 of my additions in place
+
+    this one removes ALL of them at once. If it succeeds, the cause is among the additions and the
+      traces I have been reasoning from were produced by the suspect mechanism. If it fails, the
+      cause is outside the repository and every addition is exonerated.
+
+The methodological error being corrected: I instrumented a system, then measured it repeatedly without
+ever re-measuring the uninstrumented baseline. A measurement is only valid while the instrument is not
+itself a candidate cause, and I let that condition lapse for a dozen cycles.
+
+At 33 minutes it is still in Build. The answer cannot come before 60 (where failures cluster) and may
+take until 83 (cb4af0e's runtime). No conclusion should be drawn from the current elapsed time.
