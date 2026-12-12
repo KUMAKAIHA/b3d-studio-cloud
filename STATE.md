@@ -4991,3 +4991,44 @@ Where the project stands:
     211 still serves a 0-symbol bundle and has never had a cloud path
     the 211 upgrade is the only remaining step and it needs the user's approval, which the rules require
       before touching that host
+## 2026-12-13 01:10 - 211 upgrade: everything needed for the approval decision, gathered read-only
+
+Target host, untouched:
+
+    b3d-cloud    running, healthy, 5 h uptime, image sha256:606b5a51...
+    b3d-bundles  running, healthy
+    /opt/b3d/www   wasm 64,009,438   data 387,562,393   cloud symbols: 0
+    /opt free    13 GB
+
+Replacement, already verified on 202:
+
+    wasm 64,517,071 (0.5 MB larger)   data 387,663,928   cloud symbols: 65
+    source: wasm-20261212-163927-a0ee865, built by the full 21-step workflow with all three gates
+    acceptance on 202: ALL PASS, including plugin reachability
+
+Delta between them: +507,633 bytes of wasm, +101,535 bytes of data, and 65 cloud symbols where there were
+none. The size difference is small because the same resources are preloaded; the symbols are the point.
+
+The plan, in order, with the rollback written first because 211 has none:
+
+    1. cp -a /opt/b3d/www /opt/b3d/www.pre-upgrade     <- 211 currently has NO www.good or www.prev;
+                                                          without this step a failure is unrecoverable
+    2. fetch the release on 211 and unpack to a staging dir, verify wasm >= 40 MB, data >= 250 MB,
+       and 65 cloud symbols BEFORE touching the live tree - the same checks 202 passed
+    3. swap staging into /opt/b3d/www
+    4. docker restart b3d-cloud   (agentd and the entrypoint are single-file bind mounts and would
+       otherwise keep the old inode; this is why a restart is required rather than a reload)
+    5. verify: healthz 200, then read the served bundle for 65 symbols, then - not optional - run the
+       same real-browser acceptance against 211 that 202 passed
+
+    6. on any failure: swap www.pre-upgrade back and restart again
+
+Containers on that host that must not be touched: printfarm, firefox, qinglong, stl-repair,
+pf-bambu-slicer, wordpress-db, napcat, astrbot, spoolman, nodered, chatgpt, mysql, speedtest, wordpress,
+homeassistant, portainer, busy_cori. Only b3d-cloud and b3d-bundles belong to this work.
+
+Why this is the right moment rather than two cycles ago: 202 has now had two consecutive full-workflow
+successes (fa0cb67, a0ee865) and a clean acceptance with the plugin answering a real Bambu API call. The
+bundle that would go to 211 is not a candidate being tested - it is the one that has already passed.
+
+Nothing has been changed on 211. Waiting for approval.
