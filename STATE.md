@@ -4699,3 +4699,32 @@ actually needs, and it has never been built successfully.
 This is the same mistake as before in miniature: I set up a two-variable experiment and got one of the
 variables wrong by assuming a checkout carries today's working tree. It carries the tree as of its own
 commit.
+## 2026-12-12 13:40 - 211 inventory: the bundle it serves has ZERO cloud symbols
+
+Read-only inventory of the target host, gathered because the rules require user approval before touching
+it and an approval request needs facts:
+
+    b3d-cloud      Up 16 hours (healthy)   image b3d-cloud-new
+    b3d-bundles    Up 16 hours             image nginx:alpine
+    /opt/b3d/www   wasm 64,009,438 bytes, cloud symbols: 0
+
+Zero. Not 37, not 66 - the bundle on 211 contains no cloud path at all. It is the stock upstream build
+from 2026-12-07, which is consistent with everything else: the host has been serving a GUI with no Bambu
+Cloud integration since it was set up.
+
+Other containers on the host, none of which this project has any business touching: busy_cori, firefox,
+qinglong, printfarm, stl-repair, pf-bambu-slicer, wordpress-db, napcat. Two are b3d-related (b3d-cloud,
+b3d-bundles); the other eight belong to other services and must be left alone.
+
+What the upgrade would consist of, if approved:
+
+    replace the contents of /opt/b3d/www (a Docker volume, so it shadows the image)
+    restart b3d-cloud, since agentd and the entrypoint are single-file bind mounts and would otherwise
+      keep running the old inode
+    leave every other container untouched
+
+The 202 side is ready for this: it is running today's clean build and passes acceptance including the
+cloud round trip. The 37-symbol bundle there proves the pipeline works end to end; the 66-symbol build is
+timing right now.
+
+No action taken. 211 remains untouched, as required.
