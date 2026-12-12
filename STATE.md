@@ -4954,3 +4954,40 @@ What these three describe, and why they are worth three steps rather than one:
 All three are ways the build can reach a green state while the product does not work, which is the exact
 shape of the bundle that shipped before this investigation: 37 symbols, all checks passing, no usable
 cloud path.
+## 2026-12-13 01:05 - 21/21 steps green with all three gates, deployed and accepted on 202
+
+    build     48994883744  head a0ee865  SUCCESS  59 min  21/21 steps
+    released  2026-12-12T16:39:40Z  wasm-20261212-163927-a0ee865  site.tar.gz 249.9 MB
+    deployed  202, acceptance ALL PASS
+
+Steps 11-13 were the three gates, all success rather than skipped:
+
+    11 Check every export has an agentd command
+    12 Check the workflow's own paths
+    13 Check every wasm export has a C symbol
+
+Acceptance on 202:
+
+    PASS canvas count = 37 / 9 frames
+    PASS login bridge loaded = b3d-login-bridge.js, home-folder-sync.js, bambustudio.js
+    PASS helper-downloads in DOM = 0, failed requests = 0, http >= 400 = 0, page errors = 0
+    PASS cloud round trip = probe-accepted
+    PASS plugin API reachable (studio_info_url) = https://api.bambulab.cn/v1/iot-service/api/slicer/resource
+    === ALL PASS ===
+
+One thing checked rather than assumed: this run's failed-request list gained a third entry,
+/admin/api/state :: net::ERR_ABORTED, which earlier runs did not have. It is benign and the script already
+documents why at line 93 - the admin panel aborts its own state fetch on navigation, as do the two guide
+iframes - and realFailed filters ERR_ABORTED before asserting zero. So 'failed requests = 0' is a real
+pass, not a filter hiding something. I read the filter before accepting the green.
+
+Two consecutive full successes now (fa0cb67 at 14:42, a0ee865 at 16:39), which is the first time that has
+happened in this project. The difference between them is the three gates, and both runs finished in about
+an hour with every instrument active - swap, dependency cache, the 5-minute sampler, both artifact uploads.
+
+Where the project stands:
+
+    202 serves a 65-symbol bundle built by the full workflow, plugin verified reachable
+    211 still serves a 0-symbol bundle and has never had a cloud path
+    the 211 upgrade is the only remaining step and it needs the user's approval, which the rules require
+      before touching that host
