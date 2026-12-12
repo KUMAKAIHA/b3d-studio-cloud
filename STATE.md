@@ -4376,3 +4376,33 @@ appeared later. Six minutes is not long enough to declare a per-five-minute uplo
 So the exit-path rewrite stands on its own merits (a failure should not fall through to operate on state
 it knows is broken) but the evidence that prompted it was misread, and that is worth naming rather than
 quietly keeping the change.
+## 2026-12-12 08:40 - the bridge is not the slowdown: 3.1x the lines, 7.6% the parse time
+
+One plausible theory left was that our 74 KB bridge, versus upstream's 24 KB agent, made the build slow
+enough to hit whatever kills it. Measured both with the same headers and flags:
+
+    upstream agent   477 lines   24,021 bytes   1917 ms
+    our bridge     1491 lines   74,497 bytes   2062 ms
+
+Three times the source for 7.6% more parse time, because upstream's 477 lines are already saturated with
+the same template and JSON machinery ours uses. The file size theory is dead, definitively this time -
+it was the first theory I ever had about this build and it took a direct measurement to kill it.
+
+Which leaves the comparison that actually discriminates:
+
+    cb4af0e  SUCCESS   83 minutes   built from upstream's agent (0 cloud bindings)
+    our runs FAILURE   60 minutes   built from our bridge      (66 cloud bindings)
+
+Not wall-clock: 83 > 60, so the runner is not cutting us off at an hour. Not file size: measured above.
+Not memory: 12+ GB free at every death with PSI frozen well before the end. Not disk: 93 GB free.
+
+What IS true, from three complete traces:
+
+    run            samples   last sample   span
+    48848011544    420       19:09:14      35m38s
+    48869527305    360       21:03:46      30m25s
+    48898372285    360       00:03:16      30m25s
+
+The sampler consistently stops 30-35 minutes in while the job lives another 15-30. That repeatability is
+the strongest evidence available, and it is still unexplained: a background subshell of the Build step
+stops, the step does not.
