@@ -4728,3 +4728,30 @@ cloud round trip. The 37-symbol bundle there proves the pipeline works end to en
 timing right now.
 
 No action taken. 211 remains untouched, as required.
+## 2026-12-12 16:35 - linked-fix build is past 60 minutes, still alive
+
+    48947416176  head f71a235  created 07:31:46Z  still in_progress at 08:32:36Z (61 min)
+    48944909951  head 0f54103  the diagnostics-only build, also still running
+
+The 66-export link failure used to arrive at 89 minutes. This build is not there yet, so the fix is
+untested - but it also has not failed early, which is what a still-broken export list would have done if
+wasm-ld had rejected it immediately.
+
+Two things added this cycle, both verified:
+
+    deploy/check-exports.cjs   reads CLOUD_EXPORTS, requires every entry to have an extern "C"
+                               definition. 20 seconds. Inserted before Build (workflow line 171).
+
+    negative control           re-adding b3d_cloud_get_mw_user_preference makes it print the function
+                               name and exit 1; removing it again returns exit 0. Tested without a pipe
+                               in front, since 'node ... | tail' reports tail's status - the same
+                               PIPESTATUS trap that hid the build's own diagnostics for seven cycles.
+
+Checked whether anything still hard-codes 66: only two comments mention it, no gate does. The Package
+step's symbol floor is 37 with a per-name 'absent' report, so dropping to 65 exports will not trip it -
+and that floor is deliberately loose because its job is to catch a zero-symbol bundle, not to police a
+single merged string.
+
+Also confirmed the floor's own comment records a previous instance of this same class of mistake: a
+grep -c counting lines instead of symbols made a healthy 32-symbol build report 31 and fail the gate
+twice, 88 and 117 minutes at a time.
