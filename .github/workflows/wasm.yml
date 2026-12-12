@@ -265,6 +265,13 @@ jobs:
           echo "matched   : ${{ steps.deps-cache.outputs.cache-matched-key }}"
           ls -d "$RUNNER_TEMP/w/ow" "$RUNNER_TEMP/w/gdeps" "$RUNNER_TEMP/w/occt" 2>/dev/null || echo '  none restored'
 
+      # Runs before the build, so an unexportable symbol costs 20 seconds instead of a 90-minute
+      # build that dies at the final link with no error text. That is exactly what happened to
+      # _b3d_cloud_get_mw_user_preference: it takes std::function by value, cannot be extern "C",
+      # and was listed as an export anyway.
+      - name: Check every wasm export has a C symbol
+        run: node deploy/check-exports.cjs
+
       - name: Build
         env:
           # build.sh selects the slicer source with SLICER_TAG, not BAMBU_TAG:
