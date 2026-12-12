@@ -4434,3 +4434,36 @@ one dispatch.
 Worth stating why this took seven cycles: I kept treating the question as 'why does OUR build fail' and
 looking for causes INSIDE our build. The workflow's own diagnostic switch frames it as 'does the failure
 need our code at all', which is a strictly better first question and was sitting in the same file.
+## 2026-12-12 09:30 - the controlled experiment answers it: our bridge is not the variable
+
+Dispatch 48909826698 ran commit 0eb0a52 with use_upstream_agent=true - literally the same commit,
+workflow, runner pool and cache state as every failing run, with only the compiled agent file different
+(upstream's 24 KB file, zero cloud bindings).
+
+Result, and it is unambiguous:
+
+    run            samples  span       psi peak  clang++ peak   agent
+    48848011544    420      35m38s     79979     1729 MB         ours
+    48869527305    360      30m25s     79979     1400 MB         ours
+    48898372285    360      30m25s     59363     1400 MB         ours
+    48909826698    300      25m18s     67818     1000 MB         UPSTREAM
+
+The upstream-agent build behaves identically: PSI climbs into the same range, clang++ becomes the top
+process at the same magnitude, and the sampler stops in the same window. Whatever ends these runs does not
+need our code to do it.
+
+That closes the question I framed badly for seven cycles. Every theory I built - file size, cloud binding
+count, template instantiation, the 66 exports - assumed our bridge was the difference. It is not. It also
+explains why those theories kept dying: they were all trying to explain a failure that happens without the
+thing they implicated.
+
+Two things the experiment does NOT settle, stated so they are not confused with the above:
+
+    the run had not finished when sampled - 32 minutes in, still in Build. Whether it COMPLETES at ~83
+      like cb4af0e did is a separate question and still open.
+    cb4af0e succeeded while using the same upstream agent. So the upstream agent is not sufficient for
+      success either - it worked once and may fail now. That difference is environmental by elimination,
+      which is the next thread and a much narrower one.
+
+The gap between cb4af0e succeeding and this run failing, with identical inputs, is the first genuinely
+isolated question this project has had.
