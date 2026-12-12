@@ -4882,3 +4882,42 @@ would fail for a reason unrelated to the bridge.
 Verified by running it against the live 202 deployment, not by reading the code: the reply is a real
 https URL from api.bambulab.cn, and the assertion requires that shape rather than merely a non-empty
 string.
+## 2026-12-12 23:05 - the FULL 12-step workflow went green, end to end, with all instrumentation on
+
+    build     48980856166  head fa0cb67  SUCCESS  19/19 steps
+    released  2026-12-12T14:42:23Z   wasm-20261212-144213-fa0cb67   site.tar.gz 249.8 MB
+    artifact  build-diagnostics (the log channel works)
+    deployed  to 202, real-browser acceptance ALL PASS
+
+Acceptance on 202:
+
+    PASS canvas count = 37 / 9 frames
+    PASS login bridge loaded = b3d-login-bridge.js,home-folder-sync.js,bambustudio.js
+    PASS helper-downloads in DOM = 0, failed requests = 0, http >= 400 = 0, page errors = 0
+    PASS cloud round trip = probe-accepted
+    PASS plugin API reachable (studio_info_url) = https://api.bambulab.cn/v1/iot-service/api/slicer/resource
+    === ALL PASS ===
+
+This is the first time the complete workflow has succeeded since 2026-12-10. It includes every addition I
+had built in the meantime - swap, dependency cache, the 5-minute resource sampler with its git push,
+the export-linkage gate, the workflow-path gate, the always() artifact upload - all running, and the
+build still finished in about an hour.
+
+That retires the earlier conclusion that the instrumentation was breaking these builds. It was not the
+instrumentation as a class; it was the specific export list, and once the actual link error became
+readable the fix took one cycle. The instrumented workflow is fine.
+
+What actually moved this forward, in order of real contribution:
+
+    1. set +e on the build pipeline        the error-reporting block had been unreachable for seven
+                                            builds; making it reachable is what turned a mystery into
+                                            a root cause
+    2. removing b3d_cloud_get_mw_user_preference from EXPORTED_FUNCTIONS   it has no C symbol, so the
+                                            link could never resolve it
+    3. deriving the symbol floor from the list instead of typing 66      the typed one rejected the
+                                            very build that fix enabled
+    4. the export-linkage gate and the workflow-path gate                 both failed on their first
+                                            run for their own reasons, which is the job
+
+State now: 202 serves the bundle from the full workflow (65 cloud symbols, plugin verified reachable).
+211 untouched at 0 symbols, awaiting user approval.
