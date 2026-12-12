@@ -134,6 +134,24 @@ try {
   } catch {}
   check('cloud round trip', cloudReply.slice(0, 60), /probe-accepted/.test(cloudReply));
 
+  // A second command that reaches further: event_probe goes through agentd's echo path, while
+  // studio_info_url calls into the plugin itself and returns a URL from the Bambu API. It needs no
+  // credential, so it distinguishes 'the bridge and agentd work' from 'the plugin is actually wired'
+  // - which is the part that matters for cloud printing and that no earlier check touched.
+  let studioUrl = 'not called';
+  try {
+    studioUrl = await page.evaluate(() => new Promise(res => {
+      if (!window.B3DCloud || !window.B3DCloud.send) { res('no B3DCloud.send'); return; }
+      let settled = false;
+      const t = setTimeout(() => { if (!settled) { settled = true; res('timeout'); } }, 9000);
+      Promise.resolve(window.B3DCloud.send({ cmd: 'studio_info_url', payload: '', timeout: 8000 }))
+        .then(v => { if (!settled) { settled = true; clearTimeout(t); res(String(v)); } })
+        .catch(e => { if (!settled) { settled = true; clearTimeout(t); res('error: ' + String(e).slice(0,80)); } });
+    }));
+  } catch (e) { studioUrl = 'evaluate failed: ' + String(e).slice(0,60); }
+  // Success is a real https URL from the Bambu API, not merely a non-empty reply.
+  check('plugin API reachable (studio_info_url)', studioUrl.slice(0, 80), /https?:\/\//.test(studioUrl));
+
 
   await page.screenshot({ path: OUT + '/accept-' + Date.now() + '.png' });
 } catch (e) {

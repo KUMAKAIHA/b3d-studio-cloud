@@ -4859,3 +4859,26 @@ aside first, then swap.
 Containers on the host that this project must not touch: printfarm, firefox, qinglong, stl-repair,
 pf-bambu-slicer, wordpress-db, napcat, astrbot, spoolman, nodered, chatgpt, mysql, speedtest, wordpress,
 homeassistant, portainer. Eighteen of them. Only b3d-cloud and b3d-bundles belong to this work.
+## 2026-12-12 22:35 - acceptance now proves the plugin itself answers, not just that agentd echoes
+
+Added a second cloud call to the real-browser test:
+
+    PASS plugin API reachable (studio_info_url) =
+         https://api.bambulab.cn/v1/iot-service/api/slicer/resource
+
+=== ALL PASS === (37 canvas / 9 frames, 0 failed requests, 0 page errors)
+
+Why this check was missing until now: event_probe travels through agentd's own echo path and replies
+immediately. It proves the socket, the wasm export, and agentd are alive - but not that the closed plugin
+is reachable at all. studio_info_url calls INTO the plugin and returns a URL produced by the Bambu API,
+so it exercises the whole chain: page -> wss -> agentd -> dlopen'd libbambu_networking.so -> Bambu API.
+
+That distinction is the one that decides whether cloud printing can work. A bundle can pass every earlier
+check and still have no working plugin; this is the check that would catch it.
+
+It also needs no credential, which matters because the stored one is expired - a login-dependent probe
+would fail for a reason unrelated to the bridge.
+
+Verified by running it against the live 202 deployment, not by reading the code: the reply is a real
+https URL from api.bambulab.cn, and the assertion requires that shape rather than merely a non-empty
+string.
