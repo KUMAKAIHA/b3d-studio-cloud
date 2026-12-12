@@ -4467,3 +4467,36 @@ Two things the experiment does NOT settle, stated so they are not confused with 
 
 The gap between cb4af0e succeeding and this run failing, with identical inputs, is the first genuinely
 isolated question this project has had.
+## 2026-12-12 10:10 - the upstream-agent experiment failed too, so the workflow itself is now the suspect
+
+Result of 48909826698 (use_upstream_agent=true, upstream's 24 KB agent, zero cloud bindings):
+
+    job: completed failure
+    steps: 10/17 done, Build in_progress
+    artifacts: 0
+
+So the failure does not need our bridge. That part is settled.
+
+But it also does not match cb4af0e, which used the SAME upstream agent and succeeded in 83 minutes. The
+only thing that differs between those two runs is the workflow - and counting the changes since:
+
+    102 commits between cb4af0e and HEAD
+    6 steps in cb4af0e's workflow, 12 now
+
+Every one of those changes was made while the build was already failing, which means the instrument I
+built to diagnose the failure has been present for every measurement of it. That is a confound I should
+have eliminated before trusting any of those traces.
+
+Dispatch 48916479226 runs cb4af0e's EXACT workflow on a probe branch: no sampler, no swap, no cache, no
+syntax gate, no trace push, six steps total. Same commit, same inputs, same runner pool.
+
+    if it SUCCEEDS -> the failure is caused by something I added. The traces I have been reasoning from
+                      were produced by the mechanism under suspicion, and the work becomes 'find which
+                      of the 18 additions breaks the build' rather than 'find what the environment does'.
+    if it FAILS    -> the environment changed since 2026-12-10 08:54 (when cb4af0e ran): runner image,
+                      upstream availability, or a service-side condition. My additions are exonerated
+                      and the search moves outside the repository entirely.
+
+Either answer is worth more than the last several cycles, because both are decisive. The mistake being
+corrected here is basic: I added instrumentation to a system and then measured the system without ever
+re-measuring the uninstrumented baseline.
