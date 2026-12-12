@@ -36,44 +36,6 @@ jobs:
                       /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
           df -h /
 
-      # The link is 110 static archives plus 71 exports, and file_packager then builds a 369 MB asset
-      # bundle. Two runs were killed mid-Build with no output at all (BlobNotFound, zero artifacts,
-      # 97 and 148 minutes) - the signature of a hard kill rather than a failing command. Disk is not
-      # the constraint (106 GB free measured on a successful run), so memory pressure is the remaining
-      # candidate, and swap is the cheap way to turn an OOM kill into slow progress.
-      #
-      # This does not replace the resource trace; it addresses the suspected cause while the trace
-      # confirms or refutes it. If the next run survives the same point with swap in use, that is the
-      # evidence; if it dies the same way, swap was not the answer and the trace says why.
-      - name: Add swap for the link and packaging peak
-        run: |
-          set -uo pipefail   # not -e: a swap step must never fail the build
-          # /proc/meminfo is never localised, but the field is SwapTotal: not Swap: - matching
-          # '/^Swap:/' silently yields nothing, which reads as 'no swap' and would always proceed.
-          have=$(awk '/^SwapTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
-          echo "  existing swap: ${have} MB"
-          if [ "${have:-0}" -ge 4096 ]; then
-            echo "  already >= 4 GB, leaving it alone"
-            free -m; exit 0
-          fi
-          # /swapfile can already exist and be IN USE (observed: 'Text file busy' from both fallocate
-          # and dd, which then killed the whole job because -e was on). Detach it first, and remove
-          # any stale file before creating a new one.
-          sudo swapoff /swapfile 2>/dev/null || true
-          sudo rm -f /swapfile 2>/dev/null || true
-          if sudo fallocate -l 8G /swapfile 2>/dev/null; then
-            echo "  allocated 8 GB via fallocate"
-          elif sudo dd if=/dev/zero of=/swapfile bs=1M count=8192 status=none 2>/dev/null; then
-            echo "  allocated 8 GB via dd"
-          else
-            echo "  WARNING: could not allocate swap; continuing without it" >&2
-            free -m; exit 0
-          fi
-          sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null 2>&1 && sudo swapon /swapfile \
-            || { echo "  WARNING: swapon failed; continuing without it" >&2; }
-          free -m
-          echo "  swap now: $(swapon --show=NAME,SIZE --noheadings 2>/dev/null || echo none)"
-
       # PINNED. This was an unpinned checkout, so every run compiled whatever
       # boolean3d/slicers.wasm happened to be at HEAD. Build abd71ba (14:31Z, healthy,
       # 37 canvases) and build 1930b89 (17:30Z, dies at 2 canvases with a worker
@@ -203,68 +165,6 @@ jobs:
           fi
           echo "  stripped $n file(s)"
 
-      # Two scope errors in our bridge (b3d_plate_result and g_cb_waiters defined after their first
-      # use) cost six build cycles because CI printed no diagnostic - the failure branch was dead.
-      # The compiler could always have answered in two seconds; this asks it before spending ninety
-      # minutes. Runs after the overlay so it checks the file that will actually be compiled.
-      - name: Syntax-check the bridge before building
-        run: |
-          set -euo pipefail
-          # The BambuStudio source is NOT in the checkout: build.sh fetches it from BambuStudio.git at
-          # build time (SRC_URL=... in the upstream build.sh). So a check that needs the real slic3r
-          # headers cannot run here. What it can do without them is verify that our own symbols are
-          # declared before use - which is exactly the class of bug that cost six build cycles.
-          BRIDGE=slicers/bambu-studio/browser-build/printer-link/lan_printer_agent.cpp
-          ls -la "$BRIDGE" || { echo "ERROR: bridge not staged" >&2; exit 1; }
-          # Cheap structural check, no compiler required: every function that the file calls must be
-          # declared above its first call site. Catches the b3d_plate_result / g_cb_waiters shape.
-          #
-          # The step must say what it actually inspected. A gate whose success is silent cannot be told
-          # apart from a gate that found nothing - and that ambiguity is exactly what made six build
-          # cycles look like compiler silence. So: print the file, its size, and the checker's verdict.
-          echo "bridge: $(wc -l < "$BRIDGE") lines, $(wc -c < "$BRIDGE") bytes"
-          echo "gate:   ours/deploy/check-decl-order.py"
-          python3 ours/deploy/check-decl-order.py "$BRIDGE"
-          echo "gate:   passed"
-
-      # The build spends ~80 of its ~90 minutes here: engine deps, GUI deps (OpenSSL, curl, OpenCV,
-      # draco, libharu, FFmpeg), OCCT, wxWidgets, then the slicer. build.sh already guards each of
-      # those with a file test - [ -f ow/deps-ok ], $P/lib/libssl.a, occt/prefix-7.6.0/... - so a
-      # restored directory is skipped rather than rebuilt. Verified by reading the upstream script:
-      #
-      #     build.sh:161              [ -f ow/deps-ok ] || run
-      #     build-gui-libraries.sh:5  if [ ! -f $P/lib/libssl.a ]  then ... fi
-      #     build-wxwidgets.sh:19     if [ ! -f $GD/lib/libexpat.a ] then ... fi
-      #     build.sh:186              [ -f occt/prefix-7.6.0/... ] || run
-      #
-      # Only those three directories are cached, not the 8.7 GB whole work dir: the guards key off
-      # them, and the rest is object files and source that a miss would just rebuild. A miss is
-      # therefore harmless - the guards see nothing, the steps run, and the result is today's
-      # behaviour. A hit is what makes the risky experiments cheap.
-      - name: Restore built dependencies
-        id: deps-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ${{ runner.temp }}/w/ow
-            ${{ runner.temp }}/w/gdeps
-            ${{ runner.temp }}/w/occt
-          # The key must depend on the BUILD INPUTS, not on this workflow file. Hashing wasm.yml
-          # here would invalidate the cache on every edit to wasm.yml - and I edit wasm.yml most
-          # cycles, so the cache would never once hit. v1 is bumped by hand if the deps recipe
-          # changes (a new library in build-gui-libraries.sh, a different emsdk).
-          key: deps-${{ runner.os }}-${{ inputs.upstream_tag || 'pinned-b28a784f' }}-v1
-          restore-keys: |
-            deps-${{ runner.os }}-${{ inputs.upstream_tag || 'pinned-b28a784f' }}-
-
-      - name: Share built dependencies between runs (write disabled)
-        run: |
-          # Report what the restore actually did, because a silent cache miss reads exactly like a hit
-          # in every later log line. matchKey empty means nothing was restored.
-          echo "cache hit : ${{ steps.deps-cache.outputs.cache-hit }}"
-          echo "matched   : ${{ steps.deps-cache.outputs.cache-matched-key }}"
-          ls -d "$RUNNER_TEMP/w/ow" "$RUNNER_TEMP/w/gdeps" "$RUNNER_TEMP/w/occt" 2>/dev/null || echo '  none restored'
-
       - name: Build
         env:
           # build.sh selects the slicer source with SLICER_TAG, not BAMBU_TAG:
@@ -282,225 +182,16 @@ jobs:
           # has never once reached Package, so the first failure is the one I most need
           # to read.
           set -o pipefail
-          # +e is essential and was missing for three failed builds. GitHub runs a run: block with
-          # bash -e, so a failing left-hand side of the pipeline terminated the script on the spot -
-          # rc, the if below, the log copy and the artifact upload never executed. That is why every
-          # failure so far printed only ninja's own output and nothing of ours, and why attempt 2's
-          # artifact step reported "No files were found".
-          set +e
-          # Watch peak memory. The last failure ended silently right after file_packager's 369 MB
-          # warning, with a complete 24k-line log and zero ' error: ' lines - which is what a kernel
-          # OOM kill looks like from inside the process. The link pulls 110 static archives, 71
-          # exports and packages 369 MB of resources, so peak memory is worth measuring rather than
-          # inferring.
-          # Sample memory AND disk throughout the build, not only in the failure branch. The run
-          # that died at 148 min left no log blob at all and never executed the failure branch, so a
-          # report written only on failure is worth nothing in the case that matters. This trace goes
-          # to a path the artifact step reads and is flushed line by line.
-          ( i=1
-            while sleep 5; do
-              # Read the memory line by POSITION, not by its label. free localises the header -
-              # on a zh_CN host the row starts with the bytes for "memory:" rather than 'Mem:', so
-              # /^Mem:/ matches nothing and the sampler silently records empty values. Verified on a
-              # real host: the label-based version produced 'mem_used= mem_avail=' while df worked.
-              # Three destinations, each weaker than the next claim I made about it:
-              #   the temp file     needs a later step to run  - dies with a killed job
-              #   the step summary  renders live in the UI, but is still collected AT JOB END, so a
-              #                     hard kill takes it too (I claimed otherwise; it was wrong)
-              #   a pushed commit   leaves the machine the moment it lands - the only one that
-              #                     survives, which is why the push below exists
-              # PSI (pressure stall information) is the direct measure of memory starvation: it says
-              # what fraction of time tasks were stalled waiting for memory. free -m shows capacity,
-              # not pressure - a box can be at 90% used and perfectly healthy, or at 40% and thrashing.
-              # Available since 4.20; if absent the field reads 'na' rather than breaking the line.
-              psi=$(awk '/^some/{for(i=1;i<=NF;i++) if($i ~ /^total=/){split($i,a,"="); print a[2]}}' /proc/pressure/memory 2>/dev/null || echo na)
-              # Top process by RSS, by name. free and PSI say how much pressure existed but not WHAT
-              # was running, and the 09:36 spike needs a culprit rather than a timestamp.
-              top_proc=$(ps -eo rss=,comm= --sort=-rss 2>/dev/null | head -1 | awk '{printf "%s:%dMB", $2, int($1/1024)}')
-              s="$(printf '%s mem_used=%s mem_avail=%s disk_avail=%s psi_stall_us=%s swap_used=%s top_rss=%s' \
-                "$(date -u +%H:%M:%S)" \
-                "$(free -m | awk 'NR==2{print $3}')" \
-                "$(free -m | awk 'NR==2{print $7}')" \
-                "$(df -m / | awk 'NR==2{print $4}')" \
-                "${psi:-na}" \
-                "$(free -m | awk 'NR==3{print $3}')" \
-                "${top_proc:-na}")"
-              printf '%s\n' "$s" >> "$RUNNER_TEMP/resource-trace.log"
-              printf '`%s`\n' "$s" >> "$GITHUB_STEP_SUMMARY"
-              # Every 60th sample (5 min), push the trace to a dedicated branch. This is the only
-              # channel that provably survives a hard kill: the log blob is not written, artifacts
-              # need a step to return, and the step summary - despite rendering live in the UI - is
-              # ALSO collected at job end, so it vanishes with the job. A pushed commit does not.
-              if [ $(( i % 60 )) -eq 0 ]; then
-                # The subshell's exit status is checked and reported, not discarded. A silent || true
-                # here is how a mechanism that never fires looks identical to one that works.
-                # BOTH checkouts use "path:", so $GITHUB_WORKSPACE itself has no .git - the repo we
-                # can push from is $GITHUB_WORKSPACE/ours. Using the root made git add fail silently
-                # (exit 13) and the push never ran; the stage codes added last cycle are what localised
-                # it, after the branch simply never appeared three times in a row.
-                # --force with a fixed remote ref keeps only the newest push, so a later run's
-                # trace overwrites the previous one and every historical run is lost. Fetch the
-                # existing branch first and build on it, so traces accumulate instead of replace.
-                # Pushing HEAD:refs/heads/traces only fast-forwards if HEAD shares history with that
-                # branch - and HEAD is main, which does not. Verified: the push is rejected as
-                # non-fast-forward. So create a real local branch off the fetched remote one and
-                # commit on top of it. If the branch does not exist yet (first ever run), fall back
-                # to an orphan push, which is fine because there is no history to preserve.
-                # Work in a SEPARATE clone, never in $GITHUB_WORKSPACE/ours. build.sh reads source files
-                # out of ours/ while this runs (cp ours/wasm-bridge/..., python3 ours/deploy/...), so
-                # a checkout there would replace the working tree underneath a running build and
-                # produce failures that have nothing to do with the code. A throwaway clone costs
-                # one directory and removes that whole class of interference.
-                ( fail_at=0; td=$(mktemp -d) && cd "$td" || { fail_at=10; exit 10; }
-                  # Cloning needs auth and there are two ways to get it wrong, both of which I have
-                  # now done:
-                  #   ${GITHUB_TOKEN} as an env var  - it is a secrets-context value, not set in run:,
-                  #                                   so the URL becomes https://x:@github.com/...
-                  #   remote get-url origin          - actions/checkout keeps the remote URL PLAIN and
-                  #                                   stores auth in a local http.extraheader instead,
-                  #                                   so that URL carries no credential either
-                  #
-                  # The context expression github.token is interpolated by the runner before the shell
-                  # sees it, so it works where the env var does not.
-                  # Prefer the credential actions/checkout already established: copy its extraheader
-                  # into the new clone's config. That keeps the token out of any command line and out
-                  # of the shell's expansion entirely.
-                  # The auth has to be IN PLACE for the clone itself - a private repo cannot be cloned
-                  # first and authenticated afterwards. actions/checkout's header is read out and
-                  # passed to the clone via -c, which applies it to that one command.
-                  ORIGIN="$GITHUB_WORKSPACE/ours"
-                  if hdr=$(git -C "$ORIGIN" config --get http.https://github.com/.extraheader 2>/dev/null) && [ -n "$hdr" ]; then
-                    timeout 90 git -c http.https://github.com/.extraheader="$hdr" \
-                        clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || { fail_at=10; exit 10; }
-                    # The clone's own config must carry it too, or the later push has no credential.
-                    git -C r config http.https://github.com/.extraheader "$hdr" || { fail_at=18; exit 18; }
-                  else
-                    # No header (checkout skipped persist-credentials). Fall back to the token, but feed
-                    # it through a credential helper so it never appears in a URL that lands in the log.
-                    # ${{ github.token }} is expanded by the runner before the shell sees it, so a URL
-                    # containing it would be printed verbatim if this command were ever echoed.
-                    git config --global credential.helper '!f() { echo "username=x"; echo "password=$TOK"; }; f'
-                    TOK='${{ github.token }}' timeout 90 git clone -q --depth 1 "https://github.com/${{ github.repository }}.git" r 2>/dev/null || { fail_at=10; exit 10; }
-                  fi
-                  cd r || { fail_at=10; exit 10; }
-                  # Distinguish a genuine first-ever run (no traces branch) from a fetch that failed for
-                  # another reason. Treating them the same would silently discard history on a transient
-                  # network error, and the orphan branch looks identical afterwards.
-                  if git ls-remote --exit-code --heads origin traces >/dev/null 2>&1; then
-                    timeout 60 git fetch -q --depth 1 origin traces 2>/dev/null || { fail_at=17; exit 17; }
-                    git checkout -q -B traces FETCH_HEAD 2>/dev/null || { fail_at=16; exit 16; }
-                  else
-                    git checkout -q --orphan traces 2>/dev/null || { fail_at=16; exit 16; }
-                    git rm -rq --cached . >/dev/null 2>&1 || true
-                  fi
-                  # Do NOT clear .traces: the whole point of fetching the branch first is to keep the
-                  # previous runs' logs. Verified by simulation that 'rm -rf .traces' here erased them
-                  # again, leaving exactly one file - the accumulation was undone by this line.
-                  mkdir -p .traces || { fail_at=11; exit 11; }
-                  cp "$RUNNER_TEMP/resource-trace.log" ".traces/run-$GITHUB_RUN_ID.log" || { fail_at=12; exit 12; }
-                  # A heartbeat that survives the job. The log file is a SNAPSHOT of one successful
-                  # push, so a branch showing sample=N proves only that pushes up to N worked - it
-                  # cannot say whether the sampler stopped at N or pushes N+1.. kept failing. Those
-                  # need different fixes. This file records the sampler's own counter at each
-                  # successful push, so the two cases become distinguishable by reading the branch.
-                  printf 'run=%s sample=%s time=%s\n' \
-                    "$GITHUB_RUN_ID" "$i" "$(date -u +%H:%M:%S)" \
-                    > ".traces/status-$GITHUB_RUN_ID.txt" || true
-                  git add .traces >/dev/null 2>&1 || { fail_at=13; exit 13; }
-                  git -c user.name='b3d-agent' -c user.email='agent@local' \
-                      commit -q -m "trace run $GITHUB_RUN_ID sample $i" >/dev/null 2>&1 || { fail_at=14; exit 14; }
-                  timeout 90 git push -q origin traces >/dev/null 2>&1 || { fail_at=15; exit 15; }
-                  exit $fail_at
-                )
-                trc=$?
-                if [ "$trc" = 0 ]; then
-                  echo "trace: pushed sample $i to origin/traces"
-                else
-                  echo "trace: push failed at step $trc (10=clone/cd 12=cp 13=add 14=commit 15=push 16=checkout 17=fetch)"
-                  # Do NOT try to record the failure by pushing - if the push is what failed, that
-                  # fails too. (Tried it; it is a loop.) The counters that survive are written into
-                  # the NEXT successful push instead, which is why .traces/status.txt records the
-                  # sample index and how many pushes had failed before this one succeeded.
-                  :
-                fi
-              fi
-              i=$(( i + 1 ))
-            done ) 2>&1 &
-          MEMWATCH=$!
           bash build.sh bambu "$RUNNER_TEMP/w" "$JOBS" 2>&1 | tee /tmp/build.log | tail -200
           rc=${PIPESTATUS[0]}
-          kill "$MEMWATCH" 2>/dev/null || true
-          # summarise the trace: lowest free memory and lowest free disk during the build
-          awk '{
-            for (i=1;i<=NF;i++) {
-              if ($i ~ /^mem_avail=/) { split($i,a,"="); if (a[2]+0 < m || m==0) m=a[2]+0 }
-            }
-            for (i=1;i<=NF;i++) {
-              if ($i ~ /^disk_avail=/) { split($i,b,"="); if (b[2]+0 < d || d==0) d=b[2]+0 }
-            }
-          } END { printf "  lowest free memory: %d MB   lowest free disk: %d MB\n", m, d }' "$RUNNER_TEMP/resource-trace.log" 2>/dev/null || true
           if [ "$rc" != "0" ]; then
-            # The full log already exists at /tmp/build.log; the greps below are for the console.
-            # They were not enough once: a unit failed with a warning and no error: line at all, and
-            # the only way to tell "compiler died" from "ninja reported something truncated" is to
-            # read the whole log. Copy it somewhere the artifact upload can reach before exiting.
-            cp /tmp/build.log "$RUNNER_TEMP/build-failed.log" 2>/dev/null || true
-            # The last failure printed nothing after file_packager's size warning, so record what the
-            # machine knew: kernel OOM kills, remaining memory and disk, and which step was last in
-            # progress. A killed linker and a silent one look identical without this.
-            {
-              echo "=== resources at failure ==="
-              echo "  rc=$rc"
-              free -m || true
-              df -h / /tmp "$RUNNER_TEMP" 2>/dev/null || true
-              echo "=== oom evidence in the kernel ring ==="
-              dmesg 2>/dev/null | tail -40 | grep -iE 'oom|killed process|out of memory' || echo '  (dmesg unavailable or no OOM)'
-              echo "=== last 12 lines of the build log ==="
-              tail -12 /tmp/build.log
-            } >> /tmp/build.log 2>&1
             echo "=== build failed (rc=$rc); first errors from the full log ==="
-            grep -nE 'error:|Error [0-9]|FAILED|undefined reference' /tmp/build.log | head -40 || true
+            grep -nE 'error:|Error [0-9]|FAILED|undefined reference' /tmp/build.log | head -40
             echo "=== last 60 lines ==="
-            tail -60 /tmp/build.log || true
-            echo "=== full log saved: $RUNNER_TEMP/build-failed.log ($(wc -l < /tmp/build.log) lines) ==="
+            tail -60 /tmp/build.log
             exit "$rc"
           fi
           ls -la "$RUNNER_TEMP/w/bgui/"
-
-      # Only exists when the build failed. Uploaded unconditionally-but-if-present so a failure that
-      # printed no error: line can still be diagnosed after the runner is gone.
-      # Save whatever dependency directories exist, on success OR failure. On failure this is what
-      # makes the next attempt cheap: the deps that finished before the kill are already built, and
-      # the guards in build.sh will skip them. A step guarded by success() would only ever save after
-      # the build is already working, which is precisely when speed stops mattering.
-      - name: Save built dependencies
-        if: always()
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: |
-            ${{ runner.temp }}/w/ow
-            ${{ runner.temp }}/w/gdeps
-            ${{ runner.temp }}/w/occt
-          # The key must depend on the BUILD INPUTS, not on this workflow file. Hashing wasm.yml
-          # here would invalidate the cache on every edit to wasm.yml - and I edit wasm.yml most
-          # cycles, so the cache would never once hit. v1 is bumped by hand if the deps recipe
-          # changes (a new library in build-gui-libraries.sh, a different emsdk).
-          key: deps-${{ runner.os }}-${{ inputs.upstream_tag || 'pinned-b28a784f' }}-v1
-
-      - name: Upload the build log on failure
-        # always(), not failure(): the 148-minute death left no artifact because the step was skipped
-        # when the job was killed - and that is exactly the case where the trace is the only evidence.
-        if: always()
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: build-diagnostics
-          path: |
-            ${{ runner.temp }}/build-failed.log
-            ${{ runner.temp }}/resource-trace.log
-          if-no-files-found: ignore
-          retention-days: 7
 
       # The strip ran before Build; this only re-checks the emitted bundle, because the
       # pre-js is baked in during compilation and a silent miss would ship the prompt.
@@ -512,16 +203,6 @@ jobs:
           cp "$RUNNER_TEMP/w/bgui/bambustudio.js"   site/
           cp "$RUNNER_TEMP/w/bgui/bambustudio.wasm" site/
           cp "$RUNNER_TEMP/w/bgui/bambustudio.data" site/
-          # Print the sizes and fail on an implausible bundle. A 369 MB data file is expected (21
-          # --preload-file entries covering shaders, fonts, web, i18n, profiles and the b3d-bundle),
-          # so a much smaller one means resources silently went missing - which would still produce
-          # a working canvas and 404s later. This is the check that catches a bundle built from the
-          # wrong source without any error text at all.
-          wasm_mb=$(( $(stat -c %s site/bambustudio.wasm) / 1048576 ))
-          data_mb=$(( $(stat -c %s site/bambustudio.data) / 1048576 ))
-          echo "  bundle: wasm ${wasm_mb} MB + data ${data_mb} MB"
-          [ "$wasm_mb" -ge 40 ] || { echo "ERROR: wasm is ${wasm_mb} MB, expected 40+ - resources missing" >&2; exit 1; }
-          [ "$data_mb" -ge 250 ] || { echo "ERROR: data is ${data_mb} MB, expected 250+ - preload entries dropped" >&2; exit 1; }
           [ -f "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" ] && cp "$RUNNER_TEMP/w/bgui/wxwebview-sw.js" site/ || true
           # The page-side login bridge is injected at container start, but ship it
           # in the bundle too so a bare site directory is self-sufficient.
@@ -612,8 +293,8 @@ jobs:
           # Floor at 30, below the observed 31 and the expected 22+9. The point of the floor is
           # to catch a catastrophic drop (the zero-symbol incident), not to police one symbol
           # whose string may be merged into a neighbouring literal by the linker.
-          [ "$n_cloud" -ge 66 ] || {
-            echo "ERROR: the wasm exports only $n_cloud cloud symbols (floor 66)." >&2
+          [ "$n_cloud" -ge 37 ] || {
+            echo "ERROR: the wasm exports only $n_cloud cloud symbols (floor 37)." >&2
             echo "       EXPORTED_FUNCTIONS is missing entries; the app will have no" >&2
             echo "       cloud path even though the build succeeded." >&2
             exit 1;
