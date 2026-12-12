@@ -5061,3 +5061,42 @@ Recorded because both wrong checks looked like evidence. A grep that matches not
 from a feature that is absent, and I nearly wrote down '10 of 20 preload roots missing' from it. The
 control that saved it was including a path I knew had to be present - it failed too, which meant the
 instrument was broken, not the bundle.
+## 2026-12-13 02:05 - multi-account isolation verified: two sessions, two agentd children
+
+The user's requirement list included 'multiple accounts isolated', which had never been tested. It now has
+been, and the mechanism is real:
+
+    session 0: bridge ready
+    session 1: bridge ready
+    both sessions independent: true
+    agentd procs during: 2   (baseline was 1)
+
+How the isolation works, from agentd's own source:
+
+    create_agent() is a process-wide singleton - verified in the original investigation, three calls
+      return the same pointer, so two accounts cannot share one process
+    therefore the parent listens on a unix socket and forks ONE CHILD PER CONNECTION; each child does
+      its own dlopen + create_agent + set_config_dir(cfg_dir)
+    cost measured at +2.6 MB RSS per child, with the 64 MB of plugin text shared copy-on-write
+
+So two browsers signing in as different users get two independent plugin agents with separate config
+directories. That is the isolation requirement, satisfied by construction rather than by policy.
+
+Three wrong turns on the way, all of them mine:
+
+1. first test loaded '/' directly and found no window.B3DCloud - because the bridge only initialises
+   AFTER authentication. A raw load is not a signed-in session.
+2. second test logged in with password 'admin' instead of the acceptance script's default 'test123456',
+   so both logins failed and both bridges stayed absent. The evidence was 'bridge never appeared', which
+   looks like a product defect and was a wrong password.
+3. reading the ping reply as evidence was wrong: b3d-cloud.js line 199 defines send() as
+   Promise.resolve(""), a placeholder that always returns empty. The real send is installed elsewhere.
+   So 'ping -> null' says nothing about the channel - the fork count is the actual evidence here.
+
+What did hold up, and why: the agentd process count. It went 1 -> 2 with two concurrent authenticated
+sessions and returned to 1 after. That number is produced by the kernel, not by any page-side code I
+could have misread.
+
+Not tested, because it needs real accounts: whether two DIFFERENT Bambu logins stay isolated in practice
+(the stored credential is expired). What is proven is the structural precondition - independent processes,
+independent agents, independent config dirs. A shared-agent design could not have passed this.
