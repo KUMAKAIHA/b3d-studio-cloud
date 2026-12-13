@@ -5490,3 +5490,57 @@ healthz     200，65 符号
 ```
 
 回收 1.4G。提交 `3eca9e7`。回滚测试后跑真实浏览器验收：**ALL PASS**（37 canvas、0 失败请求、cloud round trip accepted）。
+## 2026-12-14 02:10 - 211 已完成升级并通过远程验收
+
+用户批准后执行。过程中的关键事实：
+
+### 部署
+
+- 211 出不了外网到 release CDN（`github.com` 首页 200，但 release 资产 URL 30s 超时 code=000）；202 同一 URL 6.8s 拿到 262MB。
+- 解法：工作站下载后 scp 上传到 211，部署脚本新增 `B3D_RELEASE_TARBALL` 使用预置包。md5 `a4b4552b05eb32704a9f0eadd074b6b4` 两端一致。
+- 落地路径 `/var/lib/docker/volumes/5619.../_data`（volume，非 `/opt/b3d/www` 这个陈旧副本）。
+
+### 第一次验收失败
+
+```
+PASS canvas count = 37          ← GUI 正常
+FAIL http >= 400 = 4            ← 4 张首页图 429 限流，无关
+FAIL cloud round trip = empty
+FAIL plugin API reachable = (空)
+```
+
+根因：**bundle 换了，但容器内 agentd 还是 12-07 的老版本**（250,304 字节，`event_probe` 0 次、`studio_info_url` 0 次）。新 bundle 发这些命令，老 agentd 不认识。
+
+### 修复
+
+211 的 agentd 是镜像内置（无 bind mount），但 `/usr/local/bin` 可写、`g++` 在、include 树在，因此容器内重编译：
+
+```
+g++ -std=c++17 -O2 -DB3D_CLIENT_VERSION='"02.09.02.62"' \
+  -I /opt/b3d/build/agentd/src -I /opt/b3d/build/agentd/third_party_root \
+  -o /tmp/b3d-agentd.next /tmp/agentd-src.cpp -ldl -lpthread
+```
+
+产物 310,336 字节（与 202 一致），`event_probe` 0→1。用 `mv` 覆盖（`cp` 原地写会 ETXTBSY，进程钉住 inode），重启容器。
+
+### 最终验收（从 202 远程测 211，非环回）
+
+```
+PASS authenticated = /admin
+PASS canvas count = 37
+PASS app shell painted = 37 canvas / 9 frames
+PASS login bridge loaded = b3d-login-bridge.js,home-folder-sync.js,bambustudio.js
+PASS helper-downloads in DOM = 0
+PASS failed requests = 0
+PASS http >= 400 = 0
+PASS page errors = 0
+PASS cloud round trip = probe-accepted
+PASS plugin API reachable = https://api.bambulab.cn/v1/iot-service/api/slicer/resource
+=== ALL PASS ===
+```
+
+### 教训
+
+1. **验收要在远程客户端跑**（用户指出）。在主机上用 `127.0.0.1` 是环回自测，比远程测试弱。202→211:8140 直连可用。
+2. **bundle 与 agentd 是两个独立 artefact**。换 bundle 只更新浏览器侧；agentd 在镜像里，需要单独处理。判据：`docker exec <c> strings /usr/local/bin/b3d-agentd | grep -c event_probe`，0 表示版本落后。
+3. 记录于 `deploy/AGENTD-VERSION-SKEW.md`（提交 46a7e90）。
