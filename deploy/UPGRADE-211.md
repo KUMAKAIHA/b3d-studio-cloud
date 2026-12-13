@@ -4,19 +4,34 @@ Everything below was exercised on the test host (202). Each step exists because 
 
 ## Where to run this from
 
-From the workstation that has the repository checkout - the deploy scripts live in `deploy/` of the repo,
-not on the hosts. Verified on 202: `/opt/b3d` holds only `adm`, `agsrc`, `pw`, `shots`, `verify`, so
-`bash deploy/deploy-bundle.sh` there fails with 'no such file'. The scripts reach the hosts over ssh and do
-their work remotely, which is why they work from anywhere with the key and the checkout.
+From the workstation that has the repository checkout - the drivers live in `deploy/` of the repo, not on
+the hosts. Verified on 202: `/opt/b3d` holds only `adm`, `agsrc`, `pw`, `shots`, `verify`.
+
+**Use the `.mjs` drivers, not the `.sh` scripts.** Checked on this workstation: no `sh`, no Git bash, no
+wsl - so `bash deploy/deploy-bundle.sh` fails with 'command not found'. The test host has bash but cannot
+ssh to the production host (no key in `/root/.ssh`). The workstation is the only place both hosts are
+reachable, and it has node + OpenSSH. The shell scripts remain the reference implementation and are
+equivalent step for step; the node drivers exist because the shell cannot run here.
+
+    node deploy/find-served-path.mjs <host> [container]
+    node deploy/deploy-bundle.mjs   <release-tag> <host>
+
+Two paths must be set, and they differ on 202 (`/opt/b3d/adm/www` on the host, `/opt/b3d/www` in the
+container):
+
+    B3D_WWW    where files are written on the host
+    B3D_DEST   where the container reads them
+
+Using B3D_WWW for the in-container check makes the reachability gate fail on a healthy host.
 
 Only `deploy/pw/accept-web.mjs` has to exist ON the host (it is uploaded to /opt/b3d/pw before use).
 ## Preconditions, in order
 
     # 1. is this container compose-managed? (exit 1 = it is not, which is expected here)
-    bash deploy/check-target-provenance.sh 192.168.100.211
+    bash deploy/check-target-provenance.sh 192.168.100.211   # run from a host with bash, or read-only checks below
 
     # 2. what path does the container ACTUALLY read?
-    served=$(bash deploy/find-served-path.sh 192.168.100.211 | sed -n 's/^  SERVED_PATH=//p')
+    served=$(node deploy/find-served-path.mjs 192.168.100.211 | sed -n 's/^  SERVED_PATH=//p')
     echo "$served"
 
 Step 2 is not optional. 211's container mounts a docker VOLUME at /opt/b3d/www, and the host directory of
@@ -35,7 +50,7 @@ On 211 the answer is:
     export B3D_PORT=8140                    # 211 publishes 8140:8100, NOT 202's 8098
     export B3D_SSH_KEY=<path to key>
 
-    bash deploy/deploy-bundle.sh <release-tag> 192.168.100.211
+    B3D_DEST=/opt/b3d/www node deploy/deploy-bundle.mjs <release-tag> 192.168.100.211
 
 The script now refuses to run when writes to B3D_WWW do not reach the container (step 0, exit 3), so a
 wrong path fails loudly instead of producing a false success.
