@@ -5323,3 +5323,47 @@ Two smaller corrections from building it, both about paths and quoting rather th
     the command     building an ssh invocation in a variable and then appending arguments re-splits it;
                     the remote docker inspect silently received nothing. Replaced with a small run()
                     function that quotes the key once.
+## 2026-12-13 18:15 - the rollback was dead code; found and fixed, then proved with distinguishable bundles
+
+Third attempt at testing the rollback path, and the first that actually proved anything. The sequence
+matters because the first two looked like tests and could not discriminate.
+
+Attempt 1 (last cycle's script, bad tag): stage failed before the swap, so no rollback was involved - it
+tested a different branch. Left 706 MB behind, which is how the cleanup bug was found.
+
+Attempt 2 (this cycle, dead port, a0ee865 -> a0ee865): health failed six times, the script exited 0, and
+nothing rolled back. But the old and new bundles had the SAME md5, so even a successful rollback would
+have been invisible. That is a test that cannot fail.
+
+Attempt 3 (dc7d28a6 deployed over dfa76111, dead port): the discriminator is that the two bundles differ.
+First run still exited 0 with no rollback, which forced the real question.
+
+What was wrong, and it is the same family as two earlier bugs in this project:
+
+    [ "$code" = "200" ] && { ok=1; break; }
+
+as the last command of the loop body. When the test fails, that leaves the failed test's status as the
+body's exit status. On the FINAL iteration, set -e terminates the script there - before the code after the
+loop, so the rollback branch was unreachable. Every run reported success because the script never survived
+to disagree.
+
+Isolating it took three tries too, which is the instructive part: plain reproductions all survived, and the
+first two 'isolations' concluded the construct was fine. It only reproduces when the failing test is on the
+last iteration AND the call is real enough to return a non-zero status. Replacing it with if/then fixed it:
+
+    if [ "$code" = "200" ]; then ok=1; break; fi
+
+Then the discriminating test, which is the first one whose result could distinguish the outcomes:
+
+    before   www md5 dfa76111   (a0ee865)
+    deploy   dc7d28a6           (f71a235), port pointed at a closed 9999
+    health   six failures, then 'HEALTH FAILED - rolling back'
+    after    www md5 dfa76111   <- restored
+             www.failed md5 dc7d28a6   <- rejected bundle kept for inspection
+
+Both halves verified: the good bundle is live again, and the bad one was preserved rather than deleted.
+
+A caveat on my own sampling: immediately after the rollback I read healthz as 000 and nearly wrote that
+the rollback left the service down. A direct read a moment later returned 200 on the external port; 000
+was the container still restarting when I asked. The port in the script is the external one (8098 here),
+while 8100 inside the container is TLS-only, which is why probing 8100 from the host also fails.

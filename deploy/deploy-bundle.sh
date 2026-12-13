@@ -73,7 +73,10 @@ for i in 1 2 3 4 5 6; do
   sleep 5
   code=$(SSH "curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:$PORT/healthz" || true)
   echo "  healthz=$code (attempt $i)"
-  [ "$code" = "200" ] && { ok=1; break; }
+  # if/then, not "[ ] && { }": under set -e the && form leaves the failed test as the
+  # loop body status, which terminates the script on the LAST iteration and skips the
+  # rollback below. Reproduced with the real ssh call; silent when it happens.
+  if [ "$code" = "200" ]; then ok=1; break; fi
 done
 
 if [ "$ok" != "1" ]; then
