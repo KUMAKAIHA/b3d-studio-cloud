@@ -5170,3 +5170,37 @@ measured this time and I should not claim it.
 Also worth noting for accuracy: the agentd count read 1 during this run because sampling happened at
 t+14s, by which point the children had already exited - their lifetime is only a few seconds. The 1 -> 3
 -> 1 shape from the previous cycle was measured by sampling every 2 s and stands.
+## 2026-12-13 14:35 - the memory question closed: it plateaus, it does not leak
+
+Last cycle left this open on purpose - container memory was 144 MiB thirty minutes after two sessions
+closed, against a 102.8 MiB baseline, and I refused to call bounded growth 'no leak' without evidence.
+Tested properly this time by repeating the load and watching the increments:
+
+    start      146.1 MiB
+    round 1    168.2 MiB     +22.1
+    round 2    171.2 MiB      +3.0
+    round 3    171.0 MiB      -0.2
+    agentd     1 process throughout
+
+The increments decay to zero. A leak would add roughly the same amount per round; this adds 22, then 3,
+then nothing. That is the allocator holding arenas rather than the process losing track of memory - glibc
+does not return freed pages to the OS, so the high-water mark stays and then stops moving.
+
+Which means the honest summary of requirement 4 is now complete:
+
+    at rest                     102.8 MiB (0.66% of a 15.62 GiB host)
+    under two concurrent users  ~146-171 MiB
+    floor after repeated load   171 MiB, stable
+    leak                       none detected across three rounds of 2-session load
+
+171 MiB as the persistent high-water mark is still small enough that the requirement is met, but it is not
+102.8 and never will be again without a container restart - that is the cost of having served sessions,
+not a defect.
+
+Recording the method because it is the reusable part: a single before/after reading cannot tell a leak from
+retention, and I nearly wrote down whichever one I happened to expect. Repeating the load three times and
+looking at whether the delta decays is the cheap discriminator.
+
+One measurement caveat: agentd read 1 process during every sample because the children live only a few
+seconds and the sampling was coarse. The 1 -> 3 -> 1 fork evidence from the earlier cycle used 2-second
+sampling and stands.
