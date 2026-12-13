@@ -5283,3 +5283,43 @@ The drift itself is worth recording as a fact about this deployment rather than 
 That matters for the pending 211 upgrade: the bundle swap there is understood, but the same question -
 is the container reproducible from the repo, or only from a hand-built local image - has not been
 answered for 211, and I should answer it before touching that host rather than during.
+## 2026-12-13 16:40 - the pre-upgrade question answered, and a gate built to answer it every time
+
+Last cycle left this blocking question: is the production container reproducible from the repo, or only
+from a hand-built local image? Answered, read-only, on both hosts:
+
+    211  b3d-cloud      image b3d-cloud-new          sha256:606b5a5153e1  compose label: (none)
+                         ports 8140:8100 only
+    202  b3d-adm        image b3d-admin-test         sha256:2ac0c3b60073  compose label: (none)
+                         ports 8098:8100
+
+Neither container carries a compose project label, so neither was created by compose. On 211 that has a
+concrete consequence: compose declares container_name b3d-cloud and ports 8140:8100 + 8141:8101, while the
+live container publishes only 8140:8100. `docker compose up -d` therefore would not update the running
+container - it would try to create a second one with the same name and an already-bound port. On a
+production host whose bundle exists in one copy, that is the wrong tool for an upgrade.
+
+So the upgrade path for 211 is explicitly: back up the volume, replace its contents, restart the existing
+container. Never compose.
+
+Package as a reusable gate rather than a note: deploy/check-target-provenance.sh, read-only, exits 1 with
+an explicit verdict when the container is not compose-managed and 2 when it cannot read the container at
+all. Verified on three inputs:
+
+    211  -> NOT compose-managed, names the image, sha, missing label, bound port, exit 1
+    202  -> same verdict for b3d-adm, exit 1
+    nonexistent container -> 'NO VERDICT GIVEN', exit 2
+
+That third case is the one I had to add after catching the script doing something worse: an earlier version
+printed 'VERDICT: NOT compose-managed' while BOTH its inputs were empty strings. An empty read is
+indistinguishable from an unrecognised container, and it would have told an operator to use a workaround
+for a container it had never actually looked at. A gate must refuse to judge when its inputs are missing.
+
+Two smaller corrections from building it, both about paths and quoting rather than logic:
+
+    the key path    a default of ./.secrets/forxshell only works from one directory. ssh then falls back
+                    to other keys and the commands still run - so the failure is an empty read, not an
+                    error. Now resolved from the script's own location.
+    the command     building an ssh invocation in a variable and then appending arguments re-splits it;
+                    the remote docker inspect silently received nothing. Replaced with a small run()
+                    function that quotes the key once.
