@@ -14,18 +14,23 @@
 #   4. verify health + served symbols; on failure swap the backup back and restart
 #
 # Usage: bash deploy/deploy-bundle.sh <release-tag> [host]
-# Env:   B3D_CONTAINER  default b3d-cloud
-#        B3D_WWW        default /opt/b3d/www
-#        B3D_PORT       default 8140
-#        B3D_SSH_KEY    default resolved next to this script
+# Env:   B3D_CONTAINER default b3d-cloud | B3D_WWW default /opt/b3d/www
+#        B3D_PORT default 8140 | B3D_SSH_KEY default resolved next to this script
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 WS=$(cd "$REPO/.." && pwd)
-# The ssh binary here is native Windows: it does not resolve MSYS /c/... paths, warns that
-# the identity file is inaccessible, and silently falls back to another key. Convert first.
-to_win() { case "$1" in /[a-zA-Z]/*) printf "%s:/%s\n" "$(printf %s "$1" | cut -c2 | tr a-z A-Z)" "$(printf %s "$1" | cut -c4-)" ;; *) printf %s "$1" ;; esac; }
+
+# The ssh binary here is native Windows: it does not resolve MSYS /c/... paths, warns that the
+# identity file is inaccessible, and then falls back to another key. The connection still works,
+# which makes the wrong key invisible. Convert before passing it.
+to_win() {
+  case "$1" in
+    /[a-zA-Z]/*) printf '%s:/%s\n' "$(printf '%s' "$1" | cut -c2 | tr 'a-z' 'A-Z')" "$(printf '%s' "$1" | cut -c4-)" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
 KEY=${B3D_SSH_KEY:-$(to_win "$WS/.secrets/forxshell")}
 TAG=${1:?usage: deploy-bundle.sh <release-tag> [host]}
 HOST=${2:-192.168.100.211}
@@ -37,6 +42,19 @@ PORT=${B3D_PORT:-8140}
 
 SSH() { ssh -i "$KEY" -p 22022 -o BatchMode=yes -o StrictHostKeyChecking=no "root@$HOST" "$@"; }
 
+# The backup lives on the REMOTE host. A local rm -rf against /opt/b3d/... succeeds and removes
+# nothing, which is how 700 MB survived every failed attempt - so cleanup has to go through SSH.
+# SWAPPED is set only once the live tree has been replaced; from then the backup is the rollback
+# path and must be kept.
+cleanup() {
+  rc=$?
+  if [ -z "${SWAPPED:-}" ]; then
+    SSH "rm -rf '$WWW.pre-$TAG'" >/dev/null 2>&1 || true
+  fi
+  exit $rc
+}
+trap cleanup EXIT
+
 echo "== target: $HOST  container=$C  www=$WWW  port=$PORT  tag=$TAG"
 
 echo "== 1. back up the live bundle =="
@@ -45,6 +63,7 @@ SSH "set -e; [ -d '$WWW' ] || { echo '  no live bundle at $WWW'; exit 1; }; rm -
 echo "== 2. stage and verify, before touching the live tree =="
 SSH "set -e; rm -rf /tmp/stage-$TAG; mkdir -p /tmp/stage-$TAG; cd /tmp/stage-$TAG; curl -sL -o s.tgz 'https://github.com/KUMAKAIHA/b3d-studio-cloud/releases/download/$TAG/site.tar.gz'; tar xzf s.tgz; rm -f s.tgz; w=\$(stat -c %s bambustudio.wasm); d=\$(stat -c %s bambustudio.data); n=\$(strings bambustudio.wasm | grep -o 'b3d_cloud_[a-z_]*' | sort -u | wc -l); echo \"  wasm=\$w data=\$d cloud_symbols=\$n\"; [ \"\$w\" -ge 40000000 ] || { echo 'ERROR: wasm too small'; exit 1; }; [ \"\$d\" -ge 250000000 ] || { echo 'ERROR: data too small'; exit 1; }; [ \"\$n\" -ge 60 ] || { echo 'ERROR: too few cloud symbols'; exit 1; }"
 
+SWAPPED=1
 echo "== 3. swap and restart =="
 SSH "set -e; rm -rf '$WWW.new' '$WWW.old'; mv /tmp/stage-$TAG '$WWW.new'; mv '$WWW' '$WWW.old'; mv '$WWW.new' '$WWW'; docker restart '$C' >/dev/null; echo '  swapped and restarted'"
 
