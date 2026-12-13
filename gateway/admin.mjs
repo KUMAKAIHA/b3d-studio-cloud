@@ -176,14 +176,27 @@ const server = createServer(async function (req, res) {
     const user = (f.get("user") || "").trim();
     const pass = f.get("pass") || "";
     if (!state.appEnabled) { res.writeHead(302, { location: "/login?locked=1" }); return res.end(); }
-    if (sessions.size >= state.maxSessions) {
-      const rec0 = users.find(function (u) { return u.user === user; });
-      if (!rec0 || !checkPassword(pass, rec0)) { res.writeHead(302, { location: "/login?bad=1" }); return res.end(); }
-      res.writeHead(302, { location: "/login?full=1" }); return res.end();
-    }
+    // A full table used to mean NOBODY could sign in for up to sessionHours (8 h): the handler
+    // validated the password and then still refused, so the login page looked like a wrong-password
+    // error. Ten logins - or ten real users - was enough to lock the deployment, and the only way out
+    // was restarting the container to clear an in-memory Map.
+    //
+    // Evicting the oldest session instead keeps the service usable. The trade-off is explicit: a user
+    // who has been idle longest loses their session when someone new arrives at capacity. That is
+    // strictly better than refusing everyone, and it matches what maxSessions is for - a limit on
+    // concurrent users, not a permanent cap on total logins.
     const rec = users.find(function (u) { return u.user === user; });
     if (!rec || !checkPassword(pass, rec)) { res.writeHead(302, { location: "/login?bad=1" }); return res.end(); }
     if (rec.expires && rec.expires < Date.now()) { res.writeHead(302, { location: "/login?bad=1" }); return res.end(); }
+    // Only after the credentials are known good: evicting first would let anyone with a wrong
+    // password log a real user out, which turns a capacity limit into a denial-of-service tool.
+    if (sessions.size >= state.maxSessions) {
+      const oldest = Array.from(sessions.entries()).sort(function (a, b) { return a[1].created - b[1].created; })[0];
+      if (oldest) {
+        sessions.delete(oldest[0]);
+        console.log("[admin] evicted oldest session for " + oldest[1].user + " to admit " + user);
+      }
+    }
     const t = randomBytes(32).toString("hex");
     sessions.set(t, { user: rec.user, created: Date.now(), seen: Date.now() });
     res.writeHead(302, {
