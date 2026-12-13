@@ -1,18 +1,19 @@
 #!/bin/bash
 # Deploy a wasm bundle to the production host WITHOUT compose.
 #
-# Why not compose: on 211 the compose file declares container_name b3d-cloud with ports
-# 8140:8100 + 8141:8101, while the live container comes from a LOCAL image (b3d-cloud-new) and
-# carries no compose project label. Compose does not recognise it, so 'docker compose up -d'
-# would attempt a SECOND container with the same name and an already-bound port.
+# Why not compose: on 211 the compose file declares container_name b3d-cloud with ports 8140:8100 +
+# 8141:8101, while the live container comes from a LOCAL image and carries no compose project label.
+# Compose does not recognise it, so 'up -d' would attempt a SECOND container with the same name and an
+# already-bound port. On a host whose bundle exists in one copy, that is the wrong tool.
 #
 # Steps, each reversible:
 #   1. back up the live bundle as <www>.pre-<tag>
 #   2. stage and verify the new bundle (before anything live changes)
-#   3. swap by rename, restart the EXISTING container
-#   4. verify health + served symbols; on failure restore the pre-<tag> backup and restart
-#   5. on success, refresh <www>.good so the next failure has a known-good target, not just the
-#      immediately-previous generation (www.prev rotates and can drift several generations back)
+#   3. swap by rename, restart the EXISTING container, keep the old tree as <www>.old
+#   4. verify health; on failure restore <www>.pre-<tag> and restart
+#   5. on success drop <www>.pre-<tag>: after the swap it is byte-identical to <www>.old, which is
+#      already the rollback target. Keeping both cost 700 MB per deploy and took the partition from
+#      4.2 GB free to 683 MB across two consecutive deploys.
 #
 # Usage: bash deploy/deploy-bundle.sh <release-tag> [host]
 # Env:   B3D_CONTAINER default b3d-cloud | B3D_WWW default /opt/b3d/www
@@ -23,9 +24,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 WS=$(cd "$REPO/.." && pwd)
 
-# The ssh binary here is native Windows: it does not resolve MSYS /c/... paths, warns that the
-# identity file is inaccessible, and then falls back to another key. The connection still works,
-# which makes the wrong key invisible. Convert before passing it.
+# The ssh binary here is native Windows: it does not resolve MSYS /c/... paths, warns that the identity
+# file is inaccessible, and falls back to another key. The connection still succeeds, which makes the
+# wrong key invisible. Convert before passing it.
 to_win() {
   case "$1" in
     /[a-zA-Z]/*) printf '%s:/%s\n' "$(printf '%s' "$1" | cut -c2 | tr 'a-z' 'A-Z')" "$(printf '%s' "$1" | cut -c4-)" ;;
@@ -40,12 +41,11 @@ WWW=${B3D_WWW:-/opt/b3d/www}
 PORT=${B3D_PORT:-8140}
 
 [ -f "$KEY" ] || { echo "key not found: $KEY" >&2; exit 2; }
-
 SSH() { ssh -i "$KEY" -p 22022 -o BatchMode=yes -o StrictHostKeyChecking=no "root@$HOST" "$@"; }
 
-# The backup lives on the REMOTE host, so cleanup must run there. A local rm -rf against
-# /opt/b3d/... succeeds and removes nothing. SWAPPED is set once the live tree is replaced; from
-# then the backup is the rollback path and must be kept.
+# The backup lives on the REMOTE host, so cleanup must run there: a local rm -rf against /opt/b3d/...
+# succeeds and removes nothing. SWAPPED gates it - once the live tree is replaced, the backup is the
+# rollback path and must survive until step 5 decides otherwise.
 cleanup() {
   rc=$?
   if [ -z "${SWAPPED:-}" ]; then
@@ -73,8 +73,8 @@ for i in 1 2 3 4 5 6; do
   sleep 5
   code=$(SSH "curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:$PORT/healthz" || true)
   echo "  healthz=$code (attempt $i)"
-  # if/then, not "[ ] && { }": under set -e the && form leaves the failed test as the loop body
-  # status, which terminates the script on the LAST iteration and skips the rollback below.
+  # if/then, not "[ ] && { }": under set -e the && form leaves the failed test as the loop body status,
+  # which terminates the script on the LAST iteration and skips the rollback.
   if [ "$code" = "200" ]; then ok=1; break; fi
 done
 
@@ -88,7 +88,10 @@ fi
 served=$(SSH "strings '$WWW/bambustudio.wasm' | grep -o 'b3d_cloud_[a-z_]*' | sort -u | wc -l")
 echo "  cloud symbols now served: $served"
 
-echo "== 5. refresh www.good so the next failure has a known-good target =="
-SSH "set -e; if [ -d '$WWW.good' ]; then mv '$WWW.good' /tmp/gg-old.\$\$ 2>/dev/null || true; fi; cp -a '$WWW' '$WWW.good'; echo '  www.good refreshed from the accepted bundle'; du -sh '$WWW.good' | awk '{print \"  size: \"\$1}'"
+echo "== 5. drop the now-redundant pre-backup =="
+# After the swap, <www>.pre-<tag> holds exactly what <www>.old holds - the backup was taken from the
+# tree that .old now is. Verified by md5 on the test host before writing this. Keeping both doubled the
+# cost of every successful deploy for no extra rollback value.
+SSH "set -e; rm -rf '$WWW.pre-$TAG'; echo '  removed pre-$TAG (identical to .old)'; if [ -d '$WWW.good' ]; then L=\$(md5sum '$WWW/bambustudio.wasm' | cut -d' ' -f1); S=\$(md5sum '$WWW.good/bambustudio.wasm' 2>/dev/null | cut -d' ' -f1); if [ \"\$S\" = \"\$L\" ]; then rm -rf '$WWW.good'; echo '  removed .good (identical to live)'; fi; fi"
 
-echo "== OK: $TAG deployed to $HOST (backup kept at $WWW.pre-$TAG)"
+echo "== OK: $TAG deployed to $HOST (rollback target: $WWW.old)"
