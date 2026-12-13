@@ -5204,3 +5204,44 @@ looking at whether the delta decays is the cheap discriminator.
 One measurement caveat: agentd read 1 process during every sample because the children live only a few
 seconds and the sampling was coarse. The 1 -> 3 -> 1 fork evidence from the earlier cycle used 2-second
 sampling and stands.
+## 2026-12-13 15:20 - found a self-inflicted lockout: 10 sessions fill the table and login silently stops
+
+Started this cycle trying to close the 'dialog-side 404' gap in the acceptance. Every run I wrote showed
+canvases=0 for 60+ seconds, which looked like a product regression. It was not. Root cause chain, each step
+confirmed rather than guessed:
+
+    the REAL acceptance, run manually:  'after login url = /login?full=1'   FAIL authenticated
+    POST /admin/login                  302 -> /login?full=1, and NO set-cookie
+    GET /admin/api/public (no auth)    {"activeSessions":10,"maxSessions":10,"sessionHours":8}
+    gateway/admin.mjs:182              if (sessions.size >= state.maxSessions) -> /login?full=1
+
+So the login was being refused because the in-memory session table was full: exactly 10 of a permitted
+10. Every failed browser run had been looking at an app that could not sign in, which is why the canvas
+count stayed at zero and why my new resource checks reported 'no bridge'.
+
+Two wrong fixes tried first, both from not reading the source:
+
+    cleaned 12 stale directories under /var/lib/b3d/agents/   no effect - the check uses sessions.size,
+                                                              an in-process Map, not the disk
+    tried alternate credentials                                no effect - the credentials were right; the
+                                                              refusal happens AFTER checkPassword passes
+
+The tell was in the source: when the table is full, the handler re-validates the password and only THEN
+redirects to full=1. A wrong password would have gone to bad=1. Getting full=1 proves the login was
+correct and the capacity was not.
+
+Fix applied and verified:
+
+    docker restart b3d-adm       (only way to clear an in-memory table; sessions.last 8 h per sessionHours)
+    before: activeSessions 10 / 10  ->  login -> /login?full=1
+    after:  activeSessions  0 / 10  ->  login -> /admin, set-cookie present
+    acceptance: ALL PASS, 37 canvas / 9 frames, cloud round trip, plugin reachable
+
+Why this matters beyond this cycle: the session table has no per-user eviction and the reaper only removes
+entries older than 8 hours (admin.mjs:115, every 5 min). Ten logins of the kind the acceptance performs -
+or ten real users - exhaust it for up to eight hours, and the symptom is a login page that looks like a
+wrong password. I hit it by running the acceptance repeatedly. A real deployment with ten concurrent users
+would hit it the same way.
+
+Not fixed in code yet - that is a design decision (raise maxSessions? evict oldest? tie sessions to the
+agent dirs?) and it changes behaviour, so I am recording it rather than quietly bumping a constant.
