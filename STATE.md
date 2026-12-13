@@ -5580,3 +5580,37 @@ src/build-utils/encoding-check.cpp
 **遗留待定：**`/opt/slicers.wasm`、`/opt/slicers-ci`、`/opt/bswasm`、`/opt/b3dcache`、`/opt/b3dsrc`（约 200M，12-06/07 的 slicer 构建尝试，已被 CI 取代，但未证明无引用）。
 
 **最终状态：**202 healthz=200、live md5 `dfa76111`、65 云符号、bundle 仅 1 份、agentd 310336 字节、磁盘 19G 可用。
+## 2026-12-14 04:00 - 打印机问题：真实断点是 401，不是 404
+
+上一轮抓到插件请求 `bind_list`，据此判定“路由不匹配”。本轮给记录器加上**响应状态**后，这个结论被推翻。
+
+**完整捕获（请求与响应按时间配对）：**
+
+```
+REQ  GET /v1/iot-service/api/user/applications/GLOF3813734089-.../status  → 200 OK
+REQ  GET /v1/user-service/my/tasks?limit=5&offset=0&status=0              → 401 Unauthorized
+```
+
+`bind_list` 在这轮**一次都没发出**——插件在它之前那步就因 401 中止了。
+
+**为什么之前的推断看起来成立**：直接探测 API 确实得到 `bind_list → 404`、`bind → 401`，两个事实都真。但探测无法显示**插件先走到哪条、在哪条放弃**。两个真观察（bind_list 是 404 + 插件用 bind_list）组合成一个合理故事，被第三个观察（响应状态）证伪。
+
+**真实故障**：插件持有登录态（`is_login=1`、`user_name` 正常），但**access token 不被 `/v1/user-service/...` 接受**。需要用户身份鉴权的调用全部停在 401，设备列表属于这一类。
+
+## 清理时造成的一次真实故障（已修复）
+
+还原 `/etc/hosts` 用 `sed -i` 失败：`cannot rename /etc/sedSxFHND: Device or resource busy`。原因：容器内 `/etc/hosts` 是绑定挂载，**替换文件模式不可用**，必须原地覆盖。
+
+在故障未排除期间，容器把 `api.bambulab.cn` 解析到 127.0.0.1，**所有 API 调用返回 000**——诊断工具把被测服务弄坏了。
+
+已就地还原并逐项验证：
+
+```
+hosts 重定向 0 条      自签 CA 残留 0      443 监听 0
+/tmp/tls 已删除        api.slicer/resource → 200
+healthz 200            live md5 dfa76111    云符号 65    插件 md5 未变
+```
+
+记录于 `docs/token-401-not-404.md`（提交 fc4e659）。
+
+**下一步**：查 token 为什么被拒（对比插件发出的 `Authorization` 与全新登录后的 token，看是否签名方案过期），而不是继续查路由。记录器需改为能记 header，且**还原必须用原地 `cp`**。
