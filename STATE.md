@@ -5544,3 +5544,39 @@ PASS plugin API reachable = https://api.bambulab.cn/v1/iot-service/api/slicer/re
 1. **验收要在远程客户端跑**（用户指出）。在主机上用 `127.0.0.1` 是环回自测，比远程测试弱。202→211:8140 直连可用。
 2. **bundle 与 agentd 是两个独立 artefact**。换 bundle 只更新浏览器侧；agentd 在镜像里，需要单独处理。判据：`docker exec <c> strings /usr/local/bin/b3d-agentd | grep -c event_probe`，0 表示版本落后。
 3. 记录于 `deploy/AGENTD-VERSION-SKEW.md`（提交 46a7e90）。
+## 2026-12-14 02:30 - 202 清理完成（磁盘 12G → 19G 可用）
+
+用户要求「清理 202 本项目不必要的老旧内容」。先盘点再删，逐项验证归属。
+
+**删除（均给出依据）：**
+
+| 项 | 大小 | 依据 |
+|---|---|---|
+| `www.old` | 706M | md5 与 live 完全相同 |
+| `www.failed` | 706M | 强制失败回滚测试残留 |
+| `/opt/b3d/verify/www` | 706M | 12-07 副本，无容器挂载 |
+| `/tmp/stage-wasm-*` | 706M | 手工测试暂存目录 |
+| `/tmp/site-test.tar.gz` | 250M | 预置包测试用的 tar |
+| `/root/.cache/pip` | 601M | 包缓存 |
+| b3dwork 里 109 个 CMake 目录 | 826M | cmake 可重建 |
+| b3dwork 里 9387 个 `.o`/`.a` | 1.08G | 编译器可重建 |
+| bgui 构建产物 | 1.3G | CI 已在 GitHub 构建 |
+
+**保留：**三个 git 源码树（bambu/owx/eng，HEAD 分别为 23a3375 / 139e4f2a62 / adaee71）、`bgui/gui-patched`（17 个本项目 GUI 补丁）、`emsdk6`、`bswasm-src`、playwright 缓存、其他项目目录（printfarm-saas、lumina-studio）。
+
+**失误并已修复：**
+
+`find -type d -name CMakeFiles -prune -exec rm -rf {} +` 匹配到了一个名字相近的父目录，连带删掉两个**被 git 跟踪的源文件**：
+
+```
+src/build-utils/CMakeLists.txt
+src/build-utils/encoding-check.cpp
+```
+
+是通过清理后读 `git status` 发现的（deleted=2 而非 0），已 `git checkout --` 恢复，三棵树的删除数均为 0。
+
+**记录于 `docs/host-cleanup-2026-12-14.md`（提交 9dbb13c）。**
+
+**遗留待定：**`/opt/slicers.wasm`、`/opt/slicers-ci`、`/opt/bswasm`、`/opt/b3dcache`、`/opt/b3dsrc`（约 200M，12-06/07 的 slicer 构建尝试，已被 CI 取代，但未证明无引用）。
+
+**最终状态：**202 healthz=200、live md5 `dfa76111`、65 云符号、bundle 仅 1 份、agentd 310336 字节、磁盘 19G 可用。
