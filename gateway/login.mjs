@@ -81,7 +81,19 @@ const server = http.createServer(async (req, res) => {
 
   // What the login page asks for: where to send the user back to.
   if (url.pathname === '/get_localhost_url' || url.pathname === '/api/get_localhost_url') {
-    return json(res, 200, { response: { base_url: 'http://127.0.0.1:' + PORT } });
+    // base_url is where BAMBU must send the browser back to. It has to be an origin the browser can
+    // actually reach, which rules out the loopback this used to return: the browser runs on the user's
+    // machine, so http://127.0.0.1:13618 pointed at their own computer (measured: nothing listening
+    // there) and the ticket could never arrive - every sign-in ended at 'no ticket in callback'.
+    //
+    // nginx already proxies /cloud-login/ to this server, so the reachable base is the public origin
+    // that nginx serves. B3D_PUBLIC_BASE overrides it; otherwise it is derived from the request's Host,
+    // which is the origin the browser used to get here - exactly what must be handed back.
+    const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+    const host = req.headers['x-forwarded-host'] || req.headers.host || '';
+    const base = process.env.B3D_PUBLIC_BASE
+      || (host ? proto + '://' + host + '/cloud-login' : 'http://127.0.0.1:' + PORT);
+    return json(res, 200, { response: { base_url: base } });
   }
 
   // Bambu redirects here with the ticket. This is the whole point.
