@@ -67,3 +67,50 @@ route work will produce printers.
 
     service untouched this round: no binary, bundle or config change
     202 healthz 200   211 healthz 200   live md5 dfa76111   cloud symbols 65
+## Correction: the seed was never a credential, not even an expired one
+
+The section above says the December 7 seed holds a token that expired. Reading `docs/SEED-EVIDENCE.md`
+(which existed before this investigation and was not consulted until now) plus three measurements this
+round shows something stronger: **the seed has never contained a credential at all.**
+
+    docs/SEED-EVIDENCE.md
+      "The 32 bytes are not a credential - they are the same everywhere"
+      "Identical across every session. None of them is signed in, so this is a default/
+       template value, not a per-user token."
+      "does signing in add files to that directory? - unknown - no signed-in directory has
+       ever been seen here"
+
+That document called the honest state 'route A remains unverified', and named the reason: no signed-in
+directory had ever been produced. Nothing since has changed it, and this round confirms the mechanism is
+in place but has nothing to carry:
+
+    B3D_AGENT_SEED=/var/lib/b3d/preseed            configured on the container
+    binary contains getenv("B3D_AGENT_SEED")       1 occurrence, and "seeded from" 1 occurrence
+    preseed/                                       768-byte BambuNetworkEngine.conf, nothing else
+    agents/s000030/                                768-byte conf (same md5) + certs/ (EMPTY) + log/ (encrypted)
+
+So the copy happens and copies a template. Every session is byte-identical because every session got the
+same template - not because a token was refreshed and then ignored.
+
+`certs/` being empty in every session is the second independent signal: a session that had exchanged a
+ticket would have certificate material there. It has none, in any of the 30 directories.
+
+## The acceptance signal, sharpened
+
+    a real cloud sign-in must make a session directory grow beyond the template
+    and must put something into certs/
+
+    docker exec <c> sh -c 'find /var/lib/b3d/agents -name BambuNetworkEngine.conf -size +768c | wc -l'
+    docker exec <c> sh -c 'find /var/lib/b3d/agents -path "*/certs/*" -type f | wc -l'
+
+Both must be non-zero. Either one alone can stay zero for a reason unrelated to the credential.
+
+## The process failure worth recording
+
+`docs/SEED-EVIDENCE.md` and `docs/SEED-SESSION.md` have been in this repository throughout, and they
+already said the seed was a template and that no signed-in directory had ever been seen. The previous
+three rounds hypothesised about routes, tokens and configs without reading them. The answer to 'does this
+deployment ever log in' was written down before the question was asked.
+
+Before instrumenting, read the repository's own documents about the subsystem. That is cheaper than a TLS
+recorder and it was already paid for.
