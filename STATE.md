@@ -5134,3 +5134,39 @@ the baseline when they close.
 Standing conclusion, unchanged but now properly evidenced: multi-account isolation holds by construction
 (one child, one dlopen, one create_agent() singleton, one cfg_dir per session). What is still untested is
 whether two DIFFERENT Bambu logins stay isolated in practice, which needs a working credential.
+## 2026-12-13 14:20 - two of the user's requirements finally measured: Docker images and memory
+
+Requirement 5 (GitHub Actions produces the Docker images) - confirmed working, with the smoke test that
+matters:
+
+    workflow    .github/workflows/docker.yml, active, last three runs all success
+    steps       Resolve the site bundle URL -> Compute a lowercase image name -> setup-buildx ->
+                Log in to GHCR -> Build and push -> Smoke test the image
+    latest      Digest sha256:5345c349843b9a7e6266662a1793386597417bf12799c1666b4e3fa181614050
+                healthz OK after 6s, /healthz -> 200
+    tags        ghcr.io/<lowercased repo>:latest and :<sha>
+
+The smoke step runs inside the built container (docker exec curl /healthz and /cloud-login/status), not
+against the source tree - which is the only form of that check worth having.
+
+Requirement 4 (low memory) - measured on the live deployment rather than argued:
+
+    container b3d-adm at rest     102.8 MiB / 15.62 GiB   (0.66% of the host)
+    during two concurrent sessions 143.9 MiB               (+41 MiB)
+    20 s after sessions closed     144 MiB
+    host                           861 MB used, 15129 MB available
+
+The architecture is why this is cheap: the wasm runtime lives in the browser, so the server holds only
+static files plus agentd. Inside the container the largest processes are agentd (52.8 MB) and three node
+processes at ~50 MB each, then nginx at 8.6 MB.
+
+One anomaly I am recording rather than smoothing over: container memory rose by ~41 MiB during the two
+sessions and was still 144 MiB twenty seconds after they closed, instead of returning to 102.8. Two
+explanations are possible and I have not distinguished them - either an agentd child was still draining, or
+the gateway's node process keeps per-connection state. Either way the leak is bounded (41 MiB for 2
+sessions, and the earlier process count did return 1 -> 3 -> 1), but 'returns to baseline' is not what I
+measured this time and I should not claim it.
+
+Also worth noting for accuracy: the agentd count read 1 during this run because sampling happened at
+t+14s, by which point the children had already exited - their lifetime is only a few seconds. The 1 -> 3
+-> 1 shape from the previous cycle was measured by sampling every 2 s and stands.
