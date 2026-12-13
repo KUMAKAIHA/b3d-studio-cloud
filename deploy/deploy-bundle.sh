@@ -33,7 +33,10 @@ to_win() {
     *) printf '%s\n' "$1" ;;
   esac
 }
-KEY=${B3D_SSH_KEY:-$(to_win "$WS/.secrets/forxshell")}
+# Convert whatever we end up with: a caller-supplied B3D_SSH_KEY may still be an MSYS path,
+# and the native ssh would silently ignore it and use another key instead.
+KEY_DEFAULT=$(to_win "$WS/.secrets/forxshell")
+KEY=$(to_win "${B3D_SSH_KEY:-$KEY_DEFAULT}")
 TAG=${1:?usage: deploy-bundle.sh <release-tag> [host]}
 HOST=${2:-192.168.100.211}
 C=${B3D_CONTAINER:-b3d-cloud}
