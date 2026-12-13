@@ -105,7 +105,13 @@ for (let i = 1; i <= 6; i++) {
 if (!ok) {
   console.log('  HEALTH FAILED - rolling back');
   must('set -e; rm -rf ' + WWW + '.failed; mv ' + WWW + ' ' + WWW + '.failed; mv ' + WWW + '.pre-' + TAG + ' ' + WWW + '; docker restart ' + CT + ' >/dev/null; echo rolled-back', 'rollback');
+  // After a rollback, <www>.old is guaranteed to duplicate <www>: step 3 moved the pre-deploy tree to
+  // .old, and the rollback just put that same tree back as <www>. Leaving it costs 700 MB per failed
+  // deploy for a copy that a rollback can never usefully restore to. Measured: one forced failure
+  // left www and www.old byte-identical.
+  sh('rm -rf ' + WWW + '.old');
   console.error('  rolled back; failed bundle kept at ' + WWW + '.failed');
+  console.error('  dropped ' + WWW + '.old (it duplicated the restored tree)');
   process.exit(1);
 }
 const served = sh('strings ' + WWW + '/bambustudio.wasm | grep -o "b3d_cloud_[a-z_]*" | sort -u | wc -l').out.trim();
