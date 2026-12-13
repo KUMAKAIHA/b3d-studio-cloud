@@ -60,6 +60,25 @@ trap cleanup EXIT
 
 echo "== target: $HOST  container=$C  www=$WWW  port=$PORT  tag=$TAG"
 
+# Step 0 exists because this script would otherwise have a silent failure mode: it writes to $WWW and
+# swaps by rename, assuming $WWW is what the container reads. On 211 the container mounts a docker
+# VOLUME and the host directory named /opt/b3d/www is a stale copy - the script would stage, verify,
+# swap and restart successfully while the served bundle never changed, and every check would pass.
+# Run deploy/find-served-path.sh <host> to obtain the right B3D_WWW.
+if [ "${B3D_SKIP_REACHABILITY:-0}" != "1" ]; then
+  echo "== 0. prove writes to $WWW reach the container =="
+  P=".b3d-pre-$$"
+  SSH "echo preflight > '$WWW/$P'" >/dev/null 2>&1 || true
+  seen=$(SSH "docker exec '$C' test -f '$WWW/$P' && echo YES || echo NO")
+  SSH "rm -f '$WWW/$P'" >/dev/null 2>&1 || true
+  SSH "docker exec '$C' rm -f '$WWW/$P'" >/dev/null 2>&1 || true
+  if [ "$seen" != "YES" ]; then
+    echo "  BLOCKER: $WWW is not what the container serves." >&2
+    echo "  Run deploy/find-served-path.sh $HOST, then set B3D_WWW to the SERVED_PATH it prints." >&2
+    exit 3
+  fi
+  echo "  reachable: YES"
+fi
 echo "== 1. back up the live bundle =="
 SSH "set -e; [ -d '$WWW' ] || { echo '  no live bundle at $WWW'; exit 1; }; rm -rf '$WWW.pre-$TAG'; cp -a '$WWW' '$WWW.pre-$TAG'; echo '  backup at $WWW.pre-$TAG'; du -sh '$WWW.pre-$TAG' | awk '{print \"  size: \"\$1}'"
 
