@@ -2,6 +2,14 @@
 
 Everything below was exercised on the test host (202). Each step exists because something failed without it.
 
+## Where to run this from
+
+From the workstation that has the repository checkout - the deploy scripts live in `deploy/` of the repo,
+not on the hosts. Verified on 202: `/opt/b3d` holds only `adm`, `agsrc`, `pw`, `shots`, `verify`, so
+`bash deploy/deploy-bundle.sh` there fails with 'no such file'. The scripts reach the hosts over ssh and do
+their work remotely, which is why they work from anywhere with the key and the checkout.
+
+Only `deploy/pw/accept-web.mjs` has to exist ON the host (it is uploaded to /opt/b3d/pw before use).
 ## Preconditions, in order
 
     # 1. is this container compose-managed? (exit 1 = it is not, which is expected here)
