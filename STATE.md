@@ -5404,3 +5404,42 @@ wrong would either corrupt the volume or leave 211 serving the old bundle again.
 
 Verified read-only throughout: one marker file written and removed under /opt/b3d/www, nothing else
 touched on that host, container not restarted.
+## 2026-12-13 21:40 - 211 blocker RESOLVED: the served path is the volume _data directory
+
+Last cycle found that /opt/b3d/www on 211 is a stale copy the container never reads. Tested the other
+candidate directly:
+
+    wrote .probe-283052 into /var/lib/docker/volumes/5619.../_data
+    visible in container?          YES
+    visible on host /opt/b3d/www?  NO
+
+So the deploy scripts work on 211 unchanged - they simply need the served path instead of the directory
+an operator would naturally pick by name. No container recreation, no bind-mount migration, no compose.
+
+deploy/find-served-path.sh resolves that path from the mount entry and proves it with the same write test,
+so it does not depend on my reading of docker inspect. Control on both hosts:
+
+    211  volume  -> SERVED_PATH=/var/lib/docker/volumes/5619.../_data   writes served: YES
+    202  bind    -> SERVED_PATH=/opt/b3d/adm/www                        writes served: YES
+
+Preflight for the actual upgrade, read-only:
+
+    served path holds the expected bundle: wasm 64,009,438, cloud symbols 0
+    /var/lib/docker free: 14 GB; the sequence needs ~2.1 GB (backup + staging + previous)
+    a sibling write test beside the volume data dir succeeds - mv needs that, and a data dir whose
+      parent is read-only would have blocked the swap
+    restart command would be: docker restart b3d-cloud
+
+Full upgrade procedure for 211, now with every step verified somewhere:
+
+    served=$(bash deploy/find-served-path.sh 192.168.100.211 | sed -n 's/^  SERVED_PATH=//p')
+    B3D_WWW=$served B3D_CONTAINER=b3d-cloud B3D_PORT=8140 \
+      bash deploy/deploy-bundle.sh <release-tag> 192.168.100.211
+    # then the same acceptance used on 202, pointed at 211
+    # and B3D_WWW=$served bash deploy/rollback-bundle.sh 192.168.100.211 if it fails
+
+Not done: the deploy itself. It still needs the user's approval, which the project rules require before
+touching that host, and this cycle was spent proving the procedure is correct rather than performing it.
+
+Note for whoever runs it: PORT must be 8140 on 211, not 202's 8098. The compose file there publishes
+8140:8100 and the container does not expose 8098 at all.
