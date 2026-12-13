@@ -5443,3 +5443,17 @@ touching that host, and this cycle was spent proving the procedure is correct ra
 
 Note for whoever runs it: PORT must be 8140 on 211, not 202's 8098. The compose file there publishes
 8140:8100 and the container does not expose 8098 at all.
+## 2026-12-14 00:30 - 部署手册与六条实测陷阱
+
+已把 211 升级流程写进 `deploy/UPGRADE-211.md`（提交 9435034 / adf62ce），六条陷阱都是本轮或前几轮真实踩到的：
+
+1. **目录名不是服务路径**：211 容器挂 volume，`/opt/b3d/www` 是建容器时复制的一份陈旧副本。写它等于没写。判据只能是「写一个探针文件，问容器能否看到」。
+2. **静态资源需要会话**：未登录时连 `.wasm`/`.data`/`.js` 全部返回 302，探针会误报「全部 302，bundle 坏了」。登录后全部 200。
+3. **入口是 `index.html` 不是 `bambustudio.html`**：包里根本没有后者，按它检查会假失败。
+4. **单文件 bind mount 不能原地替换**：`/usr/local/bin/b3d-agentd` 只读挂载自 `/opt/b3d/adm/b3d-agentd-new`，原地写报 ETXTBSY；必须写新文件再 rename 换 inode，然后重启容器（只杀进程会被监督循环用旧 inode 拉起）。
+5. **headless Chromium 需要 JSPI 参数**：缺 `--enable-features=WebAssemblyJSPI --js-flags=--experimental-wasm-jspi` 会 0 canvas。
+6. **磁盘满时拉取是「循环重试」而非报错**：3.4G 可用时镜像层卡在 Download complete 重试 15 次；清到 7.8G 才推进。
+
+另外：部署脚本在**本机仓库**里，不在主机上（202 的 /opt/b3d 只有 adm/agsrc/pw/shots/verify）。
+
+当前状态：202 healthz=200、wasm md5=dfa76111、65 云符号、agentd 已回滚到 310336 字节、磁盘 7.8G；211 未触碰。
