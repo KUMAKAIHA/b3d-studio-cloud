@@ -402,6 +402,48 @@ void send_event(const std::string& name, const std::string& payload) { send_raw(
 // The plugin segfaults inside build_login_cmd() when nobody is signed in (verified:
 // rc=139 right after the host query). Run it in a throwaway child so a crash costs
 // us one request instead of the whole session.
+// Deadline-bounded sibling of crash_isolated, for calls that reach the network.
+// crash_isolated stops reading after 800 ms of silence, which contains a crash but does not cap total
+// time: a plugin call that keeps producing bytes holds the read loop open indefinitely.
+// Measured through the full chain against the live deployment, three calls each:
+//   ping_bind    1361 / 1279 / 1361 ms  steady, not a cold-start artefact
+//   query_bind   3354 / 2313 /  258 ms  first calls round-trip, later cached
+template <typename Fn>
+std::string crash_isolated_ms(Fn fn, bool* ok, int budget_ms) {
+    int pfd[2];
+    if (pipe(pfd) != 0) { if (ok) *ok = false; return {}; }
+    pid_t p = fork();
+    if (p == 0) {
+        close(pfd[0]);
+        std::string s = fn();
+        ssize_t w = write(pfd[1], s.data(), s.size());
+        (void)w;
+        close(pfd[1]);
+        _exit(0);
+    }
+    close(pfd[1]);
+    std::string out;
+    char buf[4096];
+    auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        long long spent = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        if (spent >= budget_ms) break;
+        struct pollfd pf{ pfd[0], POLLIN, 0 };
+        int pr = poll(&pf, 1, 400);
+        if (pr <= 0) continue;
+        ssize_t n = read(pfd[0], buf, sizeof buf);
+        if (n <= 0) break;
+        out.append(buf, (size_t)n);
+    }
+    close(pfd[0]);
+    int st = 0;
+    pid_t w = waitpid(p, &st, WNOHANG);
+    if (w == 0) { kill(p, SIGKILL); waitpid(p, &st, 0); }
+    if (ok) *ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    return out;
+}
+
 template <typename Fn>
 std::string crash_isolated(Fn fn, bool* ok) {
     int pfd[2];
@@ -893,8 +935,15 @@ int run_session(int fd, const std::string& so_path, const std::string& cfg_dir) 
             else if (cmd == "select_machine")
                 send_ok(id, std::to_string(api.set_user_selected_machine
                                           ? api.set_user_selected_machine(agent, payload) : -1));
-            else if (cmd == "ping_bind")
-                send_ok(id, std::to_string(api.ping_bind ? api.ping_bind(agent, payload) : -1));
+            else if (cmd == "ping_bind") {
+                // Reaches the Bambu API; measured ~1.3 s steady. Bounded so an unresponsive
+                // endpoint cannot hold the session thread past the budget.
+                bool pok = false;
+                std::string pv = crash_isolated_ms([&]() -> std::string {
+                    return api.ping_bind ? std::to_string(api.ping_bind(agent, payload)) : std::string("-1");
+                }, &pok, 6000);
+                send_ok(id, pok ? pv : std::string("-1"));
+            }
             else if (cmd == "bind_detect") {
                 detectResult dr;
                 int rc = api.bind_detect ? api.bind_detect(agent, payload, "", dr) : -1;
