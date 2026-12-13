@@ -5457,3 +5457,36 @@ Note for whoever runs it: PORT must be 8140 on 211, not 202's 8098. The compose 
 另外：部署脚本在**本机仓库**里，不在主机上（202 的 /opt/b3d 只有 adm/agsrc/pw/shots/verify）。
 
 当前状态：202 healthz=200、wasm md5=dfa76111、65 云符号、agentd 已回滚到 310336 字节、磁盘 7.8G；211 未触碰。
+## 2026-12-14 01:30 - 回滚分支首次真实触发，发现并修掉冗余副本
+
+此前所有部署都在 healthz 200 首次通过，**回滚代码从未执行过**。本轮把健康探测指向 9999 端口（无人监听）强制失败。
+
+回滚本身是正确的：
+- live 恢复为 `dfa76111`（部署前包）
+- `www.failed` = `dc7d28a6`（被拒绝的包）
+- healthz 200，65 云符号，exit 1
+
+但**暴露出结构性问题**：回滚后主机上有 4 份 706M 的树，只有 2 个不同包：
+
+| 目录 | md5 | 问题 |
+|---|---|---|
+| `www` | dfa76111 | 正确 |
+| `www.old` | dfa76111 | **与 live 完全相同** |
+| `www.failed` | dc7d28a6 | 正确 |
+| `www.rejected-*` | dc7d28a6 | 与 failed 相同（历史遗留）|
+
+`.old` 重复是**必然的**：第 3 步把部署前的树移到 `.old`，回滚又把**同一棵树**放回 `www`。所以每次部署失败后，`.old` 必定与 live 相同，永远不可能是有效的回滚目标。
+
+修复后二次验证（干净主机上再强制失败一次）：
+
+```
+www         dfa76111
+www.failed  dc7d28a6
+www.old     absent
+pre-*       0
+总副本       2   （修复前 4）
+磁盘         7.8G（修复前 6.4G）
+healthz     200，65 符号
+```
+
+回收 1.4G。提交 `3eca9e7`。回滚测试后跑真实浏览器验收：**ALL PASS**（37 canvas、0 失败请求、cloud round trip accepted）。
