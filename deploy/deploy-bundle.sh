@@ -4,14 +4,15 @@
 # Why not compose: on 211 the compose file declares container_name b3d-cloud with ports
 # 8140:8100 + 8141:8101, while the live container comes from a LOCAL image (b3d-cloud-new) and
 # carries no compose project label. Compose does not recognise it, so 'docker compose up -d'
-# would attempt a SECOND container with the same name and an already-bound port. On a host whose
-# bundle exists in one copy, that is the wrong tool.
+# would attempt a SECOND container with the same name and an already-bound port.
 #
-# Four steps, each reversible:
-#   1. back up the live bundle          (211 has no rollback copy today)
-#   2. stage and verify the new bundle  (before anything live changes)
+# Steps, each reversible:
+#   1. back up the live bundle as <www>.pre-<tag>
+#   2. stage and verify the new bundle (before anything live changes)
 #   3. swap by rename, restart the EXISTING container
-#   4. verify health + served symbols; on failure swap the backup back and restart
+#   4. verify health + served symbols; on failure restore the pre-<tag> backup and restart
+#   5. on success, refresh <www>.good so the next failure has a known-good target, not just the
+#      immediately-previous generation (www.prev rotates and can drift several generations back)
 #
 # Usage: bash deploy/deploy-bundle.sh <release-tag> [host]
 # Env:   B3D_CONTAINER default b3d-cloud | B3D_WWW default /opt/b3d/www
@@ -42,10 +43,9 @@ PORT=${B3D_PORT:-8140}
 
 SSH() { ssh -i "$KEY" -p 22022 -o BatchMode=yes -o StrictHostKeyChecking=no "root@$HOST" "$@"; }
 
-# The backup lives on the REMOTE host. A local rm -rf against /opt/b3d/... succeeds and removes
-# nothing, which is how 700 MB survived every failed attempt - so cleanup has to go through SSH.
-# SWAPPED is set only once the live tree has been replaced; from then the backup is the rollback
-# path and must be kept.
+# The backup lives on the REMOTE host, so cleanup must run there. A local rm -rf against
+# /opt/b3d/... succeeds and removes nothing. SWAPPED is set once the live tree is replaced; from
+# then the backup is the rollback path and must be kept.
 cleanup() {
   rc=$?
   if [ -z "${SWAPPED:-}" ]; then
@@ -65,7 +65,7 @@ SSH "set -e; rm -rf /tmp/stage-$TAG; mkdir -p /tmp/stage-$TAG; cd /tmp/stage-$TA
 
 SWAPPED=1
 echo "== 3. swap and restart =="
-SSH "set -e; rm -rf '$WWW.new' '$WWW.old'; mv /tmp/stage-$TAG '$WWW.new'; mv '$WWW' '$WWW.old'; mv '$WWW.new' '$WWW'; docker restart '$C' >/dev/null; echo '  swapped and restarted'"
+SSH "set -e; rm -rf '$WWW.old'; mv /tmp/stage-$TAG '$WWW.new'; mv '$WWW' '$WWW.old'; mv '$WWW.new' '$WWW'; docker restart '$C' >/dev/null; echo '  swapped and restarted'"
 
 echo "== 4. verify, roll back on failure =="
 ok=0
@@ -73,19 +73,22 @@ for i in 1 2 3 4 5 6; do
   sleep 5
   code=$(SSH "curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:$PORT/healthz" || true)
   echo "  healthz=$code (attempt $i)"
-  # if/then, not "[ ] && { }": under set -e the && form leaves the failed test as the
-  # loop body status, which terminates the script on the LAST iteration and skips the
-  # rollback below. Reproduced with the real ssh call; silent when it happens.
+  # if/then, not "[ ] && { }": under set -e the && form leaves the failed test as the loop body
+  # status, which terminates the script on the LAST iteration and skips the rollback below.
   if [ "$code" = "200" ]; then ok=1; break; fi
 done
 
 if [ "$ok" != "1" ]; then
   echo "  HEALTH FAILED - rolling back"
-  SSH "set -e; rm -rf '$WWW.failed'; mv '$WWW' '$WWW.failed'; mv '$WWW.old' '$WWW'; docker restart '$C' >/dev/null"
-  echo "  rolled back; failed bundle kept at $WWW.failed"
+  SSH "set -e; rm -rf '$WWW.failed'; mv '$WWW' '$WWW.failed'; mv '$WWW.pre-$TAG' '$WWW'; docker restart '$C' >/dev/null"
+  echo "  rolled back from $WWW.pre-$TAG; failed bundle kept at $WWW.failed"
   exit 1
 fi
 
 served=$(SSH "strings '$WWW/bambustudio.wasm' | grep -o 'b3d_cloud_[a-z_]*' | sort -u | wc -l")
 echo "  cloud symbols now served: $served"
-echo "== OK: $TAG deployed to $HOST"
+
+echo "== 5. refresh www.good so the next failure has a known-good target =="
+SSH "set -e; if [ -d '$WWW.good' ]; then mv '$WWW.good' /tmp/gg-old.\$\$ 2>/dev/null || true; fi; cp -a '$WWW' '$WWW.good'; echo '  www.good refreshed from the accepted bundle'; du -sh '$WWW.good' | awk '{print \"  size: \"\$1}'"
+
+echo "== OK: $TAG deployed to $HOST (backup kept at $WWW.pre-$TAG)"
