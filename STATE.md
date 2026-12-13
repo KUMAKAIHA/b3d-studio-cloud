@@ -5245,3 +5245,41 @@ would hit it the same way.
 
 Not fixed in code yet - that is a design decision (raise maxSessions? evict oldest? tie sessions to the
 agent dirs?) and it changes behaviour, so I am recording it rather than quietly bumping a constant.
+## 2026-12-13 16:15 - the session fix is durable in GHCR, but 202 does not run GHCR
+
+Traced whether last cycle's fix survives a container recreate. The answer has two halves and only the
+second one is comfortable.
+
+First, the fix DID reach the published image, via the normal path:
+
+    commit 5a3d282 touches gateway/** -> docker.yml path filter fires
+    run 49082477980  SUCCESS
+    Digest sha256:16e7890518e8454164c3d3dbe6c579601d913e15fe63cd014958ef406885c4dd
+    smoke: healthz OK after 5s, /healthz -> 200
+
+Second, 202 is not running that image and never has been:
+
+    docker inspect b3d-adm   Config.Image = b3d-admin-test
+                             Image        = sha256:2ac0c3b6...
+    local ghcr copy            sha256:637cfbff...   (6 days old)
+    no /opt/b3d/docker-compose.yml on the host at all
+    compose project label     empty
+    container created         2026-12-07T19:39:16Z
+
+So the docker cp I used last cycle is the ONLY reason the running container has the eviction fix. A plain
+recreate would build from b3d-admin-test (six days old) and silently lose it - and the symptom would be
+the session lockout coming back, which took a full cycle to diagnose the first time.
+
+Made it durable in the right place: docker commit b3d-adm b3d-admin-test:sessionfix, then verified by
+running that image and checking the file (grep evicted -> 1, node --check -> parses-OK).
+
+The drift itself is worth recording as a fact about this deployment rather than a bug to fix:
+
+    docker-compose.yml in the repo pins ghcr.io/kumakaiha/b3d-studio-cloud:latest
+    the host has no compose file and its container predates the GHCR pipeline's use
+    so 'rebuild from GHCR and redeploy' is not what 202 does, and pairing the repo's compose file with
+      this host would not reproduce the current state
+
+That matters for the pending 211 upgrade: the bundle swap there is understood, but the same question -
+is the container reproducible from the repo, or only from a hand-built local image - has not been
+answered for 211, and I should answer it before touching that host rather than during.
