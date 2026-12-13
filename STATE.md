@@ -5367,3 +5367,40 @@ A caveat on my own sampling: immediately after the rollback I read healthz as 00
 the rollback left the service down. A direct read a moment later returned 200 on the external port; 000
 was the container still restarting when I asked. The port in the script is the external one (8098 here),
 while 8100 inside the container is TLS-only, which is why probing 8100 from the host also fails.
+## 2026-12-13 21:10 - BLOCKER for 211: /opt/b3d/www is not what the container serves
+
+Checked the third unknown (disk space) and tripped over something much worse.
+
+Disk is fine: /opt on 211 has 56 GB total, 14 GB free, current www is 706 MB. Room for a backup plus a
+new tree is not in question.
+
+The blocker is the path. On 211 the container mounts a docker VOLUME at /opt/b3d/www:
+
+    docker inspect -> volume /var/lib/docker/volumes/56193858.../_data -> /opt/b3d/www
+
+and the host directory /opt/b3d/www is NOT that volume. Proved it by writing a marker file:
+
+    wrote /opt/b3d/www/.probe-266281
+    visible in the volume _data?  NO
+    visible in the container?     NO
+
+Earlier the three md5s matched (host, volume, in-container), which is exactly the kind of coincidence
+that hides this: the host directory was populated once, at container creation, and never again. Both copies
+hold the same old bundle, so comparing content says nothing. Only a write distinguishes them.
+
+Consequence for the pending upgrade: deploy-bundle.sh writes to <www> and swaps by rename. On 211 that
+would stage, verify, swap and restart successfully - and the served bundle would not change, because the
+container reads the volume. Every check the script performs would pass. The failure would look like
+'deployment succeeded but 211 still serves 0 cloud symbols', which is the exact symptom that started this
+whole investigation.
+
+Same for rollback-bundle.sh: moving <www>.old into place would move a directory nobody reads.
+
+What has to change before 211 can be touched: the scripts need to operate on whatever path the container
+actually mounts. On 202 that is a direct directory (/opt/b3d/adm/www mounted from the host), so the current
+scripts are correct there; on 211 it is a named volume, so either the volume's _data path is used directly
+or the container is recreated with a bind mount. That is a design decision, not a syntax fix, and picking
+wrong would either corrupt the volume or leave 211 serving the old bundle again.
+
+Verified read-only throughout: one marker file written and removed under /opt/b3d/www, nothing else
+touched on that host, container not restarted.
