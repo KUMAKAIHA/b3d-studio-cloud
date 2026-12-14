@@ -426,21 +426,20 @@
         if (!a || !p) { msg.style.color = '#ffb4a2'; msg.textContent = '请填写账号和密码'; return; }
         go.disabled = true; go.style.opacity = '0.6';
         msg.style.color = '#8b93a7'; msg.textContent = '正在登录…';
-        fetch(location.origin + '/cloud-login/password-login', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ account: a, password: p }),
-        }).then(function (r) { return r.json().catch(function () { return {}; }); })
+        // Login on THIS page's agentd connection, not through the gateway: change_user only affects the
+        // connection it runs on, and the gateway opens a fresh one per call - so its success was always
+        // reported for a throwaway instance while the app stayed signed out.
+        (window.b3dPasswordLogin ? window.b3dPasswordLogin(a, p) : Promise.resolve({ ok: false, detail: '登录模块未就绪' }))
           .then(function (j) {
             if (j && j.ok) {
-              // NOT '登录成功'. The endpoint's ok:true means a temporary plugin instance accepted the
-              // credentials - each agentd connection is its own fork with no shared state (see
-              // docs/password-login-wrong-session.md), so the browser's own session is untouched and the
-              // printer list stays empty. Saying success here is a green tick the user disproves in a
-              // second. Report what actually happened.
-              msg.style.color = '#e0a800';
-              msg.textContent = '凭据有效，但登录未应用到当前会话';
-              notice('凭据校验通过，但当前版本尚未把登录写入本会话。已记录为待修缺陷。', 'error');
+              // Now the success is real: b3dPasswordLogin ran change_user on this page's own agentd
+              // connection and read is_login back from the same connection before reporting ok. The
+              // earlier version's warning is kept in the history (docs/password-login-wrong-session.md)
+              // because it was correct at the time.
+              msg.style.color = '#31c48d';
+              msg.textContent = '登录成功，正在刷新账号…';
+              notice('已登录拓竹云。', 'ok');
+              setTimeout(function () { close(); refreshSignInChip(); }, 900);
             } else {
               go.disabled = false; go.style.opacity = '1';
               msg.style.color = '#ffb4a2';
@@ -507,6 +506,55 @@
         return false;
       });
     });
+  };
+
+  // Password login, performed on THIS page's own agentd connection.
+  //
+  // Why it must live here rather than in the gateway: each agentd connection is its own forked plugin
+  // instance with no shared state (docs/password-login-wrong-session.md). A change_user issued from the
+  // gateway's short-lived connection signs in a throwaway instance and dies with it - measured: inside one
+  // connection user_name flips to the new account, from another it is still the seeded value.
+  //
+  // call() rides the socket the app itself uses, so change_user lands in the instance that renders the
+  // printer list. The token is obtained from the API first (no captcha, no browser, see
+  // docs/api-password-login.md), then handed to the plugin exactly as ticket_login would.
+  window.b3dPasswordLogin = function (account, password) {
+    var a = String(account || '').trim();
+    var p = String(password || '');
+    if (!a || !p) return Promise.resolve({ ok: false, detail: 'account and password required' });
+    notice('正在登录拓竹云…', 'info');
+
+    return fetch(location.origin + '/cloud-login/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ account: a, password: p }),
+    }).then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (j) {
+        if (!j || !j.ok || !j.token) {
+          var d = (j && j.detail) ? String(j.detail) : '登录失败';
+          notice('登录失败：' + d, 'error');
+          return { ok: false, detail: d };
+        }
+        // Same payload shape ticket_login builds (agentd.cpp:744-754).
+        var payload = JSON.stringify({ data: {
+          refresh_token: j.refresh_token || '',
+          token: j.token,
+          expires_in: String(j.expires_in || '3600'),
+          refresh_expires_in: String(j.refresh_expires_in || '0'),
+          user: { uid: j.uid || '', name: j.name || a, account: j.account || a, avatar: j.avatar || '' },
+        } });
+        return call('change_user', payload, 30000).then(function (rc) {
+          return window.b3dCloudStatus().then(function (loggedIn) {
+            if (loggedIn) { notice('已登录拓竹云。', 'ok'); return { ok: true, detail: 'signed in' }; }
+            notice('插件没有确认登录（rc=' + rc + '）。', 'error');
+            return { ok: false, detail: 'change_user rc=' + rc };
+          });
+        });
+      })
+      .catch(function (e) {
+        notice('登录请求失败：' + String(e && e.message || e), 'error');
+        return { ok: false, detail: String(e && e.message || e) };
+      });
   };
 
   window.b3dCloudStatus = function () { return call('is_login', '', 8000).then(function (r) { return r === '1'; }); };
