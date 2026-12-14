@@ -5697,3 +5697,35 @@ page errors: none
 **教训：Playwright headless shell 默认不带 JSPI，这个项目的任何浏览器验证都必须用那组参数，否则测的不是产品而是测试环境。**
 
 **提交：`3cf6017`（`deploy/pw/diag-click-signin.mjs`，含参数说明与实测输出）。**
+## 2026-12-14 06:30 - 已登录会话显示为未登录的缺陷已修复
+
+**发现的缺陷（真实且用户可见）：** 角落 chip 一直显示「登录拓竹账号」，而从 agentd 直接询问的结果是：
+
+```
+is_login     -> 1
+login_info   -> {"data":{"name":"KUMAKAIHA","avatar":"/b3d-avatar/..."}}
+```
+
+**账号明明在，UI 却显示未登录。** 原因是 `mountSignInChip` 只发送 `build_login_info` 而**从不处理应答**。已登录却显示未登录，比没有指示器更糟——它明确告诉用户“你的登录失败了”。
+
+**修复：**
+- 新增 `GET /cloud-login/whoami`，向**插件**（`login_info`）询问，而非读我们自己的状态（seed 会话从不经过 callback，`/status` 会是 `idle`）
+- chip 无条件调用该端点，显示账号名 + 绿点
+
+**过程中我自己引入并修正的一个 bug：** 第一版把 whoami 调用放在 `/cloud-login/status === 'signed_in'` 条件之后，结果仍然不显示——因为该 phase 只反映“我们的 callback 是否换过 ticket”，而残留在上一次假凭据探测的 `failed` 把 chip 永久压住了。**注释里写着要问插件，代码却先查了自己的状态。**
+
+**真实浏览器验证（JSPI 参数）：**
+
+```
+canvases: 37
+chip text: "17673095233"      # 账号（插件昵称是 KUMAKAIHA）
+chip .on: true                 # 绿点
+/whoami: {signed_in:true, name:"KUMAKAIHA", avatar:"/b3d-avatar/..."}
+CONCLUSION chip shows a session: true
+page errors: none
+标准验收 ALL PASS
+```
+
+**注意两个名称不同：** 插件 `login_info` 的 `name` 是昵称 `KUMAKAIHA`；agentd `user_name` 是账号 `17673095233`。两者都指向同一个已登录会话。
+
+**提交：`1399ccd`（gateway/login.mjs）、`a7da9c5`（deploy/b3d-login-bridge.js）。**
