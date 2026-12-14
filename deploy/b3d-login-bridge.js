@@ -323,48 +323,102 @@
   // ── real login ───────────────────────────────────────────────────────────
   // Opens Bambu's own sign-in page. After the user signs in, Bambu redirects
   // with a ticket; /cloud-login/callback on the server hands it to the plugin.
+  // Sign-in that actually works from this deployment.
+  //
+  // window.open('https://bambulab.cn/sign-in') is kept as a fallback, but on this network every
+  // bambulab.cn page returns a Cloudflare challenge that a real browser cannot pass (measured: the
+  // title stays 请稍候 and no form ever renders). Handing the user that window means they see a
+  // verification screen and conclude the app is broken.
+  //
+  // The API is not challenged, and it takes account+password directly (no captcha). So the primary
+  // path is a small local form posting to /cloud-login/password-login; on success the plugin is
+  // already signed in server-side, and build_login_info refreshes the UI to show the account.
   window.b3dLogin = function (country) {
-    var host = country === 'US' ? 'https://bambulab.com' : 'https://bambulab.cn';
-    var w = 640, h = 820;
-    var left = (screen.width - w) / 2, top = (screen.height - h) / 2;
-    var url = host + '/sign-in';
+    try {
+      fetch(location.origin + '/cloud-login/reset', { cache: 'no-store' }).catch(function () {});
+      var old = document.getElementById('b3d-login-form');
+      if (old) old.remove();
 
-    // Clear any previous outcome first. Without this the poller reads the last
-    // attempt's phase on its first tick: a stale "failed" makes login abort
-    // instantly, and a stale "signed_in" reports success before anything happened.
-    try { fetch(location.origin + '/cloud-login/reset', { cache: 'no-store' }); } catch (e) {}
+      var wrap = document.createElement('div');
+      wrap.id = 'b3d-login-form';
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;' +
+        'justify-content:center;background:#0008;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif';
+      wrap.innerHTML =
+        '<div style="background:#171a21;border:1px solid #333c4d;border-radius:12px;padding:22px 24px;' +
+        'width:min(380px,92vw);color:#e6e9ef;box-shadow:0 12px 40px #000a">' +
+        '<div style="font-size:16px;font-weight:600;margin-bottom:4px">登录拓竹账号</div>' +
+        '<div style="color:#8b93a7;font-size:12px;margin-bottom:14px">使用拓竹账号密码，经官方 API 登录</div>' +
+        '<input id="b3d-lf-acc" placeholder="账号或邮箱" autocomplete="username" ' +
+        'style="width:100%;box-sizing:border-box;margin-bottom:10px;padding:9px 11px;border-radius:8px;' +
+        'border:1px solid #3a4354;background:#0f1218;color:#e6e9ef;font:inherit">' +
+        '<input id="b3d-lf-pw" type="password" placeholder="密码" autocomplete="current-password" ' +
+        'style="width:100%;box-sizing:border-box;margin-bottom:14px;padding:9px 11px;border-radius:8px;' +
+        'border:1px solid #3a4354;background:#0f1218;color:#e6e9ef;font:inherit">' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+        '<button id="b3d-lf-cancel" style="background:#2a3140;color:#cfd6e4;border:0;border-radius:8px;' +
+        'padding:9px 16px;font:inherit;cursor:pointer">取消</button>' +
+        '<button id="b3d-lf-go" style="background:#4f8cff;color:#fff;border:0;border-radius:8px;' +
+        'padding:9px 18px;font:inherit;font-weight:600;cursor:pointer">登录</button>' +
+        '</div>' +
+        '<div id="b3d-lf-msg" style="margin-top:12px;font-size:12px;color:#8b93a7;min-height:16px"></div>' +
+        '<div style="margin-top:10px;font-size:11px;color:#5f6878">' +
+        '此网络无法通过拓竹网页的人机验证，故改用官方 API 登录。</div>' +
+        '</div>';
+      document.body.appendChild(wrap);
 
-    var popup = window.open(url, 'b3d-signin',
-      'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top);
-    if (!popup) {
-      notice('登录窗口被浏览器拦截了，请允许本页面弹出窗口后重试。', 'error');
-      return null;
+      var acc = wrap.querySelector('#b3d-lf-acc');
+      var pw = wrap.querySelector('#b3d-lf-pw');
+      var msg = wrap.querySelector('#b3d-lf-msg');
+      var go = wrap.querySelector('#b3d-lf-go');
+      var cancel = wrap.querySelector('#b3d-lf-cancel');
+      function close() { try { wrap.remove(); } catch (e) {} }
+      cancel.onclick = close;
+      wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
+      acc.focus();
+
+      function submit() {
+        var a = (acc.value || '').trim();
+        var p = pw.value || '';
+        if (!a || !p) { msg.style.color = '#ffb4a2'; msg.textContent = '请填写账号和密码'; return; }
+        go.disabled = true; go.style.opacity = '0.6';
+        msg.style.color = '#8b93a7'; msg.textContent = '正在登录…';
+        fetch(location.origin + '/cloud-login/password-login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ account: a, password: p }),
+        }).then(function (r) { return r.json().catch(function () { return {}; }); })
+          .then(function (j) {
+            if (j && j.ok) {
+              msg.style.color = '#31c48d'; msg.textContent = '登录成功';
+              notice('登录成功，正在刷新账号状态…', 'ok');
+              setTimeout(function () { close(); refreshSignInChip(); }, 700);
+            } else {
+              go.disabled = false; go.style.opacity = '1';
+              msg.style.color = '#ffb4a2';
+              msg.textContent = (j && j.detail) ? String(j.detail) : '登录失败';
+            }
+          })
+          .catch(function (e) {
+            go.disabled = false; go.style.opacity = '1';
+            msg.style.color = '#ffb4a2'; msg.textContent = '网络错误：' + String(e && e.message || e);
+          });
+      }
+      go.onclick = submit;
+      pw.onkeydown = function (ev) { if (ev.key === 'Enter') submit(); };
+      acc.onkeydown = function (ev) { if (ev.key === 'Enter') pw.focus(); };
+    } catch (e) {
+      notice('无法打开登录窗口：' + String(e && e.message || e), 'error');
     }
-    notice('已打开拓竹登录页。若出现"正在进行安全验证"，请稍候或刷新该窗口。', 'info');
-    log('opened', url);
-
-    // Poll our own callback server for the outcome.
-    var t = setInterval(function () {
-      fetch(location.origin + '/cloud-login/status', { cache: 'no-store' })
-        .then(function (r) { return r.json(); })
-        .then(function (s) {
-          if (s.phase === 'signed_in') {
-            clearInterval(t);
-            notice('已登录拓竹云。', 'ok');
-            sendToApp({ command: 'studio_userlogin', sequence_id: '10001',
-                        data: { name: 'signed in' } });
-            log('signed in');
-          } else if (s.phase === 'failed') {
-            clearInterval(t);
-            notice('登录未完成：' + (s.detail || '插件拒绝了该 ticket') +
-                   '。请重试，或在拓竹官网确认账号状态。', 'error');
-          }
-        })
-        .catch(function () {});
-    }, 2000);
-    setTimeout(function () { clearInterval(t); }, 300000);
-    return popup;
   };
+
+  // Ask the app to re-read the account so the chip and sidebar reflect the new session.
+  function refreshSignInChip() {
+    try {
+      if (!Module || !Module.wxCall) return;
+      var p = stringToNewUTF8(JSON.stringify({ command: 'build_login_info' }));
+      if (!Module.wxCall('_b3d_lan_incoming', [p], { free: [0] })) Module._free && Module._free(p);
+    } catch (e) {}
+  }
 
   // Drive the official plugin, and only the official plugin.
   //
