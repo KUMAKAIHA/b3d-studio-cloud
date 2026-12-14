@@ -132,16 +132,60 @@
       };
       document.body.appendChild(chip);
 
-      // Ask the server who is signed in, so the chip reflects reality rather than a
-      // guess. build_login_info returns the profile captured at ticket login.
-      function refresh() {
-        if (!Module || !Module.wxCall) return;
+      // Ask the server who is signed in, and actually use the answer.
+      //
+      // This used to send build_login_info and ignore the reply, so the chip said
+      // "登录拓竹账号" forever - including for a session that was demonstrably signed in
+      // (agentd is_login=1, login_info name=KUMAKAIHA). A signed-in account shown as
+      // signed-out is worse than no indicator: it tells the user their sign-in failed.
+      //
+      // login_info is the command that answers this; it returns
+      //   {"command":"studio_userlogin","data":{"name":...,"avatar":...}}
+      // for a signed-in session and no usable data otherwise.
+      var chipTxt = document.getElementById("b3d-chip-txt");
+      var lastState = null;
+      function applySignedIn(name) {
         try {
-          var p = stringToNewUTF8(JSON.stringify({ command: "build_login_info" }));
-          if (!Module.wxCall("_b3d_lan_incoming", [p], { free: [0] })) Module._free && Module._free(p);
+          var c = document.getElementById("b3d-chip");
+          if (!c || !chipTxt) return;
+          var signedIn = !!name;
+          if (lastState === signedIn && signedIn) return;
+          lastState = signedIn;
+          if (signedIn) {
+            chipTxt.textContent = name;
+            c.classList.add("on");
+            c.title = "已登录：" + name;
+          } else {
+            chipTxt.textContent = "登录拓竹账号";
+            c.classList.remove("on");
+            c.title = "登录后即可使用云端打印机与切片上传";
+          }
         } catch (e) {}
       }
-      setInterval(refresh, 30000);
+      function refresh() {
+        // Ask whoami UNCONDITIONALLY. An earlier version gated this on /cloud-login/status being
+        // 'signed_in', which was wrong twice over: that phase only reflects whether our own callback
+        // exchanged a ticket (a seeded or already-signed-in session never does), and a stale 'failed'
+        // from an unrelated probe suppresses the chip forever. /whoami asks the plugin, which is the
+        // only thing that actually knows.
+        fetch(location.origin + "/cloud-login/whoami", { cache: "no-store" })
+          .then(function (r) { return r.json(); })
+          .then(function (w) {
+            if (w && w.signed_in && w.name) applySignedIn(w.name);
+            else applySignedIn("");
+          })
+          .catch(function () {});
+        // Fallback: the app itself knows the account even when our callback never saw a
+        // ticket (a seeded or previously-signed-in session). Ask it directly.
+        try {
+          if (Module && Module.wxCall) {
+            var p = stringToNewUTF8(JSON.stringify({ command: "build_login_info" }));
+            if (!Module.wxCall("_b3d_lan_incoming", [p], { free: [0] })) Module._free && Module._free(p);
+          }
+        } catch (e) {}
+      }
+      refresh();
+      setInterval(refresh, 20000);
     } catch (e) {
       // cosmetic only
     }
