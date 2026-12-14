@@ -5676,3 +5676,24 @@ bundle md5 dfa76111  65 云符号  211 healthz 200（未触碰）
 ```
 
 **记录：`docs/login-chain-complete.md`（提交 ad343af）。**
+## 2026-12-14 06:00 - 用户实际点击路径已验证；探针缺陷被识别并修正
+
+**上一轮只验证了直接调用 `window.b3dLogin('CN')`，没有验证用户真正点击的入口。本轮点击了真实 DOM 元素：**
+
+```
+JSPI available: true
+loading button present: true  -> form opened: true     # 加载页 #b3d-signin
+canvases: 37
+chip present: true, text "登录拓竹账号"  -> form opened: true   # 角落 #b3d-chip
+submit 假凭据 -> "账号或密码错误。"
+form stays open on failure: true
+page errors: none
+```
+
+**两个入口都通，且失败后表单保留可供重试。**
+
+**同时修正一个我自己的探针缺陷：** 我最初的点击脚本漏了 `--use-gl=swiftshader --enable-unsafe-swiftshader --enable-features=WebAssemblyJSPI --js-flags=--experimental-wasm-jspi`，导致 `WebAssembly.Suspending` 未定义、canvas 渲染 0 个，**看起来像我引入了回归**。参数抄自 `accept-web.mjs:13-23` 复测后，37 canvas、0 page errors。
+
+**教训：Playwright headless shell 默认不带 JSPI，这个项目的任何浏览器验证都必须用那组参数，否则测的不是产品而是测试环境。**
+
+**提交：`3cf6017`（`deploy/pw/diag-click-signin.mjs`，含参数说明与实测输出）。**
