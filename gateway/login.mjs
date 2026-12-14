@@ -215,6 +215,62 @@ const server = http.createServer(async (req, res) => {
   //
   // Asked of the plugin, not of our own state: a seeded session never went through the callback, so
   // our phase would be 'idle' while the plugin is genuinely signed in.
+  // Exchange account+password for a token and RETURN it - do not call change_user here.
+  //
+  // This split matters: change_user only affects the agentd connection it runs on, and this server opens
+  // a fresh connection per call (docs/password-login-wrong-session.md). So the page performs the
+  // change_user itself over its own socket (window.b3dPasswordLogin), and this endpoint's only job is the
+  // part that needs no session: talking to the API.
+  if (url.pathname === '/token' && req.method === 'POST') {
+    let body = '';
+    try { for await (const chunk of req) body += chunk; }
+    catch (e) { return json(res, 400, { ok: false, detail: 'unreadable body' }); }
+    let creds; try { creds = JSON.parse(body || '{}'); } catch { return json(res, 400, { ok: false, detail: 'bad json' }); }
+    const account = String(creds.account || '').trim();
+    const password = String(creds.password || '');
+    if (!account || !password) return json(res, 400, { ok: false, detail: 'account and password required' });
+
+    let reply = {}, httpCode = 0;
+    try {
+      const r = await fetch('https://api.bambulab.cn/v1/user-service/user/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-bbl-client-type': 'slicer',
+                   'x-bbl-client-name': 'BambuStudio', 'x-bbl-client-version': '02.09.02.62',
+                   'x-bbl-language': 'zh_CN', 'x-bbl-os-type': 'linux' },
+        body: JSON.stringify({ account, password }),
+      });
+      httpCode = r.status;
+      reply = await r.json().catch(() => ({}));
+    } catch (e) {
+      return json(res, 502, { ok: false, detail: 'network: ' + String(e).slice(0, 60) });
+    }
+
+    const d = (reply && reply.data) || reply || {};
+    const tok = reply.accessToken || d.accessToken;
+    if (!tok) return json(res, 401, { ok: false, detail: (reply.error || reply.message || ('login failed http=' + httpCode)) });
+
+    let profile = {};
+    try {
+      const p = await fetch('https://api.bambulab.cn/v1/user-service/my/profile', {
+        headers: { authorization: 'Bearer ' + tok, 'x-bbl-client-type': 'slicer',
+                   'x-bbl-client-version': '02.09.02.62', 'x-bbl-language': 'zh_CN' },
+      });
+      profile = await p.json().catch(() => ({}));
+    } catch (e) { /* cosmetic */ }
+
+    return json(res, 200, {
+      ok: true,
+      token: tok,
+      refresh_token: reply.refreshToken || d.refreshToken || '',
+      expires_in: reply.expiresIn || d.expiresIn || 3600,
+      refresh_expires_in: reply.refreshExpiresIn || d.refreshExpiresIn || 0,
+      uid: String(profile.uidStr || profile.uid || ''),
+      name: String(profile.name || ''),
+      account: String(profile.account || account),
+      avatar: String(profile.avatar || ''),
+    });
+  }
+
   if (url.pathname === '/whoami') {
     const reply = await agentd('login_info', '');
     let name = '', avatar = '', uid = '';
