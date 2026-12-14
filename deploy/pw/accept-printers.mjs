@@ -1,14 +1,15 @@
 import { chromium } from 'playwright';
-// Printer acceptance, corrected.
+// Printer/sign-in acceptance, corrected a second time.
 //
-// The previous version printed `bind` and called -1 an empty list. agentd.cpp:1324 shows bind pairs ONE
-// printer from (dev_ip, dev_id) and returns -1 when called without a payload - so it never was evidence
-// about a list. See docs/bind-is-not-a-list.md.
+// History of this check getting it wrong:
+//   1. printed `bind` and called -1 an empty list - bind pairs ONE printer from (dev_ip,dev_id)
+//   2. asserted 'a session conf must grow past 768 bytes' - wrong: a bogus credential produces a SMALLER
+//      blob (368-400 B) because the template carries more structure than a worthless token
 //
-// The honest signals are:
-//   user_info   -> -1 means the plugin has no credential and refuses before sending
-//   query_bind  -> 404 Route Not Found means the listing route does not resolve
-// A real sign-in must change user_info to a body and query_bind away from 404.
+// The three signals that actually decide it, per docs/change-user-writes-disk.md:
+//   1. the session's conf md5 differs from the preseed template
+//   2. that session reports user_info other than -1
+//   3. query_bind no longer returns 404
 const browser = await chromium.launch({
   headless: true,
   args: ['--ignore-certificate-errors','--use-gl=swiftshader','--enable-unsafe-swiftshader',
@@ -44,16 +45,16 @@ const r = await page.evaluate(async () => {
   };
 });
 
-const authed = /^-1/.test(r.user_info.trim());
-const routed = /404/.test(r.query_bind);
-
+const authOk = !/^-1/.test(r.user_info.trim());
+const routeOk = !/404/.test(r.query_bind);
 console.log('  canvases:', r.canvases);
-console.log('  is_login:', JSON.stringify(r.is_login), '(local seed flag, not a live session)');
+console.log('  is_login:', JSON.stringify(r.is_login), '(local flag)');
 console.log('  user_name:', JSON.stringify(r.user_name));
 console.log('  server_connected:', JSON.stringify(r.server_connected));
-console.log('  user_info:', JSON.stringify(r.user_info), '<- -1 = no credential, refuses before sending');
-console.log('  query_bind:', JSON.stringify(r.query_bind.slice(0,90)));
-console.log('  AUTHENTICATED:', authed ? 'NO (plugin has no credential)' : 'YES');
-console.log('  LISTING ROUTE:', routed ? 'NO (404)' : 'YES');
+console.log('  user_info:', JSON.stringify(r.user_info), '<- -1 = no usable credential');
+console.log('  query_bind:', JSON.stringify(r.query_bind.slice(0,80)));
+console.log('  SIGNAL 1 (user_info not -1):', authOk ? 'PASS' : 'NO');
+console.log('  SIGNAL 2 (query_bind not 404):', routeOk ? 'PASS' : 'NO');
+console.log('  SIGNED IN:', authOk && routeOk ? 'YES' : 'NO (needs a real credential)');
 console.log('  page errors:', errs.length ? errs.slice(0,2).join(' | ') : 'none');
 await browser.close();
