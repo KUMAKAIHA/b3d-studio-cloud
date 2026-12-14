@@ -207,6 +207,30 @@ const server = http.createServer(async (req, res) => {
     return json(res, loggedIn ? 200 : 401, { ok: loggedIn, detail: state.detail, rc });
   }
 
+  // Who is signed in, in a shape the page can display.
+  //
+  // The chip used to say "登录拓竹账号" even for a session agentd reported as signed in (is_login=1,
+  // login_info name=KUMAKAIHA), because nothing ever read the answer back. This gives the page one
+  // small endpoint to ask, rather than making it parse the plugin's studio_userlogin payload.
+  //
+  // Asked of the plugin, not of our own state: a seeded session never went through the callback, so
+  // our phase would be 'idle' while the plugin is genuinely signed in.
+  if (url.pathname === '/whoami') {
+    const reply = await agentd('login_info', '');
+    let name = '', avatar = '', uid = '';
+    try {
+      const j = JSON.parse(reply || '{}');
+      const d = (j && j.data) || {};
+      name = d.name || d.nickname || d.account || '';
+      avatar = d.avatar || '';
+      uid = d.uid || d.uidStr || d.user_id || '';
+    } catch (e) {
+      // not json / not signed in: fall through with empty fields
+    }
+    const loggedIn = String(await agentd('is_login', '') || '').trim() === '1';
+    return json(res, 200, { signed_in: loggedIn && !!name, name, avatar, uid });
+  }
+
   if (url.pathname === '/status') {
     return json(res, 200, { phase: state.phase, detail: state.detail, at: state.at });
   }
