@@ -1,6 +1,14 @@
 import { chromium } from 'playwright';
-// Printer-list acceptance that does not depend on pixels or DOM text: ask the same session the app
-// renders from, via the read-only probe, and report the numbers a real sign-in must change.
+// Printer acceptance, corrected.
+//
+// The previous version printed `bind` and called -1 an empty list. agentd.cpp:1324 shows bind pairs ONE
+// printer from (dev_ip, dev_id) and returns -1 when called without a payload - so it never was evidence
+// about a list. See docs/bind-is-not-a-list.md.
+//
+// The honest signals are:
+//   user_info   -> -1 means the plugin has no credential and refuses before sending
+//   query_bind  -> 404 Route Not Found means the listing route does not resolve
+// A real sign-in must change user_info to a body and query_bind away from 404.
 const browser = await chromium.launch({
   headless: true,
   args: ['--ignore-certificate-errors','--use-gl=swiftshader','--enable-unsafe-swiftshader',
@@ -24,23 +32,28 @@ await page.waitForTimeout(21000);
 const r = await page.evaluate(async () => {
   const q = async (cmd) => {
     const x = await fetch('/cloud-login/probe?cmd=' + cmd, { cache: 'no-store' });
-    return (await x.json()).reply;
+    return String((await x.json()).reply || '');
   };
   return {
     canvases: document.querySelectorAll('canvas').length,
-    server_connected: await q('server_connected'),
     is_login: await q('is_login'),
     user_name: await q('user_name'),
-    bind: await q('bind'),
-    query_bind: await q('query_bind').catch(() => 'ERR'),
+    server_connected: await q('server_connected'),
+    user_info: await q('user_info'),
+    query_bind: await q('query_bind'),
   };
 });
+
+const authed = /^-1/.test(r.user_info.trim());
+const routed = /404/.test(r.query_bind);
+
 console.log('  canvases:', r.canvases);
-console.log('  server_connected:', JSON.stringify(r.server_connected));
-console.log('  is_login:', JSON.stringify(r.is_login));
+console.log('  is_login:', JSON.stringify(r.is_login), '(local seed flag, not a live session)');
 console.log('  user_name:', JSON.stringify(r.user_name));
-console.log('  bind:', JSON.stringify(r.bind));
-console.log('  query_bind:', JSON.stringify(String(r.query_bind).slice(0,120)));
-console.log('  PRINTERS VISIBLE:', r.bind !== '-1' && r.bind !== 'ERR:' ? 'YES' : 'NO (empty list)');
+console.log('  server_connected:', JSON.stringify(r.server_connected));
+console.log('  user_info:', JSON.stringify(r.user_info), '<- -1 = no credential, refuses before sending');
+console.log('  query_bind:', JSON.stringify(r.query_bind.slice(0,90)));
+console.log('  AUTHENTICATED:', authed ? 'NO (plugin has no credential)' : 'YES');
+console.log('  LISTING ROUTE:', routed ? 'NO (404)' : 'YES');
 console.log('  page errors:', errs.length ? errs.slice(0,2).join(' | ') : 'none');
 await browser.close();
