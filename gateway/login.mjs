@@ -271,6 +271,26 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  // Diagnostic shim: run one agentd command and return its raw reply.
+  //
+  // Why this exists: the app is 37 WebGL canvases, so innerText is just the account name and a printer
+  // list can never be asserted by scraping the page. The list is fed by the plugin's `bind` command; the
+  // only way to know whether it would render anything is to ask the plugin. This lets a test assert
+  // server_connected / bind / query_bind numerically instead of guessing from pixels.
+  //
+  // Read-only by construction: a whitelist, not a passthrough, so this cannot become a remote console.
+  // change_user and ticket_login are deliberately absent - a GET-able endpoint must never mutate a
+  // session.
+  if (url.pathname === '/probe') {
+    const ALLOWED = new Set(['version', 'is_login', 'user_name', 'user_id', 'server_connected',
+                             'bind', 'query_bind', 'user_info', 'login_info', 'host', 'device_region']);
+    const cmd = String(url.searchParams.get('cmd') || '').trim();
+    if (!ALLOWED.has(cmd)) return json(res, 400, { ok: false, detail: 'command not in probe whitelist: ' + cmd });
+    const payload = String(url.searchParams.get('payload') || '');
+    const reply = await agentd(cmd, payload);
+    return json(res, 200, { ok: !String(reply || '').startsWith('ERR:'), command: cmd, reply: String(reply || '') });
+  }
+
   if (url.pathname === '/whoami') {
     const reply = await agentd('login_info', '');
     let name = '', avatar = '', uid = '';
