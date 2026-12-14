@@ -130,6 +130,83 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true });
   }
 
+  // Sign in with the account's own password, no browser and no ticket.
+  //
+  // Why: every bambulab.cn web page is behind a Cloudflare challenge that a real Chromium could not pass
+  // from this egress (measured: 30 s on 请稍候, no form), while api.bambulab.cn is not challenged at all.
+  // Its login endpoint validates account+password directly -
+  //   POST /v1/user-service/user/login {"account","password"}
+  //     -> {"code":1,"error":"Incorrect account or password."} with no captcha -
+  // and returns the same token material the ticket flow ends up feeding to change_user.
+  //
+  // So the ticket was only one way to obtain a token. This is another, and the only route that needs
+  // nothing from the user's browser.
+  if (url.pathname === '/password-login' && req.method === 'POST') {
+    let body = '';
+    try { for await (const chunk of req) body += chunk; }
+    catch (e) { return json(res, 400, { ok: false, detail: 'unreadable body' }); }
+    let creds; try { creds = JSON.parse(body || '{}'); } catch { return json(res, 400, { ok: false, detail: 'bad json' }); }
+    const account = String(creds.account || '').trim();
+    const password = String(creds.password || '');
+    if (!account || !password) return json(res, 400, { ok: false, detail: 'account and password required' });
+
+    state.phase = 'waiting'; state.detail = 'password login'; state.at = Date.now();
+    let reply = {}, httpCode = 0;
+    try {
+      const r = await fetch('https://api.bambulab.cn/v1/user-service/user/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-bbl-client-type': 'slicer',
+                   'x-bbl-client-name': 'BambuStudio', 'x-bbl-client-version': '02.09.02.62',
+                   'x-bbl-language': 'zh_CN', 'x-bbl-os-type': 'linux' },
+        body: JSON.stringify({ account, password }),
+      });
+      httpCode = r.status;
+      reply = await r.json().catch(() => ({}));
+    } catch (e) {
+      state.phase = 'failed'; state.detail = 'network: ' + String(e).slice(0, 60); state.at = Date.now();
+      return json(res, 502, { ok: false, detail: state.detail });
+    }
+
+    const d = (reply && reply.data) || reply || {};
+    const tok = reply.accessToken || d.accessToken;
+    const rtok = reply.refreshToken || d.refreshToken || '';
+    if (!tok) {
+      state.phase = 'failed';
+      state.detail = (reply.error || reply.message || ('login failed http=' + httpCode));
+      state.at = Date.now();
+      return json(res, 401, { ok: false, detail: state.detail });
+    }
+
+    let profile = {};
+    try {
+      const p = await fetch('https://api.bambulab.cn/v1/user-service/my/profile', {
+        headers: { authorization: 'Bearer ' + tok, 'x-bbl-client-type': 'slicer',
+                   'x-bbl-client-version': '02.09.02.62', 'x-bbl-language': 'zh_CN' },
+      });
+      profile = await p.json().catch(() => ({}));
+    } catch (e) { /* cosmetic */ }
+
+    const info = { data: {
+      refresh_token: rtok, token: tok,
+      expires_in: String(reply.expiresIn || d.expiresIn || 3600),
+      refresh_expires_in: String(reply.refreshExpiresIn || d.refreshExpiresIn || 0),
+      user: {
+        uid: String(profile.uidStr || profile.uid || ''),
+        name: String(profile.name || ''),
+        account: String(profile.account || account),
+        avatar: String(profile.avatar || ''),
+      },
+    } };
+
+    const cr = await agentd('change_user', JSON.stringify(info));
+    const rc = parseInt(String(cr || '').split('\t')[0], 10);
+    const loggedIn = String(await agentd('is_login', '')).trim() === '1';
+    state.phase = loggedIn ? 'signed_in' : 'failed';
+    state.detail = loggedIn ? 'signed in (password)' : ('change_user rc=' + rc);
+    state.at = Date.now();
+    return json(res, loggedIn ? 200 : 401, { ok: loggedIn, detail: state.detail, rc });
+  }
+
   if (url.pathname === '/status') {
     return json(res, 200, { phase: state.phase, detail: state.detail, at: state.at });
   }
