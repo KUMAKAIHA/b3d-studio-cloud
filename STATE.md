@@ -5651,3 +5651,28 @@ docker exec b3d-adm sh -c 'find /var/lib/b3d/agents -path "*/certs/*" -type f | 
 ```
 
 然后把该会话目录覆盖到 `/var/lib/b3d/preseed/BambuNetworkEngine.conf`，此后每个新会话自动已登录。
+## 2026-12-14 01:00 - 登录链路端到端验证通过；回滚点端口隐患已封闭
+
+**端到端测试（无效 ticket）：**
+
+```
+GET /cloud-login/get_localhost_url  -> base_url = https://192.168.100.202:8098/cloud-login
+GET /cloud-login/callback?ticket=not-a-real-ticket  -> 302
+GET /cloud-login/status             -> {"phase":"failed","detail":"ticket rejected"}
+```
+
+**`ticket rejected` 是插件自己的判断**（agentd 把 ticket 交给真实 `libbambu_networking.so`，Bambu API 拒绝）。
+说明整条链 `browser -> nginx /cloud-login/ -> login.mjs:13618 -> gateway:8200 -> agentd -> plugin -> api` 全部可用，**只差一个真实 ticket**。
+
+**封闭的隐患：**上一轮保留的回滚容器 `b3d-adm-prev-1214-0837` 带 `--restart unless-stopped` 且同样映射 `8098->8100`。观察 20 秒确认它保持 `exited`（人为 stop 后不会自动起），但仍已执行 `docker update --restart=no`，避免将来有人启动它时与会抢端口、并让在跑的服务背锅。
+
+**当前状态：**
+
+```
+b3d-adm          b3d-adm:loginfix-1214-0833  Up (healthy)  8098->8100
+b3d-adm-prev-*   b3d-admin-test             Exited  restart=no（回滚点，惰性）
+healthz 200   证书 61:37:E2:04...（原件）  base_url 正确
+bundle md5 dfa76111  65 云符号  211 healthz 200（未触碰）
+```
+
+**记录：`docs/login-chain-complete.md`（提交 ad343af）。**
