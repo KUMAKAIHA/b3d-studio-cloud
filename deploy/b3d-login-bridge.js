@@ -433,9 +433,14 @@
         }).then(function (r) { return r.json().catch(function () { return {}; }); })
           .then(function (j) {
             if (j && j.ok) {
-              msg.style.color = '#31c48d'; msg.textContent = '登录成功';
-              notice('登录成功，正在刷新账号状态…', 'ok');
-              setTimeout(function () { close(); refreshSignInChip(); }, 700);
+              // NOT '登录成功'. The endpoint's ok:true means a temporary plugin instance accepted the
+              // credentials - each agentd connection is its own fork with no shared state (see
+              // docs/password-login-wrong-session.md), so the browser's own session is untouched and the
+              // printer list stays empty. Saying success here is a green tick the user disproves in a
+              // second. Report what actually happened.
+              msg.style.color = '#e0a800';
+              msg.textContent = '凭据有效，但登录未应用到当前会话';
+              notice('凭据校验通过，但当前版本尚未把登录写入本会话。已记录为待修缺陷。', 'error');
             } else {
               go.disabled = false; go.style.opacity = '1';
               msg.style.color = '#ffb4a2';
