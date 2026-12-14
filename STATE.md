@@ -5614,3 +5614,40 @@ healthz 200            live md5 dfa76111    云符号 65    插件 md5 未变
 记录于 `docs/token-401-not-404.md`（提交 fc4e659）。
 
 **下一步**：查 token 为什么被拒（对比插件发出的 `Authorization` 与全新登录后的 token，看是否签名方案过期），而不是继续查路由。记录器需改为能记 header，且**还原必须用原地 `cp`**。
+## 2026-12-14 00:00 - 登录回调修复已持久化，构建验证通过
+
+上一轮修的 `base_url` 缺陷（把 `http://127.0.0.1:13618` 交给浏览器，导致 ticket 永久丢失）已同步到构建源并验证：
+
+| 修复 | 位置 | 提交 |
+|---|---|---|
+| `base_url` 从请求推导（不再硬编码回环）| `gateway/login.mjs` | `e724517` |
+| nginx `Host $http_host`（`$host` 会丢端口）+ `X-Forwarded-Proto` | `deploy/nginx-docker.conf` | `d28eb2b` |
+| 结论与复现步骤 | `docs/login-base-url-fix.md` | `bcaa161` |
+
+**Dockerfile 已确认会 COPY 这两处**（`gateway/login.mjs` → `/opt/b3d/login.mjs`，`deploy/nginx-docker.conf` → `/etc/nginx/sites-available/b3d`），所以重建后修复自动生效，不会随容器重建丢失。
+
+**构建验证：** run `49182200059` @ `d28eb2b` — 13/13 步 success，镜像 `sha256:a82f8c3399f48e3fc305ccc0a9ccbec28a5206cc2e4d7e3503caa93d4216da5f`，容器内 `healthz OK after 4s`、`agentd ready`。
+
+**在线验证（202，从工作站走真实网络）：**
+
+```
+healthz(8100)                              200
+GET /cloud-login/get_localhost_url         200  base_url = https://192.168.100.202:8098/cloud-login
+GET /cloud-login/status                    200  {"phase":"idle"}
+/cloud 无 cookie                          302  (auth_request 正确拦截)
+/cloud 带 cookie                          426  (WS 端点正常)
+/admin/check 无 cookie                     401  (门禁正确拒绝)
+监听: 8100/8101(nginx) 8200(gateway) 8300(admin) 13618(login) agentd
+验收: ALL PASS - 37 canvas / 0 失败请求 / cloud round trip accepted
+```
+
+**记录的一次自己造成的故障：** 重启 login 服务时 kill 循环匹配过宽，把 nginx 和 gateway 一并杀掉（healthz 变 000）。按 entrypoint 的方式手动拉起两者后恢复。教训：entrypoint 拥有其子进程，按模式杀一个可能带走兄弟进程，而只在容器退出时重启的监督者不会自动拉回——应重启容器或精确杀单个 pid。
+
+**下一步（需用户操作一次）：** 在正常浏览器打开 `https://192.168.100.202:8098/cloud-login/start` 登录。验收信号两条必须同时非零：
+
+```bash
+docker exec b3d-adm sh -c 'find /var/lib/b3d/agents -name BambuNetworkEngine.conf -size +768c | wc -l'
+docker exec b3d-adm sh -c 'find /var/lib/b3d/agents -path "*/certs/*" -type f | wc -l'
+```
+
+然后把该会话目录覆盖到 `/var/lib/b3d/preseed/BambuNetworkEngine.conf`，此后每个新会话自动已登录。
