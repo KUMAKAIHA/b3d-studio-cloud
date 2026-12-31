@@ -5729,3 +5729,16 @@ page errors: none
 **注意两个名称不同：** 插件 `login_info` 的 `name` 是昵称 `KUMAKAIHA`；agentd `user_name` 是账号 `17673095233`。两者都指向同一个已登录会话。
 
 **提交：`1399ccd`（gateway/login.mjs）、`a7da9c5`（deploy/b3d-login-bridge.js）。**
+## 2026-12-31 - 211 本项目内容已全部清理
+
+按用户指示清理 211 上本项目（b3dcloud）的全部内容，非本项目服务未动。
+
+- systemd：`b3d-agentd.service`、`b3d-gateway.service` 停止并 disable，unit 文件与 wants 软链删除，daemon-reload 后 `is-active` 均 inactive、`could not be found`
+- nginx：删除 `/etc/nginx/sites-enabled/b3d`、`/etc/nginx/sites-available/b3d`、`/etc/nginx/b3d-tls/`，`nginx -t` 通过并 reload；8100/8101 不再监听，80/6008/8081 等其余站点正常（http :80 → 200）
+- docker：删除镜像 `b3d-cloud-new:latest`（496MB）；无 b3d 容器/卷/网络
+- 文件：删除 `/opt/b3d`（1.5G：bundles/www/rollback/plugin/pw/log/tls/container-agents）、`/opt/b3dgoal`（104M）、`/opt/b3dsrc`（3.3M）、`/opt/b3dsrc*.tgz`、`/opt/b3ds4.tgz` 及 /opt 下 55 个 b3d 相关脚本与配置（accept-*.sh、deploy-*.sh、install-*.sh、test-*.sh、verify-*.sh、patch-*.sh、pull-*.sh、run-*.sh、switch-*.sh、prune-*.sh、entrypoint.sh、bundle-server.sh、no-sync.sh、nginx-b3d.conf、URL-ROUTING.md 等）
+- 状态目录：删除 `/var/lib/b3d`、`/run/b3d`
+- 磁盘：可用空间 9.3G → 12G
+- 未动：printfarm、pf-bambu-slicer、stl-repair、wordpress、mysql、napcat、astrbot、portainer 等 16 个非本项目容器；`firefox` 容器（Exited，2026-12-11 创建）与 `/opt/firefox` 归属不明确，未删除
+
+202 测试机保持原状，未在本次清理范围内。
